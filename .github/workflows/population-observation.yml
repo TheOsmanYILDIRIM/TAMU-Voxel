@@ -1,7 +1,7 @@
 name: Native population observation
 on:
   push:
-    branches: ['experiment/voxel-3d']
+    branches: ['main', 'experiment/voxel-3d']
     paths:
       - 'voxel3d/tests/population_observation.gd'
       - '.github/workflows/population-observation.yml'
