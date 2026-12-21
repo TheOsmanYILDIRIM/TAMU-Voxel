@@ -1,4 +1,6 @@
-# TAMU Topdown
+# TAMU-Voxel
+
+Canonical repository: `TheOsmanYILDIRIM/TAMU-Voxel`, active branch `main`. Former repository name: `TAMU-Topdown`; former active branch: `experiment/voxel-3d`. Historical 2D plans do not govern current voxel development.
 
 Use typed GDScript and the Compatibility renderer. Keep Android as the target.
 Do not import old TAMU scenes, scripts or art. Reuse game data and rules only after verifying the source and preserving stable IDs.
