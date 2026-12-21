@@ -197,6 +197,12 @@ jobs:
           PY
           python -m data_process.rig_preprocess run --input "$RUNNER_TEMP/deer/deer.glb" --output_dir outputs/rig/deer --annotate rule --face_r RightHip --face_l LeftHip --no_review
           python -m unimate.inference.sample --exp_dir outputs/unimate_uniml3d_f60_v3 --asset outputs/rig/deer --prompt "An object trots forward." --num_repetitions 1 --batch_size 1 --seed 42 --output_dir outputs/samples/deer
+          # Preserve sampled motion and exact conditioning before any mesh-export step.
+          cp -r outputs/samples/deer/motions "$GITHUB_WORKSPACE/ai-motion-output/"
+          cp outputs/samples/deer/manifest.json outputs/rig/deer/cond.npy outputs/rig/deer/deer.glb "$GITHUB_WORKSPACE/ai-motion-output/"
+          # The upstream entry point explicitly supports plain Python with its installed bpy wheel.
+          sed -i 's/blender -b --python-exit-code 1 -P /python /' data_process/scripts/run_animate_motion.sh
+          python -c 'import bpy; print(bpy.app.version_string)'
           bash scripts/run_animate_motion.sh outputs/samples/deer
           find outputs/samples/deer -name '*.mp4' -exec cp {} "$GITHUB_WORKSPACE/ai-motion-output/" \;
           cp outputs/samples/deer/manifest.json "$GITHUB_WORKSPACE/ai-motion-output/"
@@ -204,24 +210,19 @@ jobs:
           test "${#clips[@]}" -eq 1
           cp "${clips[0]}" "$RUNNER_TEMP/deer/result.glb"
       - name: Recover verified AnyTop motion from previous run
-        if: matrix.model == 'anytop'
+        if: matrix.model == 'anytop' && env.REUSE_ANYTOP == '1'
         uses: actions/download-artifact@v4
         with:
           name: C02-anytop-experiment
-          run-id: 50818117342
+          run-id: 50819707052
           github-token: ${{ github.token }}
           path: ai-motion-output
-      - name: Rebuild original C02 mesh from recovered BVH
-        if: matrix.model == 'anytop'
+      - name: Recover original textured mesh with its sampled animation
+        if: matrix.model == 'anytop' && env.REUSE_ANYTOP == '1'
         run: |
           set -euxo pipefail
-          python -m pip install 'setuptools<81'
-          python -m pip install torch==2.4.1 --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install --no-build-isolation git+https://github.com/inbar-2344/Motion.git@ac236251f90e5ca37c444c53ad383fc85de6d833
-          mapfile -t clips < <(find ai-motion-output -name '*.bvh')
-          test "${#clips[@]}" -eq 1
-          python "$RUNNER_TEMP/deer/export.py" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/deer" retarget "${clips[0]}"
-          cp "$RUNNER_TEMP/deer/anytop.glb" "$RUNNER_TEMP/deer/result.glb"
+          test -s ai-motion-output/anytop-C02-preview.glb
+          cp ai-motion-output/anytop-C02-preview.glb "$RUNNER_TEMP/deer/result.glb"
       - name: AnyTop CPU inference (one quadruped sample, no text control)
         if: matrix.model == 'anytop' && env.REUSE_ANYTOP == '0'
         run: |
@@ -265,8 +266,9 @@ jobs:
           from mathutils import Vector
           src, dst = sys.argv[sys.argv.index('--')+1:]
           bpy.ops.wm.read_factory_settings(use_empty=True)
-          bpy.ops.import_scene.gltf(filepath=src)
           scene=bpy.context.scene
+          scene.render.fps=20 if 'anytop' in src.lower() or '${{ matrix.model }}'=='anytop' else 30
+          bpy.ops.import_scene.gltf(filepath=src)
           meshes=[o for o in scene.objects if o.type=='MESH']
           rigs=[o for o in scene.objects if o.type=='ARMATURE']
           assert meshes and rigs, 'missing original rig/mesh'
@@ -292,6 +294,7 @@ jobs:
               cam.keyframe_insert(data_path='location',frame=frame);cam.keyframe_insert(data_path='rotation_euler',frame=frame)
           scene.render.engine='BLENDER_WORKBENCH'
           sh=scene.display.shading;sh.light='STUDIO';sh.color_type='TEXTURE';sh.show_shadows=True;sh.show_cavity=True
+          scene.world=bpy.data.worlds.new('PreviewWorld') if scene.world is None else scene.world
           sh.background_type='WORLD';scene.world.color=(.12,.12,.12)
           scene.render.resolution_x=640;scene.render.resolution_y=480;scene.render.resolution_percentage=100
           scene.render.image_settings.file_format='PNG';scene.render.filepath=dst+'/frame-'
@@ -306,6 +309,7 @@ jobs:
           ffmpeg -y -framerate "$fps" -pattern_type glob -i "$RUNNER_TEMP/frames/frame-*.png" -c:v libx264 -pix_fmt yuv420p -movflags +faststart "ai-motion-output/${{ matrix.model }}-C02.mp4"
           ffprobe -v error -select_streams v:0 -show_entries stream=nb_frames,duration -of json "ai-motion-output/${{ matrix.model }}-C02.mp4"
           test -s "ai-motion-output/${{ matrix.model }}-C02.mp4"
+          ffmpeg -v error -xerror -i "ai-motion-output/${{ matrix.model }}-C02.mp4" -f null -
           cp "$RUNNER_TEMP/deer/result.glb" "ai-motion-output/${{ matrix.model }}-C02-preview.glb"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
