@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   sample:
     name: ${{ matrix.model }} / original C02 deer
@@ -16,6 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
+      REUSE_ANYTOP: '1'
       OMP_NUM_THREADS: '4'
       MKL_NUM_THREADS: '4'
       HF_HUB_DISABLE_XET: '1'
@@ -122,7 +124,7 @@ jobs:
               rot=qu[:,:,[1,2,3,0]]
               root=anim.positions[:,order[0]]/scale
               root[:,1]-=root[0,1]
-              glb(out/'anytop.glb',(rot,root),round(1/dt))
+              glb(out/'anytop.glb',(rot,root),20)  # sample.generate uses opt.fps=20; BVH.save defaults to 24
           else:
               glb(out/'deer.glb')
               if (out/'gaits.json').exists():
@@ -130,7 +132,7 @@ jobs:
                   for k,v in clips.items(): bvh(out/'bvh'/f'{k}.bvh',v)
           PY
           python "$RUNNER_TEMP/deer/export.py" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/deer"
-          if [ "${{ matrix.model }}" = anytop ]; then
+          if [ "${{ matrix.model }}" = anytop ] && [ "${REUSE_ANYTOP:-1}" = 0 ]; then
             # Isolate native deer scripts from the game and its Voxel Tools dependency.
             p="$RUNNER_TEMP/native"; mkdir -p "$p/voxel3d/assets"
             cp voxel3d/{woodland_deer,woodland_deer_data,mob_config,mob_step,scale}.gd "$p/voxel3d/"
@@ -201,8 +203,27 @@ jobs:
           mapfile -t clips < <(find outputs/samples/deer/animated -name '*.glb')
           test "${#clips[@]}" -eq 1
           cp "${clips[0]}" "$RUNNER_TEMP/deer/result.glb"
-      - name: AnyTop CPU inference (one quadruped sample, no text control)
+      - name: Recover verified AnyTop motion from previous run
         if: matrix.model == 'anytop'
+        uses: actions/download-artifact@v4
+        with:
+          name: C02-anytop-experiment
+          run-id: 50818117342
+          github-token: ${{ github.token }}
+          path: ai-motion-output
+      - name: Rebuild original C02 mesh from recovered BVH
+        if: matrix.model == 'anytop'
+        run: |
+          set -euxo pipefail
+          python -m pip install 'setuptools<81'
+          python -m pip install torch==2.4.1 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install --no-build-isolation git+https://github.com/inbar-2344/Motion.git@ac236251f90e5ca37c444c53ad383fc85de6d833
+          mapfile -t clips < <(find ai-motion-output -name '*.bvh')
+          test "${#clips[@]}" -eq 1
+          python "$RUNNER_TEMP/deer/export.py" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/deer" retarget "${clips[0]}"
+          cp "$RUNNER_TEMP/deer/anytop.glb" "$RUNNER_TEMP/deer/result.glb"
+      - name: AnyTop CPU inference (one quadruped sample, no text control)
+        if: matrix.model == 'anytop' && env.REUSE_ANYTOP == '0'
         run: |
           set -euxo pipefail
           git clone https://github.com/Anytop2025/Anytop.git "$RUNNER_TEMP/AnyTop"
@@ -237,7 +258,8 @@ jobs:
         run: |
           set -euxo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends blender ffmpeg xvfb
+          sudo apt-get install -y --no-install-recommends blender python3-numpy ffmpeg xvfb
+          blender -b --python-exit-code 1 --python-expr 'import numpy; print(numpy.__version__)'
           cat > "$RUNNER_TEMP/deer/render.py" <<'PY'
           import bpy, sys, math
           from mathutils import Vector
@@ -277,8 +299,9 @@ jobs:
           print('RENDERED_AI_MESH_FRAMES',end-start+1,'FPS',scene.render.fps)
           open(dst+'/fps.txt','w').write(str(scene.render.fps))
           PY
+          cp "$RUNNER_TEMP/deer/result.glb" "ai-motion-output/${{ matrix.model }}-C02-preview.glb"
           mkdir -p "$RUNNER_TEMP/frames"
-          xvfb-run -a blender -b -t 4 -P "$RUNNER_TEMP/deer/render.py" -- "$RUNNER_TEMP/deer/result.glb" "$RUNNER_TEMP/frames"
+          xvfb-run -a blender -b -t 4 --python-exit-code 1 -P "$RUNNER_TEMP/deer/render.py" -- "$RUNNER_TEMP/deer/result.glb" "$RUNNER_TEMP/frames"
           fps=$(cat "$RUNNER_TEMP/frames/fps.txt")
           ffmpeg -y -framerate "$fps" -pattern_type glob -i "$RUNNER_TEMP/frames/frame-*.png" -c:v libx264 -pix_fmt yuv420p -movflags +faststart "ai-motion-output/${{ matrix.model }}-C02.mp4"
           ffprobe -v error -select_streams v:0 -show_entries stream=nb_frames,duration -of json "ai-motion-output/${{ matrix.model }}-C02.mp4"
