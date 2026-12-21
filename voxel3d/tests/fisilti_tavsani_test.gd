@@ -18,10 +18,13 @@ func run() -> void:
 	check(Visual.data["frames"]==6117,"all V19 baked samples")
 	for name: String in Visual.data["clips"]:
 		var c: Dictionary=Visual.data["clips"][name]
-		for k: int in range(13):
-			var p := Visual.sample(name,float(c["duration"])*float(k)/12.0)
+		for k: int in range(25):
+			var p := Visual.sample(name,float(c["duration"])*float(k)/24.0)
 			check(p.size()==31,"clip bone count "+name)
 			for tr: Transform3D in p: check(tr.is_finite() and absf(tr.basis.determinant()-1.0)<0.001,"finite rigid pose "+name)
+			for leg: Dictionary in Visual.data["legs"]:
+				var ids: Array=leg["bones"]; var b := Visual.vec(leg["b"]); var foot := Visual.vec(leg["paw"])
+				check((p[int(ids[0])]*b).distance_to(p[int(ids[1])]*b)<0.001 and (p[int(ids[1])]*foot).distance_to(p[int(ids[2])]*foot)<0.001,"continuous rigid joint "+name)
 	for gait: String in Visual.GAITS:
 		var c: Dictionary=Visual.data["clips"][gait]
 		check(is_equal_approx(float(c["speed"]),float(C.C01_SPEEDS[gait])),"game speed matches approved bank "+gait)

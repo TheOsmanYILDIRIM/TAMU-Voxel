@@ -103,7 +103,42 @@ static func frame_pose(frame: int,bone: int) -> Transform3D:
 static func sample(name: String,t: float) -> Array[Transform3D]:
 	var f := frame_pair(name,t); var result: Array[Transform3D]=[]
 	for i: int in range(31): result.append(frame_pose(int(f.x),i).interpolate_with(frame_pose(int(f.y),i),f.z))
+	# Transform interpolation alone disconnects independently weighted rigid limbs.
+	# Interpolate the actual ankle points, then reconstruct the same signed knee plane.
+	if name in GAITS or name.begins_with("step_"):
+		for i: int in range(4):
+			var goal := vec(data["feet"][int(f.x)][i]).lerp(vec(data["feet"][int(f.y)][i]),f.z)
+			reconnect_leg(result,i,goal)
 	return result
+
+static func limb_frame(v: Vector3) -> Basis:
+	var x := v.normalized()
+	var side := Vector3.RIGHT-x*x.x
+	if side.length_squared()<0.00000001: side=Vector3.UP-x*x.y
+	var y := side.normalized()
+	return Basis(x,y,x.cross(y))
+
+static func reconnect_leg(result: Array[Transform3D],i: int,goal: Vector3) -> void:
+	var leg: Dictionary=data["legs"][i]; var ids: Array=leg["bones"]
+	var upper := int(ids[0]); var lower := int(ids[1]); var foot := int(ids[2])
+	var a0 := vec(leg["a"]); var b0 := vec(leg["b"]); var c0 := vec(leg["paw"])
+	var hip: Vector3=result[0]*a0; var diff := goal-hip
+	var u := diff.normalized()
+	if diff.length_squared()<0.00000001: u=(result[0].basis*(c0-a0)).normalized()
+	var l := a0.distance_to(b0); var m := b0.distance_to(c0)
+	var d := clampf(diff.length(),absf(l-m)+0.000001,l+m-0.000001)
+	goal=hip+u*d
+	var ref := c0-a0; var old := b0-a0; var pref := old-ref*(old.dot(ref)/ref.length_squared())
+	var sign := 1.0 if Vector3.RIGHT.cross(ref).dot(pref)>=0.0 else -1.0
+	var pole := sign*(result[0].basis*Vector3.RIGHT).cross(u)
+	if pole.length_squared()<0.00000001: pole=result[0].basis*pref; pole-=u*pole.dot(u)
+	var x := (l*l+d*d-m*m)/(2.0*d)
+	var knee := hip+u*x+pole.normalized()*sqrt(maxf(0.0,l*l-x*x))
+	var ur := limb_frame(knee-hip)*limb_frame(b0-a0).inverse()
+	var lr := limb_frame(goal-knee)*limb_frame(c0-b0).inverse()
+	var fr := result[foot].basis
+	result[upper]=Transform3D(ur,hip-ur*a0); result[lower]=Transform3D(lr,knee-lr*b0); result[foot]=Transform3D(fr,goal-fr*c0)
+
 
 static func sample_lid(name: String,t: float) -> float:
 	var f := frame_pair(name,t)
@@ -181,6 +216,10 @@ func advance(at: Vector3,dt: float,requested: String,ground: Callable,precise: b
 	var target := sample(clip,time); blend=minf(1.0,blend+dt/0.16)
 	var weight := smoothstep(0.0,1.0,blend)
 	for i: int in range(target.size()): pose[i]=prior[i].interpolate_with(target[i],weight) if blend<1.0 else target[i]
+	if blend<1.0 and not dead:
+		for i: int in range(4):
+			var leg: Dictionary=data["legs"][i]; var foot := int(leg["bones"][-1]); var ankle: Vector3=pose[foot]*vec(leg["paw"])
+			reconnect_leg(pose,i,ankle)
 	lid=lerpf(prior_lid,sample_lid(clip,time),weight)
 	if clip in GAITS and precise and blend>=1.0: ground_feet(at,ground)
 	else: planted.fill(false)

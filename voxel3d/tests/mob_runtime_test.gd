@@ -610,7 +610,11 @@ func run() -> void:
 	var game: Node3D=load("res://voxel3d/main.tscn").instantiate(); root.add_child(game)
 	game.set_process(false); game.set_physics_process(false)
 	await process_frame
-	check(game.mob_runtime!=null and game.mob_runtime.sources.size()==4,"actual surface registers enemy, hunting and both herbivores")
+	check(game.mob_runtime!=null and game.mob_runtime.sources.size()==5 and game.prey_groups.size()==3,"actual surface registers enemy, hunting and all three prey providers")
+	var rabbit: Node=null
+	for provider: Node in game.prey_groups:
+		if provider.mob_species()=="core:fisilti_tavsani": rabbit=provider
+	check(rabbit!=null and rabbit.runtime==game.mob_runtime and not rabbit.animals.is_empty(),"C01 spawns through the same coordinator in the real main scene")
 	check(game.wildlife.runtime==game.mob_runtime and game.armored_wildlife.runtime==game.mob_runtime and game.hunting.runtime==game.mob_runtime,"same scheduler instance for all living populations")
 	game.paused_game=false
 	for i: int in range(180):
@@ -645,7 +649,7 @@ func run() -> void:
 	game.mob_runtime.begin_step(0.0,game.player.position)
 	for step: int in range(4):
 		if game.population_due(3): game.tick_population(3)
-	check(not game.population_due(3) and game.population_passes==before_passes+1 and game.population_site_checks-before_checks<=3*C.POPULATION_SITE_BUDGET,"one bounded daily census and site budget")
+	check(not game.population_due(3) and game.population_passes==before_passes+1 and game.population_site_checks-before_checks<=(game.prey_groups.size()+1)*C.POPULATION_SITE_BUDGET,"one bounded daily census and site budget")
 	var prior_checks: int=game.population_site_checks
 	for step: int in range(20): game.tick_population(3)
 	check(game.population_passes==before_passes+1 and game.population_site_checks==prior_checks,"no same-day repeated search")
@@ -666,7 +670,22 @@ func run() -> void:
 		var immigrant: Dictionary=game.hunting.hunters[migrant_id]
 		check(immigrant["age"]=="adult" and game.population_hidden(immigrant["body"].position),"migrant is adult and outside real camera")
 		var migration_save: Dictionary=JSON.parse_string(JSON.stringify(game.snapshot()))
-		check(game.restore(migration_save)==OK and game.hunting.hunters.has(migrant_id) and game.hunting.hunters[migrant_id]["age"]=="adult","migration identity survives real JSON save/load")
+		var restored: Error=game.restore(migration_save)
+		if restored!=OK:
+			print("MIGRATION_RESTORE_ERROR=",restored," day=",migration_save.clock.day)
+			for region: String in ["surface","cave"]:
+				var page: Dictionary=migration_save.regions[region]
+				print("PAGE ",region," result=",game.validate_page_record(page,region,migration_save.clock.day)," counts=",page.get("mob_counts",{}))
+				for aid: String in page.get("mob_state",{}).get("actors",{}):
+					var rec: Dictionary=page.mob_state.actors[aid]
+					if not C.valid_live_record(aid,rec,region,page.get("mob_counts",{})): print("INVALID_ACTOR ",aid," ",rec)
+				if not C.valid_population_records(page.get("mob_state",{}).get("actors",{}),page.get("carcasses",{}),region,page.get("mob_counts",{})): print("INVALID_POPULATION ",page.get("mob_state",{}).get("actors",{}).keys()," corpses=",page.get("carcasses",{}).keys())
+			for page_key: String in migration_save.get("streamed_regions",{}):
+				var page: Dictionary=migration_save.streamed_regions[page_key]
+				var r: String=page_key.get_slice(":",0)
+				if game.validate_page_record(page,r,migration_save.clock.day)!=OK: print("INVALID_STREAMED_PAGE ",page_key)
+		else: print("MIGRATION_RESTORED live=",game.hunting.hunters.has(migrant_id)," dormant=",game.dormant_mobs.get(migrant_id,{}))
+		check(restored==OK and game.hunting.hunters.has(migrant_id) and game.hunting.hunters[migrant_id]["age"]=="adult","migration identity survives real JSON save/load")
 		for step: int in range(4):
 			if game.population_due(4): game.tick_population(4)
 		check(game.hunting.hunters.has(migrant_id) and not game.hunting.hunters.has(C.birth_id("core:iz_avcisi",0,4)),"same-day reload cannot duplicate arrivals")
