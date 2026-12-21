@@ -1,3 +1,5 @@
 .godot/
 export_credentials.cfg
 *.keystore
+
+voxel3d/data/fisilti_tavsani_animation.zip

@@ -99,19 +99,35 @@ func water_at(p: Vector2i) -> bool:
 		if world.inside(p+d) and not world.dry(p+d): return true
 	return false
 
+# Shared grazer presentation hooks; deer defaults remain unchanged.
+func make_visual() -> Node3D:
+	return Visual.new()
+
+func pick_size() -> Vector3:
+	return Vector3(0.45,1.20,1.25)
+
+func pick_offset() -> Vector3:
+	return Vector3(0,0.60,0.12)
+
+func body_kind() -> String:
+	return "woodland_deer"
+
+func body_name(id: String) -> String:
+	return "WoodlandDeer_%s"%id.get_slice(":",2)
+
 func spawn(id: String,p: Vector2i) -> void:
 	if C.instance_group(id)!=mob_group() or animals.has(id) or world.objects.has(id): return
 	var body := StaticBody3D.new()
-	body.name="WoodlandDeer_%s"%id.get_slice(":",2)
+	body.name=body_name(id)
 	body.collision_layer=2; body.collision_mask=0
-	body.set_meta("id",id); body.set_meta("kind","woodland_deer"); body.set_meta("cell",p)
+	body.set_meta("id",id); body.set_meta("kind",body_kind()); body.set_meta("cell",p)
 	body.set_meta("species_id",definition.id)
 	body.set_meta("herd_id",mob_group())
 	world.objects_root.add_child(body); body.position=world.center(p)
 	var pick := CollisionShape3D.new()
-	var shape := BoxShape3D.new(); shape.size=Vector3(0.45,1.20,1.25)
-	pick.shape=shape; pick.position=Vector3(0,0.60,0.12); body.add_child(pick)
-	var visual := Visual.new(); body.add_child(visual)
+	var shape := BoxShape3D.new(); shape.size=pick_size()
+	pick.shape=shape; pick.position=pick_offset(); body.add_child(pick)
+	var visual: Variant=make_visual(); body.add_child(visual)
 	visual.heading=float(posmod(p.x*17+p.y*3,4))*PI*0.5; visual.rotation.y=visual.heading
 	visual.reset_motion(body.position,Callable(world,"surface_y_at"))
 	world.objects[id]=body
@@ -334,7 +350,7 @@ func render(dt: float,alpha: float,paused: bool) -> void:
 	if paused: return
 	for id: Variant in animals:
 		var a: Dictionary = animals[id]
-		var body: StaticBody3D = a["body"]; var visual: Visual = a["visual"]
+		var body: StaticBody3D = a["body"]; var visual: Variant = a["visual"]
 		var previous: Vector3 = a["previous"]
 		var pose := previous.lerp(body.position,alpha)
 		visual.position=pose-body.position
@@ -357,7 +373,7 @@ func render(dt: float,alpha: float,paused: bool) -> void:
 		# Rotate only the pick shape with the visual, not the actor/nav root.
 		var pick: CollisionShape3D = a["pick"]
 		pick.rotation.y=visual.heading
-		pick.position=Basis(Vector3.UP,visual.heading)*Vector3(0,0.60,0.12)
+		pick.position=Basis(Vector3.UP,visual.heading)*pick_offset()
 
 func hurt(id: String,damage: float,attacker: Vector3) -> Dictionary:
 	if not animals.has(id) or damage<=0.0 or not is_finite(damage): return {"ok":false}
@@ -383,7 +399,7 @@ func expire_life(id: String) -> bool:
 	var body: StaticBody3D=a["body"]; body.collision_layer=0
 	var corpse_cell := world.cell_at(body.position)
 	carcasses[id]={"cell":C.cell_data(corpse_cell),"portions":C.corpse_limit(id,"surface")}
-	var visual: Visual=a["visual"]; visual.die()
+	var visual: Variant=a["visual"]; visual.die()
 	return true
 
 # A dead body is not a harvestable object. Restore only its pose and food.
@@ -394,7 +410,7 @@ func restore_carcass(id: String,record: Dictionary) -> void:
 	if not animals.has(id): return
 	var a: Dictionary=animals[id]
 	var body: StaticBody3D=a["body"]
-	var visual: Visual=a["visual"]
+	var visual: Variant=a["visual"]
 	a["health"]=0.0
 	a["state"]="death"
 	body.collision_layer=0

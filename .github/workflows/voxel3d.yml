@@ -25,6 +25,8 @@ jobs:
           test -s voxel3d/data/kabuk_sirti_animation.zip
           python tools/bake_iz_avcisi.py
           test -s voxel3d/data/iz_avcisi_animation.zip
+          python tools/bake_fisilti_tavsani.py
+          test -s voxel3d/data/fisilti_tavsani_animation.zip
       - name: Install verified Godot and Voxel Tools
         run: |
           archive=Godot_v4.7.2-stable_linux.x86_64.zip
@@ -42,6 +44,9 @@ jobs:
           if grep -E 'SCRIPT ERROR|Parse Error|Shader compilation failed|SHADER ERROR|Failed loading resource' "$RUNNER_TEMP/import.log"; then exit 1; fi
           timeout 100 godot --headless --path . -s res://voxel3d/tests/mob_runtime_test.gd 2>&1 | tee "$RUNNER_TEMP/mob_runtime.log"
           grep -F 'MOB_RUNTIME_FAILURES=0' "$RUNNER_TEMP/mob_runtime.log"
+          timeout 100 godot --headless --path . -s res://voxel3d/tests/fisilti_tavsani_test.gd 2>&1 | tee "$RUNNER_TEMP/c01.log"
+          grep -F 'C01_FAILURES=0' "$RUNNER_TEMP/c01.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "$RUNNER_TEMP/c01.log"; then exit 1; fi
           if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "$RUNNER_TEMP/mob_runtime.log"; then exit 1; fi
           timeout 75 godot --headless --path . -s res://voxel3d/tests/kabuk_sirti_test.gd 2>&1 | tee "$RUNNER_TEMP/kabuk_sirti.log"
           grep -F 'KABUK_SIRTI_FAILURES=0' "$RUNNER_TEMP/kabuk_sirti.log"
@@ -195,7 +200,7 @@ jobs:
           git archive HEAD | tar -x -C "$RUNNER_TEMP/tamu-voxel"
           cp -a addons/zylann.voxel "$RUNNER_TEMP/tamu-voxel/addons/"
           cp -a voxel3d/baked "$RUNNER_TEMP/tamu-voxel/voxel3d/"
-          cp voxel3d/data/o01_actions.zip voxel3d/data/kabuk_sirti_animation.zip voxel3d/data/iz_avcisi_animation.zip "$RUNNER_TEMP/tamu-voxel/voxel3d/data/"
+          cp voxel3d/data/o01_actions.zip voxel3d/data/kabuk_sirti_animation.zip voxel3d/data/iz_avcisi_animation.zip voxel3d/data/fisilti_tavsani_animation.zip "$RUNNER_TEMP/tamu-voxel/voxel3d/data/"
           cd "$RUNNER_TEMP/tamu-voxel"
           zip -qr "$RUNNER_TEMP/TAMU-Voxel-3D.zip" .
           unzip -tq "$RUNNER_TEMP/TAMU-Voxel-3D.zip"
@@ -289,6 +294,8 @@ jobs:
           test -s voxel3d/data/kabuk_sirti_animation.zip
           python tools/bake_iz_avcisi.py
           test -s voxel3d/data/iz_avcisi_animation.zip
+          python tools/bake_fisilti_tavsani.py
+          test -s voxel3d/data/fisilti_tavsani_animation.zip
       - name: Export and verify Android debug APK
         run: |
           set -euo pipefail
@@ -306,6 +313,7 @@ jobs:
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/o01_ambient.zip | cmp - voxel3d/data/o01_ambient.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/kabuk_sirti_animation.zip | cmp - voxel3d/data/kabuk_sirti_animation.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/iz_avcisi_animation.zip | cmp - voxel3d/data/iz_avcisi_animation.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/fisilti_tavsani_animation.zip | cmp - voxel3d/data/fisilti_tavsani_animation.zip
           if grep -E "assets/voxel3d/data/B0[123]_source.png(\\.import)?$" "$RUNNER_TEMP/tamu-apk-files.txt"; then exit 1; fi
           unzip -t "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" >/dev/null
           if unzip -Z1 "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" | grep -E 'assets/voxel3d/(data|tests)/(A0[1-5]_|a0[1-5]_|oak_hybrid_0[1-5]\.json|oak_hybrid_06_scale_preview\.json)'; then

@@ -102,6 +102,15 @@ const DEER_HERD_DISTANCE := 5.5
 const DEER_HUNGER := 0.0015
 const DEER_THIRST := 0.0012
 const DEER_COUNT := 2
+# C01 provisional balance; speeds from accepted stride and period.
+const C01_HEALTH := 24.0
+const C01_COUNT := 2
+const C01_SPEEDS := {"walk":0.36/1.08,"hop":0.62/0.86,"run":0.90/0.70,"flee":1.04/0.60}
+const C01_ALERT := 6.5
+const C01_SAFE := 11.0
+const C01_MEMORY := 6.0
+const C01_HERD_DISTANCE := 4.0
+const C01_HOME := 18.0
 # Existing non-biological enemy.
 const ENEMY_HEALTH := 30
 const ENEMY_SPEED := 2.0
@@ -136,6 +145,7 @@ const PRIORITY_STATES := ["alert","flee","retreat","defend","hit","chase","inter
 const SPECIES := {
 	"core:woodland_deer": {"key":"woodland_deer","life":{"mature":6,"elder":30,"death":42,"birth_interval":3,"birth_extra":2},"movement":{"step_lead":2,"step_span":0.95,"radius":0,"max_step":0,"max_relief":0,"dry_only":true},"label":"Orman Geyiği","provider_script":"res://voxel3d/woodland_deer_population.gd","provider_name":"WoodlandDeerPopulation","seed_offset":202,"hunt_priority":1,"xp":15,"diet":"herbivore","temperament":"timid","social":true,"bravery":0.18,"speeds":{"walk":DEER_WALK,"trot":DEER_TROT,"run":DEER_RUN},"escape_speeds":{"adult":DEER_ESCAPE_ADULT,"juvenile":DEER_ESCAPE_YOUNG,"old":DEER_ESCAPE_OLD},"alert":DEER_ALERT,"panic":DEER_PANIC,"memory":DEER_MEMORY,"visual_script":"res://voxel3d/woodland_deer.gd","region":"surface","initial_slots":DEER_COUNT,"slot_limit":DEER_COUNT*2,"group_size":DEER_COUNT,"corpse_portions":2,"profile":"herbivore","category":"prey","health":DEER_HEALTH,"save_profile":"grazer","policy":"core:herd_herbivore"},
 	"core:kabuk_sirti": {"key":"kabuk_sirti","life":{"mature":10,"elder":45,"death":60,"birth_interval":5,"birth_extra":2},"movement":{"step_lead":2,"step_span":1.15,"radius":1,"max_step":0,"max_relief":0,"dry_only":true},"label":"Kabuk Sırtı","provider_script":"res://voxel3d/kabuk_sirti_population.gd","provider_name":"KabukSirtiPopulation","seed_offset":203,"hunt_priority":0,"xp":25,"diet":"herbivore","temperament":"defensive","social":true,"bravery":0.75,"habitat":"streamside","speeds":KABUK_SPEEDS,"alert":KABUK_ALERT,"panic":KABUK_PANIC,"memory":KABUK_MEMORY,"visual_script":"res://voxel3d/kabuk_sirti.gd","region":"surface","initial_slots":KABUK_COUNT,"slot_limit":KABUK_COUNT*2,"group_size":KABUK_COUNT,"corpse_portions":3,"profile":"herbivore","category":"prey","health":KABUK_HEALTH,"save_profile":"armored","age_cycle":KABUK_AGES,"age_health":KABUK_AGE_HEALTH,"plate_count":14,"plate_health":KABUK_PLATE_HEALTH,"shared_home":true,"policy":"core:defensive_herbivore"},
+	"core:fisilti_tavsani": {"key":"fisilti_tavsani","life":{"mature":3,"elder":15,"death":22,"birth_interval":3,"birth_extra":2},"movement":{"step_lead":2,"step_span":1.2,"radius":0,"max_step":0,"max_relief":0,"dry_only":true},"label":"Fısıltı Tavşanı","provider_script":"res://voxel3d/fisilti_tavsani_population.gd","provider_name":"FisiltiTavsaniPopulation","seed_offset":204,"hunt_priority":2,"xp":8,"diet":"herbivore","temperament":"timid","social":true,"bravery":0.10,"habitat":"forest_floor","speeds":C01_SPEEDS,"alert":C01_ALERT,"panic":3.0,"memory":C01_MEMORY,"visual_script":"res://voxel3d/fisilti_tavsani.gd","region":"surface","initial_slots":C01_COUNT,"slot_limit":C01_COUNT*2,"group_size":C01_COUNT,"corpse_portions":1,"profile":"herbivore","category":"prey","health":C01_HEALTH,"save_profile":"grazer","policy":"core:herd_herbivore"},
 	"core:iz_avcisi": {"key":"iz_avcisi","life":{"mature":8,"elder":36,"death":48,"birth_interval":7,"birth_extra":2},"movement":{"step_lead":3,"step_span":1.5,"radius":0,"max_step":0,"max_relief":0,"dry_only":true},"label":"İz Avcısı","diet":"carnivore","habitat":"deep_forest","speeds":{"walk":C05_WALK,"stalk":C05_STALK,"trot":C05_TROT,"run":C05_RUN},"sight":HUNT_SIGHT,"hearing":HUNT_HEARING,"smell":HUNT_SMELL,"visual_script":"res://voxel3d/iz_avcisi.gd","region":"surface","initial_slots":1,"slot_limit":2,"corpse_portions":2,"profile":"hunter","category":"hunter","health":C05_HEALTH,"save_profile":"hunter","satiety_cap":HUNT_MEAL,"spawn_method":"spawn_c05"},
 	"core:legacy_enemy": {"key":"enemy","region":"","initial_slots":1,"corpse_portions":0,"profile":"enemy","category":"enemy","health":ENEMY_HEALTH,"save_profile":"legacy"}
 }

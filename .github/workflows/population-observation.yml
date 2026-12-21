@@ -48,6 +48,7 @@ jobs:
           python tools/bake_kabuk_sirti.py
           test -s voxel3d/data/kabuk_sirti_animation.zip
           python tools/bake_iz_avcisi.py
+          python tools/bake_fisilti_tavsani.py
           test -s voxel3d/data/iz_avcisi_animation.zip
       - name: Install verified Godot and Voxel Tools
         run: |

@@ -4,6 +4,7 @@ const C = preload("res://voxel3d/mob_config.gd")
 const Step = preload("res://voxel3d/mob_step.gd")
 const World = preload("res://voxel3d/world.gd")
 const DeerProvider = preload("res://voxel3d/woodland_deer_population.gd")
+const RabbitProvider = preload("res://voxel3d/fisilti_tavsani_population.gd")
 const KabukProvider = preload("res://voxel3d/kabuk_sirti_population.gd")
 const Hunting = preload("res://voxel3d/hunting.gd")
 const DT := 1.0/60.0
@@ -89,7 +90,7 @@ func exercise_provider(species: String) -> void:
 		a=provider.hunters[id]
 		coordinator.register_source(provider.hunters,"hunter","hunter")
 	else:
-		provider=DeerProvider.new() if species=="core:woodland_deer" else KabukProvider.new()
+		provider=RabbitProvider.new() if species=="core:fisilti_tavsani" else (DeerProvider.new() if species=="core:woodland_deer" else KabukProvider.new())
 		w.add_child(provider); provider.world=w; provider.runtime=coordinator; provider.removed={}
 		provider.spawn(id,start)
 		check(provider.animals.has(id),"actual provider spawned "+species)
@@ -110,7 +111,7 @@ func exercise_provider(species: String) -> void:
 			a["goal"]=target; a["mode"]="chase"; a["edge"]=a["cell"]
 			a["next_edge_at"]=0.0
 			check(provider.c05_choose_edge(a)==target,"actual hunter planner selects ledge "+str(descending))
-		elif species=="core:woodland_deer":
+		elif species in ["core:woodland_deer","core:fisilti_tavsani"]:
 			provider.change(a,"flee","run")
 			a["target"]=provider.choose_neighbor(id,a,"flee",focus)
 			check(a["target"]==target,"actual deer planner selects ledge "+str(descending))
@@ -130,7 +131,7 @@ func exercise_provider(species: String) -> void:
 		for frame: int in range(500):
 			coordinator.begin_step(DT,body.position); coordinator.granted.clear()
 			if species=="core:iz_avcisi": provider.c05_move(a,DT)
-			elif species=="core:woodland_deer": provider.tick(DT,focus)
+			elif species in ["core:woodland_deer","core:fisilti_tavsani"]: provider.tick(DT,focus)
 			else: provider.tick(DT,focus)
 			if a.has("terrain_motion") and not checked_edit:
 				var reserved_cell: Vector2i=a["terrain_motion"]["span"]["route"][lead]
@@ -277,13 +278,13 @@ func run() -> void:
 	check(C.initial_id("core:legacy_enemy",0,"cave")=="cave:enemy","stable legacy enemy ID")
 	check(C.initial_id("core:woodland_deer",2).is_empty() and C.initial_id("core:woodland_deer",0,"cave").is_empty(),"initial slot and region bounds")
 	check(C.instance_species("surface:kabuk_sirti:04","surface").is_empty() and C.instance_species("surface:kabuk_sirti:-1","surface").is_empty() and C.instance_species("surface:unknown:0","surface").is_empty(),"noncanonical and unknown IDs rejected")
-	check(C.initial_corpse_capacity("surface")==8 and C.initial_corpse_capacity("cave")==0,"existing save capacity unchanged")
+	check(C.initial_corpse_capacity("surface")==10 and C.initial_corpse_capacity("cave")==0,"catalog capacity includes C01 slots without changing prior IDs")
 	check(C.corpse_limit("surface:kabuk_sirti:4","surface")==3 and C.corpse_limit("surface:woodland_deer:1","surface")==2 and C.corpse_limit("surface:iz_avcisi:0","surface")==2 and C.corpse_limit("surface:enemy","surface")==0,"catalog corpse limits match legacy save")
 	var counts := {"core:iz_avcisi":2}
 	check(C.valid_counts(counts,"surface") and C.configured_slots("core:iz_avcisi",{})==1,"optional hunter count keeps old default")
 	check(not C.valid_counts(counts,"cave") and not C.valid_counts({"core:iz_avcisi":3},"surface") and not C.valid_counts({"core:iz_avcisi":1.5},"surface"),"regional slot configuration bounded and integral")
 	check(C.initial_id("core:iz_avcisi",1).is_empty() and C.instance_id("core:iz_avcisi",1)=="surface:iz_avcisi:1","additional stable instance without changing old default")
-	check(C.configured_corpse_capacity("surface",counts)==9 and C.configured_corpse_limit("surface:iz_avcisi:1","surface",counts)==2 and C.configured_corpse_limit("surface:iz_avcisi:1","surface",{})==0,"extra corpse only accepted for configured slot")
+	check(C.configured_corpse_capacity("surface",counts)==11 and C.configured_corpse_limit("surface:iz_avcisi:1","surface",counts)==2 and C.configured_corpse_limit("surface:iz_avcisi:1","surface",{})==0,"extra corpse only accepted for configured slot")
 	check(C.group_id("core:kabuk_sirti",0)=="surface:kabuk_sirti:herd:0" and C.group_id("core:kabuk_sirti",1)!=C.group_id("core:kabuk_sirti",0),"stable independent group keys")
 	check(C.valid_counts({"core:kabuk_sirti":10,"core:woodland_deer":4},"surface") and not C.valid_counts({"core:kabuk_sirti":6},"surface"),"only full configured herd slots")
 	check(C.group_member_id("core:kabuk_sirti",1,0)=="surface:kabuk_sirti:5" and C.instance_group("surface:kabuk_sirti:6")=="surface:kabuk_sirti:herd:1","stable group and member mapping")
@@ -300,9 +301,9 @@ func run() -> void:
 	check(not C.valid_mob_state(invalid_state,"surface",{},{}),"live health over species maximum rejected")
 	invalid_state=live_state.duplicate(true); invalid_state["actors"][live_id]["cell"]=[4.5,5]
 	check(not C.valid_mob_state(invalid_state,"surface",{},{}),"fractional saved cell rejected")
-	check(C.prey_species("surface")==["core:woodland_deer","core:kabuk_sirti"] and C.prey_species("cave").is_empty(),"catalog drives region provider construction")
+	check(C.prey_species("surface")==["core:woodland_deer","core:kabuk_sirti","core:fisilti_tavsani"] and C.prey_species("cave").is_empty(),"catalog drives region provider construction")
 	check(C.hunter_species("surface")==["core:iz_avcisi"] and C.hunter_species("cave").is_empty(),"catalog drives hunter construction")
-	check(C.configured_actor_capacity("surface",counts)==10 and C.configured_actor_capacity("cave",{})==1,"live capacity includes non-carcass actors")
+	check(C.configured_actor_capacity("surface",counts)==12 and C.configured_actor_capacity("cave",{})==1,"live capacity includes non-carcass actors")
 	# Synthetic new species definition: independent plate count, age and HP.
 	var fixture_definition := {"health":60.0,"save_profile":"armored","age_cycle":["adult","juvenile"],"age_health":{"adult":1.0,"juvenile":0.5},"plate_count":2,"plate_health":8.0}
 	var fixture_record := {"cell":[2,3],"home":[0,1],"health":25.0,"age":"juvenile","plates":[3.0,8.0]}
@@ -604,7 +605,7 @@ func run() -> void:
 	camera.queue_free()
 	# Native providers must actually select, reserve, move and render the
 	# approved terrain motion. This is not just a helper-only unit test.
-	for species: String in ["core:woodland_deer","core:kabuk_sirti","core:iz_avcisi"]: exercise_provider(species)
+	for species: String in ["core:woodland_deer","core:kabuk_sirti","core:iz_avcisi","core:fisilti_tavsani"]: exercise_provider(species)
 	# Integration: the main scene must have the same coordinator for all providers.
 	var game: Node3D=load("res://voxel3d/main.tscn").instantiate(); root.add_child(game)
 	game.set_process(false); game.set_physics_process(false)
