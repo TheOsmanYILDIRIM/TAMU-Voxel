@@ -457,7 +457,9 @@ static func valid_profile_record(entry: Dictionary,slot: int,record: Dictionary)
 		"legacy":
 			if record.size()!=2 or not finite_between(record.get("health"),1.0,maximum) or floorf(float(record["health"]))!=float(record["health"]): return false
 		_: return false
-	return finite_between(record.get("health"),0.0,maximum) and float(record["health"])>0.0
+	# JSON decimal round trips can exceed the binary HP product by a few ULPs.
+	# Keep the bound strict apart from serialization precision (not gameplay HP).
+	return finite_between(record.get("health"),0.0,maximum+maxf(1.0,maximum)*1e-12) and float(record["health"])>0.0
 
 static func valid_mob_state(value: Variant,region: String,counts: Dictionary,removed: Dictionary) -> bool:
 	if not value is Dictionary or value.size()!=2 or value.get("version")!=1 or not value.get("actors") is Dictionary: return false

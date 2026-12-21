@@ -238,6 +238,11 @@ func run() -> void:
 	var age_a := C.life_initial_days(deer_life,"adult","surface:woodland_deer:0")
 	var age_b := C.life_initial_days(deer_life,"adult","surface:woodland_deer:1")
 	check(age_a!=age_b and C.life_stage(deer_life,age_a)=="adult" and C.life_stage(deer_life,age_b)=="adult","initial deer ages staggered within approved adult stage")
+	var rabbit_child := C.birth_id("core:fisilti_tavsani",0,3)
+	var rabbit_record: Dictionary=JSON.parse_string(JSON.stringify(C.newborn_record("core:fisilti_tavsani",Vector2i.ZERO,[0,0],3)))
+	check(C.valid_live_record(rabbit_child,rabbit_record,"surface",{}),"fractional newborn HP survives actual JSON round trip")
+	rabbit_record["health"]=float(rabbit_record["health"])+0.001
+	check(not C.valid_live_record(rabbit_child,rabbit_record,"surface",{}),"fractional newborn HP bound still rejects over-limit value")
 	var predator_child := C.birth_id("core:iz_avcisi",0,7)
 	var predator_record := C.newborn_record("core:iz_avcisi",Vector2i.ZERO,[],7)
 	check(C.valid_live_record(predator_child,predator_record,"surface",{}) and C.birth_id("core:iz_avcisi",1,7).is_empty(),"hunter birth identity and juvenile record validate")
