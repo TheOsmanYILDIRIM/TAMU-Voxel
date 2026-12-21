@@ -682,8 +682,8 @@ func run() -> void:
 				if not C.valid_population_records(page.get("mob_state",{}).get("actors",{}),page.get("carcasses",{}),region,page.get("mob_counts",{})): print("INVALID_POPULATION ",page.get("mob_state",{}).get("actors",{}).keys()," corpses=",page.get("carcasses",{}).keys())
 			for page_key: String in migration_save.get("streamed_regions",{}):
 				var page: Dictionary=migration_save.streamed_regions[page_key]
-				var r: String=page_key.get_slice(":",0)
-				if game.validate_page_record(page,r,migration_save.clock.day)!=OK: print("INVALID_STREAMED_PAGE ",page_key)
+				var saved_region: String=page_key.get_slice(":",0)
+				if game.validate_page_record(page,saved_region,migration_save.clock.day)!=OK: print("INVALID_STREAMED_PAGE ",page_key)
 		else: print("MIGRATION_RESTORED live=",game.hunting.hunters.has(migrant_id)," dormant=",game.dormant_mobs.get(migrant_id,{}))
 		check(restored==OK and game.hunting.hunters.has(migrant_id) and game.hunting.hunters[migrant_id]["age"]=="adult","migration identity survives real JSON save/load")
 		for step: int in range(4):
