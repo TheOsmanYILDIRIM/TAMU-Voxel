@@ -1,0 +1,291 @@
+name: C02 offline AI animation comparison
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/c02-ai-motion.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sample:
+    name: ${{ matrix.model }} / original C02 deer
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [unimate, anytop]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      OMP_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
+      HF_HUB_DISABLE_XET: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065b
+        with:
+          python-version: '3.10'
+      - name: Export exact approved deer rig and source gait calibration
+        run: |
+          set -euxo pipefail
+          python -m pip install numpy==1.26.4 scipy==1.11.4 Pillow
+          mkdir -p "$RUNNER_TEMP/deer" "$GITHUB_WORKSPACE/ai-motion-output"
+          cat > "$RUNNER_TEMP/deer/export.py" <<'PY'
+          import ast, json, struct, sys
+          from pathlib import Path
+          import numpy as np
+          from PIL import Image
+          from scipy.spatial.transform import Rotation
+          repo, out = Path(sys.argv[1]), Path(sys.argv[2])
+          source = (repo/'voxel3d/woodland_deer_data.gd').read_text()
+          def arr(key):
+              start=source.index('[',source.index('const '+key+' ='))
+              depth=0
+              for end in range(start,len(source)):
+                  depth += (source[end]=='[')-(source[end]==']')
+                  if depth==0: return np.array(ast.literal_eval(source[start:end+1]))
+              raise ValueError(key)
+          P=arr('PARENTS').astype(int); J=arr('PIVOTS')*.05; V=arr('VERTICES')
+          F=arr('INDICES').reshape(-1,3).astype(np.uint16)
+          names=['Root','Spine','Chest','Pelvis','Neck','Head','LeftEar','RightEar','Tail','LeftForeShoulder','LeftForeKnee','LeftForeHoof','LeftHip','LeftHindKnee','LeftHindHoof','RightForeShoulder','RightForeKnee','RightForeHoof','RightHip','RightHindKnee','RightHindHoof']
+          assert len(P)==21 and len(F)==1274 and len(V)==1492
+          xyz=V[:,:3]*.05; normals=V[:,3:6]; uv=V[:,6:8]/256.
+          # Godot uses clockwise fronts; choose the winding consistent with stored normals.
+          cross=np.cross(xyz[F[:,1]]-xyz[F[:,0]],xyz[F[:,2]]-xyz[F[:,0]])
+          flip=(cross*normals[F[:,0]]).sum(1)<0
+          F[flip]=F[flip][:,[0,2,1]]
+          weights=V[:,12:16]/65535.; assert np.allclose(weights.sum(1),1,atol=2e-5)
+          Image.open(repo/'voxel3d/assets/woodland_deer_skin.webp').save(out/'skin.png')
+          def glb(path, frames=None, fps=20):
+              b=bytearray(); views=[]; acc=[]
+              def view(data):
+                  while len(b)%4: b.append(0)
+                  n=len(views); views.append(dict(buffer=0,byteOffset=len(b),byteLength=len(data))); b.extend(data); return n
+              def a(data,typ,ctype=5126,bounds=False):
+                  data=np.asarray(data,dtype={5126:'<f4',5123:'<u2'}[ctype])
+                  n=len(acc); d=dict(bufferView=view(data.tobytes()),componentType=ctype,count=len(data),type=typ)
+                  if bounds: d.update(min=np.atleast_1d(data.min(0)).tolist(),max=np.atleast_1d(data.max(0)).tolist())
+                  acc.append(d);return n
+              nodes=[]
+              for i,n in enumerate(names):
+                  q=dict(name=n,translation=(J[i]-(J[P[i]] if P[i]>=0 else 0)).tolist())
+                  kids=np.flatnonzero(P==i).tolist()
+                  if kids:q['children']=kids
+                  nodes.append(q)
+              nodes.append(dict(name='Approved_C02',mesh=0,skin=0))
+              inv=np.repeat(np.eye(4)[None],len(P),axis=0);inv[:,:3,3]=-J
+              ib=a(inv.transpose(0,2,1),'MAT4')
+              attr=dict(POSITION=a(xyz,'VEC3',bounds=True),NORMAL=a(normals,'VEC3'),TEXCOORD_0=a(uv,'VEC2'),JOINTS_0=a(V[:,8:12],'VEC4',5123),WEIGHTS_0=a(weights,'VEC4'))
+              g=dict(asset=dict(version='2.0'),scene=0,scenes=[dict(nodes=[0,21])],nodes=nodes,skins=[dict(joints=list(range(21)),inverseBindMatrices=ib,skeleton=0)],meshes=[dict(primitives=[dict(attributes=attr,indices=a(F.ravel(),'SCALAR',5123),material=0)])],images=[dict(bufferView=view((out/'skin.png').read_bytes()),mimeType='image/png')],textures=[dict(source=0)],materials=[dict(pbrMetallicRoughness=dict(baseColorTexture=dict(index=0),metallicFactor=0,roughnessFactor=1),doubleSided=True)])
+              if frames is not None:
+                  rot,root=frames
+                  assert rot.shape[1:]==(21,4) and len(rot)==len(root) and np.isfinite(rot).all() and np.isfinite(root).all()
+                  t=a(np.arange(len(rot))/fps,'SCALAR',bounds=True); sam=[]; ch=[]
+                  for i in range(21):
+                      sam.append(dict(input=t,output=a(rot[:,i],'VEC4'),interpolation='LINEAR'));ch.append(dict(sampler=i,target=dict(node=i,path='rotation')))
+                  sam.append(dict(input=t,output=a(root,'VEC3'),interpolation='LINEAR'));ch.append(dict(sampler=21,target=dict(node=0,path='translation')))
+                  g['animations']=[dict(name='AnyTop generated',samplers=sam,channels=ch)]
+              g.update(buffers=[dict(byteLength=len(b))],bufferViews=views,accessors=acc)
+              js=json.dumps(g,separators=(',',':')).encode();js+=b' '*(-len(js)%4);b+=b'\0'*(-len(b)%4)
+              path.write_bytes(struct.pack('<4sII',b'glTF',2,12+8+len(js)+8+len(b))+struct.pack('<I4s',len(js),b'JSON')+js+struct.pack('<I4s',len(b),b'BIN\0')+b)
+          def bvh(path,frames):
+              lines=['HIERARCHY']; order=[]
+              def rec(i,d):
+                  order.append(i); s='  '*d
+                  lines.extend([s+('ROOT ' if i==0 else 'JOINT ')+names[i],s+'{',s+'  OFFSET '+' '.join(map(str,J[i]-(J[P[i]] if P[i]>=0 else 0))),s+'  CHANNELS '+('6 Xposition Yposition Zposition ' if i==0 else '3 ')+'Zrotation Xrotation Yrotation'])
+                  children=np.flatnonzero(P==i)
+                  for c in children:rec(int(c),d+1)
+                  if len(children)==0: lines.extend([s+'  End Site',s+'  {',s+'    OFFSET 0 0 0',s+'  }'])
+                  lines.append(s+'}')
+              rec(0,0)
+              lines.extend(['MOTION','Frames: '+str(len(frames)),'Frame Time: 0.05'])
+              for fr in frames:
+                  q=Rotation.from_quat(np.array(fr['q'])).as_euler('ZXY',degrees=True)
+                  row=list(fr['root'])+q[order].ravel().tolist();lines.append(' '.join(map(str,row)))
+              path.write_text('\n'.join(lines)+'\n')
+          if len(sys.argv)>3 and sys.argv[3]=='retarget':
+              import BVH
+              anim,n,dt=BVH.load(sys.argv[4])
+              assert set(n)==set(names),n
+              order=[n.index(x) for x in names]
+              # Canonical AnyTop offset lengths differ from the native rig by a uniform scale.
+              src=np.array([J[i]-J[P[i]] for i in range(1,len(P))])
+              dst=anim.offsets[order][1:]
+              scale=np.linalg.norm(dst)/np.linalg.norm(src)
+              assert scale>0 and np.isfinite(scale)
+              # AnyTop faces +Z: its cross(up,right-left) uses the opposite X sign,
+              # so our face pair below explicitly preserves the original +Z.
+              residual=np.max(np.linalg.norm(dst/scale-src,axis=1))
+              assert residual<0.02,('canonical rest basis mismatch',residual)
+              qu=anim.rotations.qs[:,order]
+              rot=qu[:,:,[1,2,3,0]]
+              root=anim.positions[:,order[0]]/scale
+              root[:,1]-=root[0,1]
+              glb(out/'anytop.glb',(rot,root),round(1/dt))
+          else:
+              glb(out/'deer.glb')
+              if (out/'gaits.json').exists():
+                  clips=json.loads((out/'gaits.json').read_text()); (out/'bvh').mkdir(exist_ok=True)
+                  for k,v in clips.items(): bvh(out/'bvh'/f'{k}.bvh',v)
+          PY
+          python "$RUNNER_TEMP/deer/export.py" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/deer"
+          if [ "${{ matrix.model }}" = anytop ]; then
+            # Isolate native deer scripts from the game and its Voxel Tools dependency.
+            p="$RUNNER_TEMP/native"; mkdir -p "$p/voxel3d/assets"
+            cp voxel3d/{woodland_deer,woodland_deer_data,mob_config,mob_step,scale}.gd "$p/voxel3d/"
+            cp voxel3d/assets/woodland_deer_skin.webp "$p/voxel3d/assets/"
+            printf 'config_version=5\n[application]\nconfig/name="C02 calibration"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n' > "$p/project.godot"
+            cat > "$p/calibrate.gd" <<'GD'
+          extends SceneTree
+          const Deer = preload("res://voxel3d/woodland_deer.gd")
+          func floor_at(_p: Vector3) -> float:
+              return 0.0
+          func sample(d: Node3D, at: Vector3) -> Dictionary:
+              var q := []
+              for i in range(d.rig.get_bone_count()):
+                  var rot: Quaternion = d.rig.get_bone_pose_rotation(i)
+                  q.append([rot.x,rot.y,rot.z,rot.w])
+              var p: Vector3 = d.rig.get_bone_pose_position(0)+at
+              return {"q":q,"root":[p.x,p.y,p.z]}
+          func _initialize() -> void:
+              call_deferred("execute")
+          func execute() -> void:
+              var clips := {}
+              for gait: String in ["rest","walk","trot","run"]:
+                  var d = Deer.new()
+                  root.add_child(d)
+                  var frames := []
+                  var speed: float = {"rest":0.0,"walk":0.30,"trot":0.62,"run":1.15}[gait]
+                  for i in range(120):
+                      var at := Vector3(0,0,i*0.05*speed)
+                      if gait != "rest": d.advance(at,0.05,gait,floor_at)
+                      frames.append(sample(d,at))
+                  clips[gait]=frames
+                  d.free()
+              var f := FileAccess.open(OS.get_environment("CALIBRATION"),FileAccess.WRITE)
+              f.store_string(JSON.stringify(clips))
+              quit()
+          GD
+            curl -fL --retry 3 -o "$RUNNER_TEMP/godot.zip" https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip
+            echo "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  $RUNNER_TEMP/godot.zip" | sha512sum -c
+            unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP"
+            g="$RUNNER_TEMP/Godot_v4.7.2-stable_linux.x86_64"
+            "$g" --headless --editor --path "$p" --import > "$RUNNER_TEMP/native-import.log" 2>&1
+            CALIBRATION="$RUNNER_TEMP/deer/gaits.json" timeout 60 "$g" --headless --path "$p" -s res://calibrate.gd
+            test -s "$RUNNER_TEMP/deer/gaits.json"
+            python "$RUNNER_TEMP/deer/export.py" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/deer"
+          fi
+      - name: UniMate CPU inference (one forward trot)
+        if: matrix.model == 'unimate'
+        run: |
+          set -euxo pipefail
+          git clone https://github.com/Friedrich-M/UniMate.git "$RUNNER_TEMP/UniMate"
+          cd "$RUNNER_TEMP/UniMate"; git checkout b78c7807df7cf4231d4e67f8d0ece29c5e11025b
+          python -m pip install 'setuptools<81'
+          python -m pip install torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cpu
+          sed -E '/^torch==|^torchvision==|^--extra-index-url https:\/\/download.pytorch.org/d' requirements.txt > requirements.cpu.txt
+          python -m pip install -r requirements.cpu.txt --no-build-isolation
+          hf download Linzhan/UniMate --repo-type model --local-dir outputs --include 'unimate_uniml3d_f60_v3/*.json' --include 'unimate_uniml3d_f60_v3/*.npy' --include 'unimate_uniml3d_f60_v3/checkpoints/checkpoint_step_150000.pt'
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path('outputs/unimate_uniml3d_f60_v3/config.json')
+          d=json.loads(p.read_text());d.setdefault('sampling',{})['device']='cpu';p.write_text(json.dumps(d))
+          PY
+          python -m data_process.rig_preprocess run --input "$RUNNER_TEMP/deer/deer.glb" --output_dir outputs/rig/deer --annotate rule --face_r RightHip --face_l LeftHip --no_review
+          python -m unimate.inference.sample --exp_dir outputs/unimate_uniml3d_f60_v3 --asset outputs/rig/deer --prompt "An object trots forward." --num_repetitions 1 --batch_size 1 --seed 42 --output_dir outputs/samples/deer
+          bash scripts/run_animate_motion.sh outputs/samples/deer
+          find outputs/samples/deer -name '*.mp4' -exec cp {} "$GITHUB_WORKSPACE/ai-motion-output/" \;
+          cp outputs/samples/deer/manifest.json "$GITHUB_WORKSPACE/ai-motion-output/"
+          mapfile -t clips < <(find outputs/samples/deer/animated -name '*.glb')
+          test "${#clips[@]}" -eq 1
+          cp "${clips[0]}" "$RUNNER_TEMP/deer/result.glb"
+      - name: AnyTop CPU inference (one quadruped sample, no text control)
+        if: matrix.model == 'anytop'
+        run: |
+          set -euxo pipefail
+          git clone https://github.com/Anytop2025/Anytop.git "$RUNNER_TEMP/AnyTop"
+          cd "$RUNNER_TEMP/AnyTop"; git checkout e780d1575ca0121f29bb53821b309cf564156a95
+          python -m pip install torch==2.4.1 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install 'setuptools<81' numpy==1.24.4 scipy==1.10.1 matplotlib==3.7.5 moviepy==1.0.3 imageio imageio-ffmpeg spacy==3.7.2 transformers==4.46.3 sentencepiece==0.2.0 num2words tqdm networkx==3.1 blobfile pyyaml huggingface-hub==0.30.1
+          python -m pip install --no-build-isolation git+https://github.com/inbar-2344/Motion.git
+          python -m spacy download en_core_web_sm
+          python - <<'PY'
+          from huggingface_hub import snapshot_download
+          from pathlib import Path
+          from utils.hf_handler import link_all_checkpoints
+          p=snapshot_download('inbar2344/AnyTop',allow_patterns=['checkpoints/quad*/*','dataset/*'])
+          link_all_checkpoints(p)
+          # Upstream generate hardcodes its text encoder device; use the same CPU
+          # device as its existing dist_util.dev() fallback.
+          q=Path('sample/generate.py');s=q.read_text()
+          assert "device='cuda'" in s
+          q.write_text(s.replace("device='cuda'","device=str(dist_util.dev())"))
+          PY
+          python -m utils.process_new_skeleton --object_name TAMUDeer --bvh_dir "$RUNNER_TEMP/deer/bvh" --save_dir "$RUNNER_TEMP/deer/cond" --face_joints_names LeftHip RightHip LeftForeShoulder RightForeShoulder --tpos_bvh "$RUNNER_TEMP/deer/bvh/rest.bvh"
+          model=$(find -L save -path '*quad*' -name 'model*.pt' | sort | tail -1)
+          test -n "$model"
+          python -m sample.generate --model_path "$model" --object_type TAMUDeer --num_repetitions 1 --motion_length 3 --device -1 --seed 42 --cond_path "$RUNNER_TEMP/deer/cond/cond.npy" --output_dir "$RUNNER_TEMP/deer/samples"
+          mapfile -t clips < <(find "$RUNNER_TEMP/deer/samples" -name '*.bvh')
+          test "${#clips[@]}" -eq 1
+          python "$RUNNER_TEMP/deer/export.py" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/deer" retarget "${clips[0]}"
+          cp "$RUNNER_TEMP/deer/anytop.glb" "$RUNNER_TEMP/deer/result.glb"
+          cp "$RUNNER_TEMP/deer/samples/"* "$GITHUB_WORKSPACE/ai-motion-output/"
+      - name: Render generated animation on the actual textured deer
+        run: |
+          set -euxo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends blender ffmpeg xvfb
+          cat > "$RUNNER_TEMP/deer/render.py" <<'PY'
+          import bpy, sys, math
+          from mathutils import Vector
+          src, dst = sys.argv[sys.argv.index('--')+1:]
+          bpy.ops.wm.read_factory_settings(use_empty=True)
+          bpy.ops.import_scene.gltf(filepath=src)
+          scene=bpy.context.scene
+          meshes=[o for o in scene.objects if o.type=='MESH']
+          rigs=[o for o in scene.objects if o.type=='ARMATURE']
+          assert meshes and rigs, 'missing original rig/mesh'
+          actions=[a for a in bpy.data.actions if a.frame_range[1]>a.frame_range[0]]
+          assert actions, 'no generated motion'
+          start=int(min(a.frame_range[0] for a in actions)); end=int(max(a.frame_range[1] for a in actions))
+          assert end>start
+          scene.frame_start=start;scene.frame_end=end
+          scene.frame_set(start)
+          dg=bpy.context.evaluated_depsgraph_get()
+          def bounds():
+              pts=[o.matrix_world@Vector(v) for m in meshes for o in [m.evaluated_get(dg)] for v in o.bound_box]
+              lo=Vector(tuple(min(v[i] for v in pts) for i in range(3))); hi=Vector(tuple(max(v[i] for v in pts) for i in range(3)))
+              return (lo+hi)*.5, max(hi-lo)
+          center,span=bounds(); assert span>0
+          bpy.ops.object.camera_add();cam=bpy.context.object;scene.camera=cam
+          cam.data.type='ORTHO';cam.data.ortho_scale=span*1.6
+          # Follow translation but retain the same fixed three-quarter camera.
+          for frame in range(start,end+1):
+              scene.frame_set(frame);center,_=bounds()
+              cam.location=center+Vector((3,-5,2.4))*span
+              cam.rotation_euler=(center-cam.location).to_track_quat('-Z','Y').to_euler()
+              cam.keyframe_insert(data_path='location',frame=frame);cam.keyframe_insert(data_path='rotation_euler',frame=frame)
+          scene.render.engine='BLENDER_WORKBENCH'
+          sh=scene.display.shading;sh.light='STUDIO';sh.color_type='TEXTURE';sh.show_shadows=True;sh.show_cavity=True
+          sh.background_type='WORLD';scene.world.color=(.12,.12,.12)
+          scene.render.resolution_x=640;scene.render.resolution_y=480;scene.render.resolution_percentage=100
+          scene.render.image_settings.file_format='PNG';scene.render.filepath=dst+'/frame-'
+          bpy.ops.render.render(animation=True)
+          print('RENDERED_AI_MESH_FRAMES',end-start+1,'FPS',scene.render.fps)
+          open(dst+'/fps.txt','w').write(str(scene.render.fps))
+          PY
+          mkdir -p "$RUNNER_TEMP/frames"
+          xvfb-run -a blender -b -t 4 -P "$RUNNER_TEMP/deer/render.py" -- "$RUNNER_TEMP/deer/result.glb" "$RUNNER_TEMP/frames"
+          fps=$(cat "$RUNNER_TEMP/frames/fps.txt")
+          ffmpeg -y -framerate "$fps" -pattern_type glob -i "$RUNNER_TEMP/frames/frame-*.png" -c:v libx264 -pix_fmt yuv420p -movflags +faststart "ai-motion-output/${{ matrix.model }}-C02.mp4"
+          ffprobe -v error -select_streams v:0 -show_entries stream=nb_frames,duration -of json "ai-motion-output/${{ matrix.model }}-C02.mp4"
+          test -s "ai-motion-output/${{ matrix.model }}-C02.mp4"
+          cp "$RUNNER_TEMP/deer/result.glb" "ai-motion-output/${{ matrix.model }}-C02-preview.glb"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: C02-${{ matrix.model }}-experiment
+          path: ai-motion-output/
+          if-no-files-found: warn
