@@ -1,7 +1,7 @@
 name: TAMU 3D voxel prototype
 on:
   push:
-    branches: ['experiment/voxel-3d']
+    branches: ['main', 'experiment/voxel-3d']
   workflow_dispatch:
 permissions:
   contents: read
