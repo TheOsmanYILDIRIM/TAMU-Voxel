@@ -262,6 +262,7 @@ func run() -> void:
 	var birth_corpse: Dictionary={}
 	birth_corpse[C.birth_id("core:woodland_deer",0,6)]={"cell":[0,0],"portions":2}
 	check(C.valid_population_records(birth_actors,{},"surface",{}) and not C.valid_population_records(birth_actors,birth_corpse,"surface",{}),"birth cap includes uneaten remains")
+	check(not C.SPECIES.has("core:yosun_gezgincigi") and C.C04_CANDIDATE["habitat"]=="moist_forest_floor","C04 behavior candidate remains outside live registry until terrain approval")
 	# New land creature admission: both directions must exist on its actual
 	# visual implementation. Legacy placeholder is the only existing exception.
 	for species: String in C.SPECIES:

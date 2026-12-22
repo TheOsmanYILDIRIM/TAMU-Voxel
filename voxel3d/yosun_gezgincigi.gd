@@ -1,5 +1,5 @@
 extends Node3D
-## C04 approved V2 attack + seven unchanged clips. In-place rigid skin, no AI.
+## C04 approved V2 attack + seven unchanged clips. In-place rigid skin; live movement adapter below.
 const REST_PATH := "res://voxel3d/data/yosun_gezgincigi_v2.zip"
 const PATH := "res://voxel3d/data/yosun_gezgincigi_animation.zip"
 const REST_SHA := "d5180a875a890896081a678eed398d5f9ffaea25a194aae001d1d080b50fd259"
@@ -199,3 +199,45 @@ func advance_preview(dt: float) -> void:
 	var c: Dictionary=data["clips"][clip]
 	var duration := float(c["duration"])
 	seek(clip,fposmod(elapsed+dt,duration) if bool(c["loop"]) else minf(elapsed+dt,duration))
+
+# Live provider adapter: +X source forward maps to the shared +Z heading.
+# The approved pose bank and preview seek implementation above are unchanged.
+const C = preload("res://voxel3d/mob_config.gd")
+const DEATH_DURATION := 2.8
+var heading := 0.0
+var precise_ground := true
+var death_time := -1.0
+var action_clock := -1.0
+var last_position := Vector3.ZERO
+var initialized := false
+
+func reset_motion(at: Vector3,_ground: Callable) -> void:
+	last_position=at; initialized=true; rotation.y=heading-PI/2.0
+
+func advance(at: Vector3,dt: float,requested: String,_ground: Callable,precise: bool=true) -> void:
+	if not is_instance_valid(skeleton) or dt<=0.0: return
+	if not initialized: reset_motion(at,_ground)
+	precise_ground=precise
+	var delta := at-last_position; delta.y=0.0; last_position=at
+	if death_time>=0.0:
+		death_time=minf(DEATH_DURATION,death_time+dt); seek("death",death_time); return
+	var name := requested
+	if delta.length()>0.00001:
+		heading=rotate_toward(heading,atan2(delta.x,delta.z),C.C04_TURN*dt)
+		name="run" if requested in ["run","flee"] else "walk"
+	elif name in ["walk","run","trot","flee"]: name="idle"
+	if name=="graze": name="feed"
+	if name=="attack": name="defend"
+	if name not in CLIPS: name="idle"
+	rotation.y=heading-PI/2.0
+	var t := elapsed if clip==name else 0.0
+	if name in ["walk","run"]:
+		t+=delta.length()/(C.C04_NATIVE_RUN if name=="run" else C.C04_NATIVE_WALK)
+	elif name in ["feed","drink","defend","hurt"] and action_clock>=0.0: t=action_clock
+	else: t+=dt
+	var duration := float(data["clips"][name]["duration"])
+	seek(name,fposmod(t,duration) if bool(data["clips"][name]["loop"]) else minf(t,duration))
+
+func die() -> void:
+	if death_time>=0.0: return
+	death_time=0.0; seek("death",0.0)

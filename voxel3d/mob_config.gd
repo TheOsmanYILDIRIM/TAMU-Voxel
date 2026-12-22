@@ -133,6 +133,32 @@ const C01_SAFE := 11.0
 const C01_MEMORY := 6.0
 const C01_HERD_DISTANCE := 4.0
 const C01_HOME := 18.0
+# C04 — provisional balance; NOT admitted until both terrain clips are visually approved.
+const C04_HEALTH := 52.0
+const C04_WALK := 0.30
+const C04_RUN := 0.85
+const C04_ACCEL := 1.1
+const C04_FLEE_ACCEL := 2.0
+const C04_BRAKE := 1.5
+const C04_TURN := 2.0
+const C04_NATIVE_WALK := 0.20/(0.72*(34.0/30.0))
+const C04_NATIVE_RUN := 0.28/(0.66*(20.0/30.0))
+const C04_STRIKE := 7.0
+const C04_REACH := 1.25
+const C04_STRIKE_TIMES := [15.0/30.0,24.0/30.0]
+const C04_ATTACK_DURATION := 1.2
+const C04_HURT_DURATION := 14.0/30.0
+const C04_FEED_PLUCK := 0.8
+const C04_FEED_CONSUME := 3.2
+const C04_FEED_DURATION := 4.8
+const C04_DRINK_IMPACT := 1.4
+const C04_DRINK_DURATION := 3.6
+const C04_MEMORY := 7.0
+const C04_FLEE_FRACTION := 0.35
+# Staged definition, deliberately outside SPECIES. It cannot spawn, migrate,
+# or reserve save IDs until the terrain-animation admission requirement is met.
+const C04_CANDIDATE := {"key":"yosun_gezgincigi","life":{"mature":6,"elder":24,"death":34,"birth_interval":6,"birth_extra":1},"movement":{"step_lead":0,"radius":1,"max_step":0,"max_relief":0,"dry_only":true},"label":"Yosun Gezginciği","provider_script":"res://voxel3d/yosun_gezgincigi_population.gd","provider_name":"YosunGezgincigiPopulation","seed_offset":206,"hunt_priority":2,"xp":12,"diet":"herbivore","temperament":"defensive","social":false,"bravery":0.35,"habitat":"moist_forest_floor","speeds":{"walk":C04_WALK,"trot":C04_WALK,"run":C04_RUN},"accel":C04_ACCEL,"flee_accel":C04_FLEE_ACCEL,"brake":C04_BRAKE,"turn":C04_TURN,"alert":2.6,"panic":1.5,"memory":C04_MEMORY,"visual_script":"res://voxel3d/yosun_gezgincigi.gd","region":"surface","initial_slots":1,"slot_limit":2,"group_size":1,"corpse_portions":2,"profile":"herbivore","category":"prey","health":C04_HEALTH,"save_profile":"grazer","policy":"core:yosun_defensive"}
+
 # O01 normal player travel; same metre/second world as the mob catalogue.
 # A separate sprint control is not part of the current movement contract.
 const PLAYER_WALK := 1.40

@@ -56,6 +56,9 @@ jobs:
           timeout 120 xvfb-run -a -s "-screen 0 540x960x24" godot --path . --resolution 540x960 --windowed --audio-driver Dummy -s res://voxel3d/tests/yosun_gezgincigi_preview_test.gd 2>&1 | tee "$RUNNER_TEMP/c04_preview.log"
           grep -F 'C04_PREVIEW_FAILURES=0' "$RUNNER_TEMP/c04_preview.log"
           if grep -E 'SCRIPT ERROR|Parse Error|FAIL:|SHADER ERROR' "$RUNNER_TEMP/c04_preview.log"; then exit 1; fi
+          timeout 75 godot --headless --path . -s res://voxel3d/tests/yosun_gezgincigi_behavior_test.gd 2>&1 | tee "$RUNNER_TEMP/c04_behavior.log"
+          grep -F 'C04_BEHAVIOR_FAILURES=0' "$RUNNER_TEMP/c04_behavior.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "$RUNNER_TEMP/c04_behavior.log"; then exit 1; fi
           timeout 100 godot --headless --path . -s res://voxel3d/tests/mob_runtime_test.gd 2>&1 | tee "$RUNNER_TEMP/mob_runtime.log"
           grep -F 'MOB_RUNTIME_FAILURES=0' "$RUNNER_TEMP/mob_runtime.log"
           timeout 100 godot --headless --path . -s res://voxel3d/tests/fisilti_tavsani_test.gd 2>&1 | tee "$RUNNER_TEMP/c01.log"
