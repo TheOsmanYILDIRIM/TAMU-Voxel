@@ -70,7 +70,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/c03/voxel3d/data" "$RUNNER_TEMP/c03-apk"
-          cp voxel3d/taskabuk_mesh.gd voxel3d/taskabuk_benchmark.gd voxel3d/taskabuk_benchmark.tscn "$RUNNER_TEMP/c03/voxel3d/"
+          cp voxel3d/icon.svg voxel3d/taskabuk_mesh.gd voxel3d/taskabuk_benchmark.gd voxel3d/taskabuk_benchmark.tscn "$RUNNER_TEMP/c03/voxel3d/"
           cp voxel3d/data/taskabuk_mesh.zip "$RUNNER_TEMP/c03/voxel3d/data/"
           python - <<'PY'
           from pathlib import Path
@@ -78,7 +78,7 @@ jobs:
           p=Path(os.environ["RUNNER_TEMP"])/"c03"
           config=Path("project.godot").read_text()
           config=config.replace('TAMU Voxel 3D Wilderness','TAMU C03 100 Test').replace('res://voxel3d/main.tscn','res://voxel3d/taskabuk_benchmark.tscn')
-          config='\n'.join(x for x in config.splitlines() if not x.startswith(('config/icon=','SaveManager=')))
+          config='\n'.join(x for x in config.splitlines() if not x.startswith('SaveManager='))
           (p/"project.godot").write_text(config+"\n")
           preset=Path("export_presets.cfg").read_text()
           preset=preset.replace('com.avenox.tamu.voxel3d.wilderness','com.avenox.tamu.c03benchmark').replace('TAMU Voxel 0.4','TAMU C03 100 Test')
