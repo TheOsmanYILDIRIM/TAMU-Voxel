@@ -15,6 +15,7 @@ var mob_runtime: MobRuntime
 var enemy_records: Dictionary = {}
 const Appearance = preload("res://voxel3d/appearance.gd")
 const Customization = preload("res://voxel3d/character_customization.gd")
+const TaskabukPreview = preload("res://voxel3d/taskabuk_preview.gd")
 const S = preload("res://voxel3d/scale.gd")
 const Rules = preload("res://voxel3d/world_rules.gd")
 const Inventory = preload("res://scripts/inventory_bridge.gd")
@@ -1265,12 +1266,26 @@ func show_map() -> void:
 
 func show_settings() -> void:
 	var box := panel("Ayarlar / Kayıt")
-	if not legacy_generation: button(box,"Karakter kişiselleştirme",show_customization)
+	if not legacy_generation:
+		button(box,"Karakter kişiselleştirme",show_customization)
+		button(box,"Taşkabuk modelini incele",show_taskabuk_preview)
 	button(box,"Kaydet",func(): message("Kayıt: " + error_string(save_game())))
 	button(box,"Yükle",func(): message("Yükleme: " + error_string(load_game())))
 	button(box,"Duraklat / Sürdür",func(): paused_game = not paused_game; message("Duraklatıldı" if paused_game else "Sürüyor"))
 	button(box,"FPS / performans aç-kapat",toggle_performance)
 	button(box,"Sesi aç / kapat",func(): AudioServer.set_bus_mute(0,not AudioServer.is_bus_mute(0)))
+
+func show_taskabuk_preview() -> void:
+	if legacy_generation or is_instance_valid(customization_layer): return
+	clear_panel()
+	customization_was_paused = paused_game
+	paused_game = true
+	customization_layer = CanvasLayer.new()
+	customization_layer.layer = 20
+	add_child(customization_layer)
+	var ui := TaskabukPreview.new()
+	ui.dismissed.connect(close_customization)
+	customization_layer.add_child(ui)
 
 func show_customization() -> void:
 	if legacy_generation or is_instance_valid(customization_layer): return

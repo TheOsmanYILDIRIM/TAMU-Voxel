@@ -1,6 +1,6 @@
 extends RefCounted
-## C03 V14 approved rest model; no behavior, animation or normal map.
-const PATH := "res://voxel3d/data/taskabuk_v14.zip"
+## C03 V4 measured-contrast approved rest model; no behavior, animation or normal map.
+const PATH := "res://voxel3d/data/taskabuk_v4.zip"
 static var shared_mesh: ArrayMesh
 static var shared_material: StandardMaterial3D
 static var part_indices := PackedInt32Array()
@@ -11,7 +11,7 @@ static func load_source() -> bool:
 		return true
 	var z := ZIPReader.new()
 	if z.open(PATH) != OK:
-		push_error("C03 V14 archive missing")
+		push_error("C03 V4 archive missing")
 		return false
 	var value: Variant = JSON.parse_string(z.read_file("manifest.json").get_string_from_utf8())
 	var raw_p := z.read_file("positions.f32")
@@ -22,15 +22,15 @@ static func load_source() -> bool:
 	var image := Image.new()
 	var err := image.load_webp_from_buffer(z.read_file("skin.webp"))
 	z.close()
-	if not value is Dictionary or err != OK or image.get_size() != Vector2i(2048, 2048):
+	if not value is Dictionary or err != OK or image.get_size() != Vector2i(256, 256):
 		push_error("C03 invalid manifest or albedo")
 		return false
 	var meta: Dictionary = value
 	var count := int(meta.get("vertex_count", 0))
 	var faces := int(meta.get("triangles", 0))
-	if int(meta.get("version", 0)) != 14 or count != 47516 or faces != 23758 or int(meta.get("cells", 0)) != 19985 or bool(meta.get("normal_map", true)):
+	if int(meta.get("version", 0)) != 4 or str(meta.get("revision", "")) != "measured_contrast" or count != 8745 or faces != 3336 or int(meta.get("texture_size", 0)) != 256 or bool(meta.get("normal_map", true)):
 		return false
-	if not meta.has("part_keys") or meta["part_keys"].size() != 121:
+	if not meta.has("part_keys") or meta["part_keys"].size() != 93:
 		return false
 	if raw_p.size() != count * 12 or raw_n.size() != count * 12 or raw_uv.size() != count * 8 or raw_idx.size() != faces * 12 or raw_owner.size() != count * 4:
 		return false
@@ -51,7 +51,7 @@ static func load_source() -> bool:
 		var t := Vector2(uv[i * 2], uv[i * 2 + 1])
 		if not a.is_finite() or not b.is_finite() or not t.is_finite():
 			return false
-		if absf(b.length_squared() - 1.0) > 0.001 or t.x < 0.0 or t.x > 1.0 or t.y < 0.0 or t.y > 1.0 or owners[i] < 0 or owners[i] >= 121:
+		if absf(b.length_squared() - 1.0) > 0.001 or t.x < 0.0 or t.x > 1.0 or t.y < 0.0 or t.y > 1.0 or owners[i] < 0 or owners[i] >= 93:
 			return false
 		vertices[i] = a
 		normals[i] = b
@@ -78,7 +78,7 @@ static func load_source() -> bool:
 	material.roughness = 1.0
 	material.metallic = 0.0
 	material.normal_enabled = false
-	# V14 has a 3-texel chart gutter; do not sample unvalidated lower mips.
+	# Preserve the approved albedo and UV sampling; no unvalidated lower mips.
 	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	material.texture_repeat = false
 	var result := ArrayMesh.new()
