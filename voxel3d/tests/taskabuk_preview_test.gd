@@ -6,7 +6,7 @@ func _initialize() -> void:
 	call_deferred("_run")
 
 func _run() -> void:
-	var game := load("res://voxel3d/main.tscn").instantiate()
+	var game: Node3D = load("res://voxel3d/main.tscn").instantiate()
 	root.add_child(game)
 	await process_frame
 	game.show_settings()
@@ -23,7 +23,7 @@ func _run() -> void:
 	var ui := game.customization_layer.get_child(0) as Preview
 	await process_frame
 	await process_frame
-	var ok := ui != null and ui.model != null and ui.model.mesh == Model.shared_mesh and game.paused_game
+	var ok: bool = ui != null and ui.model != null and ui.model.mesh == Model.shared_mesh and game.paused_game
 	if ok:
 		ok = ui.viewport.own_world_3d and ui.model.mesh.surface_get_array_index_len(0) == 10008
 		for i: int in range(8):
