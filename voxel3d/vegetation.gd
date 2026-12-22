@@ -12,6 +12,10 @@ const ASPECTS := [1.53,1.18,1.57,1.41,1.41,0.66,0.68,0.67,0.68,0.69,0.96,1.05,1.
 var records: Dictionary = {}
 var batches: Dictionary = {}
 var active: Dictionary = {}
+# Temporary forage removal, bounded and shared; no permanent per-plant save state.
+const GRAZE_LIMIT := 128
+const REGROW_SECONDS := 60.0
+var grazed: Dictionary = {}
 var active_keys: Array[Vector2i] = []
 var previous: Dictionary = {}
 var plant_count := 0
@@ -174,6 +178,7 @@ func rebuild_near(nav: Vector2i, extent: int) -> void:
 				for key: Vector2i in batch["keys"]:
 					if active.has(key): release(key)
 					family_counts[records[key].family]-=1
+					grazed.erase(key)
 					records.erase(key)
 					plant_count-=1
 				batch.cards.free()
@@ -187,6 +192,7 @@ func visible_plant(item: Dictionary, camera: Camera3D) -> bool:
 	return camera.is_position_in_frustum(tr.origin+Vector3.UP*float(item.height)*0.5)
 
 func activate(key: Vector2i, direction: Vector2, strength: float) -> void:
+	if grazed.has(key): return
 	var item: Dictionary=records[key]
 	if not active.has(key):
 		if active_keys.size()>=POOL_LIMIT: return
@@ -251,11 +257,58 @@ func contact_segment(from: Vector3, to: Vector3, camera: Camera3D) -> void:
 			# Tall grass opens laterally and never lies flat; short grass squashes more.
 			activate(key,outward,strength)
 
+# Look only at nearby existing grass cards, not arbitrary terrain colour.
+func forage_key(at: Vector3,reach: float=0.38) -> Variant:
+	var best := reach*reach
+	var found: Variant=null
+	var mid := Vector2i(floori(at.x/STEP),floori(at.z/STEP))
+	for z: int in range(-2,3):
+		for x: int in range(-2,3):
+			var key := mid+Vector2i(x,z)
+			if not records.has(key) or grazed.has(key): continue
+			var item: Dictionary=records[key]
+			if int(item["family"])>1: continue
+			var tr: Transform3D=item["transform"]
+			var d := Vector2(tr.origin.x-at.x,tr.origin.z-at.z).length_squared()
+			if absf(tr.origin.y-at.y)<=0.24 and d<best:
+				best=d; found=key
+	return found
+
+func pluck_grass(key: Vector2i,at: Vector3) -> bool:
+	if grazed.size()>=GRAZE_LIMIT or not records.has(key) or grazed.has(key): return false
+	var item: Dictionary=records[key]
+	if int(item["family"])>1: return false
+	var tr: Transform3D=item["transform"]
+	if Vector2(tr.origin.x-at.x,tr.origin.z-at.z).length()>0.38 or absf(tr.origin.y-at.y)>0.24: return false
+	if active.has(key): release(key)
+	var cards: MultiMesh=batches[item["region"]]["cards"].multimesh
+	var shadows: MultiMesh=batches[item["region"]]["shadows"].multimesh
+	var slot := int(item["slot"])
+	grazed[key]={"until":elapsed+REGROW_SECONDS,"shadow":shadows.get_instance_transform(slot)}
+	var hidden := Transform3D(Basis.from_scale(Vector3.ONE*0.00001),tr.origin)
+	cards.set_instance_transform(slot,hidden)
+	shadows.set_instance_transform(slot,hidden)
+	return true
+
+func regrow_grass() -> void:
+	for key: Vector2i in grazed.keys():
+		var entry: Dictionary=grazed[key]
+		if float(entry["until"])>elapsed: continue
+		if records.has(key):
+			var item: Dictionary=records[key]
+			var cards: MultiMesh=batches[item["region"]]["cards"].multimesh
+			var shadows: MultiMesh=batches[item["region"]]["shadows"].multimesh
+			var slot := int(item["slot"])
+			cards.set_instance_transform(slot,item["transform"])
+			shadows.set_instance_transform(slot,entry["shadow"])
+		grazed.erase(key)
+
 func tick(delta: float, actors: Dictionary, camera: Camera3D) -> void:
 	elapsed+=delta
 	tick_accum+=delta
 	if tick_accum<TICK: return
 	tick_accum=0.0
+	regrow_grass()
 	checked_last=0
 	for id: Variant in previous.keys():
 		if not actors.has(id): previous.erase(id)

@@ -44,6 +44,9 @@ jobs:
           set -o pipefail
           timeout 75 godot --headless --editor --path . --import 2>&1 | tee "$RUNNER_TEMP/import.log"
           if grep -E 'SCRIPT ERROR|Parse Error|Shader compilation failed|SHADER ERROR|Failed loading resource' "$RUNNER_TEMP/import.log"; then exit 1; fi
+          timeout 75 godot --headless --path . -s res://voxel3d/tests/taskabuk_behavior_test.gd 2>&1 | tee "$RUNNER_TEMP/c03_behavior.log"
+          grep -F 'C03_BEHAVIOR_FAILURES=0' "$RUNNER_TEMP/c03_behavior.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "$RUNNER_TEMP/c03_behavior.log"; then exit 1; fi
           timeout 75 godot --headless --path . -s res://voxel3d/tests/taskabuk_model_test.gd 2>&1 | tee "$RUNNER_TEMP/c03_rest.log"
           grep -F 'C03_REST_FAILURES=0' "$RUNNER_TEMP/c03_rest.log"
           if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "$RUNNER_TEMP/c03_rest.log"; then exit 1; fi
@@ -323,6 +326,7 @@ jobs:
           test -s "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk"
           unzip -Z1 "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" > "$RUNNER_TEMP/tamu-apk-files.txt"
           grep -F "assets/voxel3d/vegetation_atlas.png.import" "$RUNNER_TEMP/tamu-apk-files.txt"
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/taskabuk_animation.zip | cmp - voxel3d/data/taskabuk_animation.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/taskabuk_v4.zip | cmp - voxel3d/data/taskabuk_v4.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/o01_actions.zip | cmp - voxel3d/data/o01_actions.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/o01_defense.zip | cmp - voxel3d/data/o01_defense.zip

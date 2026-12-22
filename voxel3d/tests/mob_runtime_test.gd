@@ -306,7 +306,7 @@ func run() -> void:
 	check(not C.valid_mob_state(invalid_state,"surface",{},{}),"live health over species maximum rejected")
 	invalid_state=live_state.duplicate(true); invalid_state["actors"][live_id]["cell"]=[4.5,5]
 	check(not C.valid_mob_state(invalid_state,"surface",{},{}),"fractional saved cell rejected")
-	check(C.prey_species("surface")==["core:woodland_deer","core:kabuk_sirti","core:fisilti_tavsani"] and C.prey_species("cave").is_empty(),"catalog drives region provider construction")
+	check(C.prey_species("surface")==["core:woodland_deer","core:kabuk_sirti","core:fisilti_tavsani","core:taskabuk"] and C.prey_species("cave").is_empty(),"catalog drives region provider construction")
 	check(C.hunter_species("surface")==["core:iz_avcisi"] and C.hunter_species("cave").is_empty(),"catalog drives hunter construction")
 	check(C.configured_actor_capacity("surface",counts)==12 and C.configured_actor_capacity("cave",{})==1,"live capacity includes non-carcass actors")
 	# Synthetic new species definition: independent plate count, age and HP.

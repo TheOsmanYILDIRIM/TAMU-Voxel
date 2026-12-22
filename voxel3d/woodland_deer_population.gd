@@ -292,6 +292,20 @@ func decide(id: String,a: Dictionary,player_at: Vector3) -> void:
 	if a["target"]==p: change(a,"idle","idle")
 	else: change(a,mode,"trot" if mode=="herd" else "walk")
 
+# Hooks keep the existing grazer scheduler and authoritative record; species
+# may change a decision or event without duplicating the movement loop.
+func advance_needs(a: Dictionary,dt: float) -> void:
+	C.advance_grazer_needs(a,dt,definition.hunger_rate,definition.thirst_rate)
+
+func reacts_on_edge(a: Dictionary,at: Vector3) -> bool:
+	return a["body"].position.distance_to(at)<definition.alert_range
+
+func death_duration() -> float:
+	return 1.8
+
+func advance_visual(a: Dictionary,visual: Variant,pose: Vector3,dt: float,precise: bool) -> void:
+	visual.advance(pose,dt,a["clip"],Callable(world,"surface_y_at"),precise)
+
 func tick(dt: float,player_at: Vector3,other_threats: Dictionary = {}) -> void:
 	var frame_dt := dt
 	herd_alarm=maxf(0.0,herd_alarm-frame_dt)
@@ -303,14 +317,14 @@ func tick(dt: float,player_at: Vector3,other_threats: Dictionary = {}) -> void:
 		dt=runtime.motion_delta(str(id),frame_dt,float(a["threat_memory"])>0.0) if runtime!=null else frame_dt
 		if dt<=0.0: continue
 		a["time"]+=dt; a["decision"]+=dt
-		C.advance_grazer_needs(a,dt,definition.hunger_rate,definition.thirst_rate)
+		advance_needs(a,dt)
 		a["threat_memory"]=maxf(0,a["threat_memory"]-dt)
 		# A scheduled danger decision can interrupt a walking edge; never
 		# wait 2.7 seconds to reach its endpoint before running.
 		if not a.has("terrain_motion") and a["target"]!=a["cell"] and a["decision"]>=C.HERB_DECISION and (runtime==null or runtime.take_decision(str(id))):
 			a["decision"]=0.0
 			var danger := nearest_danger(body,player_at,other_threats)
-			if body.position.distance_to(danger)<definition.alert_range:
+			if reacts_on_edge(a,danger):
 				raise_flight(a,danger)
 				var toward: Vector3=world.center(a["target"])-body.position
 				if toward.dot(danger-body.position)>0.0 and maxi(absi(a["target"].x-a["cell"].x),absi(a["target"].y-a["cell"].y))<=1:
@@ -359,7 +373,7 @@ func render(dt: float,alpha: float,paused: bool) -> void:
 			visual.visible=runtime.drawn(str(id))
 			if a["health"]>0.0 and runtime.consume_wake(str(id)): visual.reset_motion(pose,Callable(world,"surface_y_at"))
 			pose_dt=runtime.pose_delta(str(id),dt,pose)
-		if a["health"]<=0.0 and visual.death_time>=1.8:
+		if a["health"]<=0.0 and visual.death_time>=death_duration():
 			a["visual_done"]=true; continue
 		if pose_dt<=0.0: continue
 		var terrain_draw := runtime!=null and runtime.draw_traversal(a,pose)
@@ -368,7 +382,7 @@ func render(dt: float,alpha: float,paused: bool) -> void:
 				a.erase("terrain_drawn"); a.erase("terrain_exit")
 				visual.precise_ground=true; visual.reset_motion(pose,Callable(world,"surface_y_at"))
 			var precise := runtime==null or not runtime.simplified_pose(str(id))
-			visual.advance(pose,pose_dt,a["clip"],Callable(world,"surface_y_at"),precise)
+			advance_visual(a,visual,pose,pose_dt,precise)
 		if runtime!=null: runtime.finish_pose()
 		# Rotate only the pick shape with the visual, not the actor/nav root.
 		var pick: CollisionShape3D = a["pick"]
@@ -416,7 +430,7 @@ func restore_carcass(id: String,record: Dictionary) -> void:
 	body.collision_layer=0
 	world.objects.erase(id)
 	visual.die()
-	visual.advance(body.position,2.0,"death",Callable(world,"surface_y_at"))
+	visual.advance(body.position,death_duration()+0.2,"death",Callable(world,"surface_y_at"))
 
 func consume_carcass(id: String) -> bool:
 	if not carcasses.has(id) or not animals.has(id): return false
