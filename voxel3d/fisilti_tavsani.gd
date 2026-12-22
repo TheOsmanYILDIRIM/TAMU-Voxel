@@ -47,7 +47,7 @@ static func load_source() -> bool:
 	var err := img.load_webp_from_buffer(z.read_file("skin.webp"))
 	var blink_err := blink_img.load_png_from_buffer(z.read_file("blink.png"))
 	z.close()
-	if not value is Dictionary or err!=OK or blink_err!=OK or img.get_size()!=Vector2i(1024,1024) or blink_img.get_size()!=Vector2i(128,1152): return false
+	if not value is Dictionary or err!=OK or blink_err!=OK or img.get_size()!=Vector2i(256,256) or blink_img.get_size()!=Vector2i(128,1152): return false
 	data=value
 	var count := int(data["keys"].size())
 	if int(data["version"])!=1 or count!=31 or raw.size()!=int(data["frames"])*count*28 or data["legs"].size()!=4: return false

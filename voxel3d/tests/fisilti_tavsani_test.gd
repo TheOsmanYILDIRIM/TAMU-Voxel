@@ -14,6 +14,10 @@ func run() -> void:
 	if failures>0: print("C01_FAILURES=",failures); quit(1); return
 	var animal := Visual.new(); root.add_child(animal)
 	check(animal.rig.get_bone_count()==31,"31 original rigid parts")
+	var skin := Visual.shared_material.get_shader_parameter("skin_atlas") as Texture2D
+	var blink := Visual.shared_material.get_shader_parameter("blink_atlas") as Texture2D
+	check(skin != null and skin.get_size()==Vector2(256,256),"256px runtime albedo")
+	check(blink != null and blink.get_size()==Vector2(128,1152),"original nine blink frames")
 	check(Visual.data["vertices"].size()==4516 and Visual.data["indices"].size()==6774,"approved mesh counts")
 	check(Visual.data["frames"]==6117,"all V19 baked samples")
 	for name: String in Visual.data["clips"]:
