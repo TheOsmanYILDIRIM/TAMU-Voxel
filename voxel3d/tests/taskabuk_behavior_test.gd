@@ -70,9 +70,10 @@ func run() -> void:
 	plants.elapsed=V.REGROW_SECONDS+1.0; plants.regrow_grass()
 	check(plants.forage_key(mouth)==key,"temporary forage regrows")
 	var before: float=a["health"]
-	provider.hurt(id,10.0,player)
+	provider.hurt(id,10.0,player,"player")
 	check(absf(float(a["health"])-(before-7.0))<0.01,"front damage proxy, no parallel HP")
-	a["attacker_id"]="player"; a["target"]=a["cell"]
+	check(a["attacker_id"]=="player","exact damage source recorded")
+	a["target"]=a["cell"]
 	provider.decide(id,a,player)
 	check(a["state"]=="attack","actual injury triggers defense")
 	a["time"]=C.C03_STRIKE_TIME-0.01; a["decision"]=0.0
@@ -81,11 +82,16 @@ func run() -> void:
 	check(damage==C.C03_STRIKE,"attack event hits exactly once")
 	damage=provider.mob_tick(0.02,player,100.0,{},Callable())
 	check(damage==0.0,"no repeated strike")
-	a["health"]=40.0; provider.hurt(id,1.0,player)
+	# An unknown-source injury can cause caution, but cannot assign a bystander as attacker.
+	provider.hurt(id,1.0,player)
+	a["time"]=C.C03_ATTACK_DURATION; a["decision"]=0.0
+	provider.decide(id,a,player)
+	check(a["state"]=="defend" and a["attacker_id"]=="","unknown attacker cannot select a bystander")
+	a["health"]=40.0; provider.hurt(id,1.0,player,"player")
 	check(a["state"]=="flee","severely wounded animal retreats")
 	var record := provider.capture_live_record(id)
 	check(C.valid_live_record(id,JSON.parse_string(JSON.stringify(record)),"surface",{"core:taskabuk":1}),"existing grazer save roundtrip")
-	provider.hurt(id,10000.0,player)
+	provider.hurt(id,10000.0,player,"player")
 	check(a["health"]==0.0 and provider.carcasses[id]["portions"]==6 and provider.removed.has(id),"shared death and corpse authority")
 	visual.advance(body.position,3.3,"death",Callable(w,"surface_y_at"))
 	check(visual.death_time>=3.19 and visual.clip=="death","full approved prone death held")

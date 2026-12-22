@@ -119,7 +119,7 @@ func decide(id: String,a: Dictionary,focus: Vector3) -> void:
 		else:
 			if a["state"]=="attack" and float(a["time"])<C.C03_ATTACK_DURATION: return
 			if attack_aligned(a,focus) and not str(a.get("attacker_id","")).is_empty():
-				change(a,"attack","attack"); a["time"]=0.0
+				change(a,"attack","attack"); a["time"]=0.0; a["strike_target"]=a["attacker_id"]
 			else:
 				change(a,"defend","idle")
 			return
@@ -129,6 +129,7 @@ func decide(id: String,a: Dictionary,focus: Vector3) -> void:
 	if float(a["thirst"])>0.55 and water_at(cell):
 		change(a,"drink","drink"); return
 	if float(a["hunger"])>0.45:
+		if a["state"]=="forage_align" and absf(angle_difference(float(a["visual"].heading),float(a.get("forage_yaw",0.0))))>0.10: return
 		var vegetation: Variant=world.vegetation
 		if is_instance_valid(vegetation):
 			var heading: float=a["visual"].heading
@@ -142,9 +143,12 @@ func decide(id: String,a: Dictionary,focus: Vector3) -> void:
 				if vegetation.forage_key(mouth_at(a,yaw))!=null:
 					a["forage_yaw"]=yaw; change(a,"forage_align","idle"); return
 		a["target"]=choose_neighbor(id,a,"food",focus)
-		change(a,"food","walk") if a["target"]!=cell else change(a,"idle","idle")
+		if a["target"]!=cell: change(a,"food","walk")
+		else: change(a,"idle","idle")
 		return
 	super.decide(id,a,body.position+Vector3(1000,0,1000))
+	# The deer fallback can graze terrain by type; C03 requires a real plant.
+	if a["state"]=="graze": change(a,"idle","idle"); a.erase("food_key")
 
 func advance_needs(a: Dictionary,dt: float) -> void:
 	var state: String=a["state"]
@@ -172,7 +176,7 @@ func advance_visual(a: Dictionary,visual: Variant,pose: Vector3,dt: float,precis
 	visual.action_clock=float(a["time"])
 	super.advance_visual(a,visual,pose,dt,precise)
 
-func hurt(id: String,damage: float,attacker: Vector3) -> Dictionary:
+func hurt(id: String,damage: float,attacker: Vector3,attacker_id: String="") -> Dictionary:
 	if not animals.has(id) or not is_finite(damage) or damage<=0.0: return {"ok":false}
 	var a: Dictionary=animals[id]
 	# Directional armour proxy: the shared hurt API has attacker origin,
@@ -180,27 +184,18 @@ func hurt(id: String,damage: float,attacker: Vector3) -> Dictionary:
 	var direction: Vector3=attacker-a["body"].position
 	var forward := Basis(Vector3.UP,float(a["visual"].heading))*Vector3.BACK
 	var protection := 0.70 if forward.dot(direction.normalized())>0.5 else 0.45
-	a["attacker_id"]=""
-	return super.hurt(id,damage*protection,attacker)
+	a["attacker_id"]=attacker_id
+	return super.hurt(id,damage*protection,attacker,attacker_id)
 
 func prey_vulnerability(id: String) -> float:
 	return -0.65+0.65*(1.0-float(animals[id]["health"])/C.C03_HEALTH)
 
 func mob_tick(dt: float,at: Vector3,_health: float,threats: Dictionary,defend: Callable) -> float:
-	# Resolve the actual attacker from the last damage origin, not any
-	# bystander that happens to be closer when the animation hits.
+	# Attacker identity comes from the actual damage event, never proximity.
 	for id: String in animals:
 		var a: Dictionary=animals[id]
 		if float(a["health"])<=0.0 or float(a["threat_memory"])<=0.0: continue
 		var key: String=a.get("attacker_id","")
-		if key.is_empty():
-			var origin: Vector3=a["threat_at"]
-			var best := 1.0
-			if origin.distance_squared_to(at)<best: key="player"; best=origin.distance_squared_to(at)
-			for candidate: String in threats:
-				var d := origin.distance_squared_to(threats[candidate])
-				if d<best: key=candidate; best=d
-			a["attacker_id"]=key
 		if key=="player": a["threat_at"]=at
 		elif threats.has(key): a["threat_at"]=threats[key]
 	super.tick(dt,at,threats)
@@ -210,7 +205,7 @@ func mob_tick(dt: float,at: Vector3,_health: float,threats: Dictionary,defend: C
 		if not bool(a.get("strike_pending",false)): continue
 		a.erase("strike_pending")
 		if float(a["health"])<=0.0: continue
-		var key: String=a.get("attacker_id","")
+		var key: String=a.get("strike_target","")
 		if key=="player" and attack_aligned(a,at): player_damage+=C.C03_STRIKE
 		elif threats.has(key) and defend.is_valid() and attack_aligned(a,threats[key]):
 			defend.call(key,C.C03_STRIKE,a["body"].position)

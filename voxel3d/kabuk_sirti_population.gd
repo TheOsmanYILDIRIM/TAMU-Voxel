@@ -534,7 +534,7 @@ func render(dt: float,alpha: float,paused: bool) -> void:
 			visual.advance_motion(pose_dt,mode,travel,turn)
 		if runtime!=null: runtime.finish_pose()
 
-func hurt(id: String,damage: float,attacker: Vector3) -> Dictionary:
+func hurt(id: String,damage: float,attacker: Vector3,_attacker_id: String="") -> Dictionary:
 	if not animals.has(id) or damage<=0.0 or not is_finite(damage): return {"ok":false}
 	var a: Dictionary=animals[id]
 	if a["health"]<=0.0: return {"ok":false}

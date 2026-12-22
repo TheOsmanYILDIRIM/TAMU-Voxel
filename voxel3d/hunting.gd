@@ -476,7 +476,7 @@ func tick(dt: float,player_at: Vector3,player_health: float) -> float:
 				var fresh := prey(at)
 				if not fresh.has(target) or not C.nearby_guard(target,fresh).is_empty(): continue
 				var victim: Dictionary=fresh[target]
-				if at.distance_to(victim["body"].position)<=REACH and victim["population"].hurt(target,float(a["damage"]),at).get("ok",false):
+				if at.distance_to(victim["body"].position)<=REACH and victim["population"].hurt(target,float(a["damage"]),at,id).get("ok",false):
 					a["ready_at"]=elapsed+1.0; noise(at)
 			elif a["mode"]=="contest":
 				if target=="player" and at.distance_to(player_at)<=REACH:
@@ -700,7 +700,7 @@ func c05_apply_event(id: String,a: Dictionary,player_at: Vector3) -> float:
 	var live := prey(at)
 	if live.has(target) and C05Tactics.guard(target,live).is_empty():
 		var victim: Dictionary=live[target]
-		if at.distance_to(victim["body"].position)<=REACH and c05_aligned(a,victim["body"].position) and victim["population"].hurt(target,float(a["damage"]),at).get("ok",false):
+		if at.distance_to(victim["body"].position)<=REACH and c05_aligned(a,victim["body"].position) and victim["population"].hurt(target,float(a["damage"]),at,id).get("ok",false):
 			a["pursuit_since"]=elapsed
 			a["successful_bites"]=int(a.get("successful_bites",0))+1
 			noise(at)

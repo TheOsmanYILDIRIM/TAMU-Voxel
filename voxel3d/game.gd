@@ -1409,7 +1409,7 @@ func attack_prey() -> void:
 	var provider := hunting.population_for(selected)
 	if not is_instance_valid(provider): return
 	var entry: Dictionary=MobConfig.SPECIES[provider.mob_species()]
-	var result: Dictionary=provider.hurt(selected,10.0+strength*2.0,player.position)
+	var result: Dictionary=provider.hurt(selected,10.0+strength*2.0,player.position,"player")
 	if not result.get("ok",false): return
 	hunting.noise(player.position)
 	attack_cooldown=0.65

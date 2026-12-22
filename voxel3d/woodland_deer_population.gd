@@ -389,7 +389,7 @@ func render(dt: float,alpha: float,paused: bool) -> void:
 		pick.rotation.y=visual.heading
 		pick.position=Basis(Vector3.UP,visual.heading)*pick_offset()
 
-func hurt(id: String,damage: float,attacker: Vector3) -> Dictionary:
+func hurt(id: String,damage: float,attacker: Vector3,_attacker_id: String="") -> Dictionary:
 	if not animals.has(id) or damage<=0.0 or not is_finite(damage): return {"ok":false}
 	var a: Dictionary = animals[id]
 	if a["health"]<=0.0: return {"ok":false}
