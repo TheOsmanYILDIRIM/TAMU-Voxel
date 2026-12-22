@@ -35,6 +35,31 @@ func run() -> void:
 	var a: Dictionary=provider.animals[id]
 	var body: Node3D=a["body"]; var visual: Variant=a["visual"]
 	check(visual.skeleton.get_bone_count()==18 and visual.model.mesh==Visual.shared_mesh,"actual rig and shared mesh")
+	# Keep the previous ecological speed ordering; no change to other species.
+	check(C.DEER_ESCAPE_ADULT>C.C05_RUN and C.DEER_ESCAPE_TIRED>C.C05_RUN and C.C05_RUN>C.C01_SPEEDS["flee"] and C.C01_SPEEDS["flee"]>C.KABUK_SPEEDS["charge"] and C.KABUK_SPEEDS["charge"]>C.C03_RUN,"species escape and pursuit speed hierarchy")
+	check(C.C03_WALK<C.KABUK_SPEEDS["walk"] and C.C03_TURN<C.KABUK_TURN and C.C03_FLEE_ACCEL<C.KABUK_ACCEL,"heavy C03 acceleration and turn profile")
+	var start: Vector3=body.position
+	var far_probe := start+Vector3(30,0,0)
+	a["target"]=a["cell"]+Vector2i(0,1)
+	provider.change(a,"wander","trot")
+	check(a["clip"]=="walk" and is_equal_approx(provider.gait_speed(a,"trot"),C.C03_WALK),"C03 trot request uses actual walk clip")
+	provider.tick(0.1,far_probe)
+	check(absf(float(a["speed"])-C.C03_ACCEL*0.1)<0.0001 and absf(body.position.distance_to(start)-C.C03_ACCEL*0.01)<0.0001,"actual world walk acceleration")
+	body.position=start; a["previous"]=start; a["speed"]=0.0; a["decision"]=0.0
+	provider.change(a,"flee","run")
+	provider.tick(0.1,far_probe)
+	check(absf(float(a["speed"])-C.C03_FLEE_ACCEL*0.1)<0.0001 and absf(body.position.distance_to(start)-C.C03_FLEE_ACCEL*0.01)<0.0001,"actual world flee acceleration")
+	body.position=start; a["previous"]=start; a["target"]=a["cell"]; a["speed"]=0.0; a["decision"]=0.0
+	provider.change(a,"idle","idle")
+	# Moving one authored stride advances exactly one source cycle,
+	# independent of the new world speed. No scaling the approved geometry.
+	visual.seek("walk",0.0); visual.reset_motion(start,Callable(w,"surface_y_at"))
+	visual.advance(start+Vector3(0,0,0.57),0.57/C.C03_WALK,"walk",Callable(w,"surface_y_at"))
+	check(absf(float(visual.elapsed)-1.65)<0.0001,"walk distance-keyed source cycle preserved")
+	visual.seek("run",0.0); visual.reset_motion(start,Callable(w,"surface_y_at"))
+	visual.advance(start+Vector3(0,0,0.88),0.88/C.C03_RUN,"run",Callable(w,"surface_y_at"))
+	check(absf(float(visual.elapsed)-1.05)<0.0001,"run distance-keyed source cycle preserved")
+	visual.seek("idle",0.0); visual.reset_motion(start,Callable(w,"surface_y_at"))
 	var runtime := R.new(); provider.runtime=runtime
 	runtime.register_source(provider.animals,"herbivore","prey",true,Callable(provider,"mob_tick"),Callable(provider,"render"),Callable(),Callable(),provider.mob_species(),provider,provider.mob_group())
 	runtime.begin_step(0.0,body.position)

@@ -43,7 +43,22 @@ func body_name(id: String) -> String:
 	return "Taskabuk_"+id.get_slice(":",2)
 
 func gait_speed(_a: Dictionary,gait: String) -> float:
-	return C.C03_RUN if gait=="run" else C.C03_WALK
+	return C.C03_RUN if gait in ["run","flee"] else C.C03_WALK
+
+func gait_acceleration(a: Dictionary) -> float:
+	return C.C03_FLEE_ACCEL if a["state"]=="flee" else C.C03_ACCEL
+
+func gait_brake() -> float:
+	return C.C03_BRAKE
+
+func gait_turn_rate() -> float:
+	return C.C03_TURN
+
+func change(a: Dictionary,state: String,requested: String) -> void:
+	# There is no separately approved trot clip for this heavy animal.
+	if requested=="trot": requested="walk"
+	elif requested=="flee": requested="run"
+	super.change(a,state,requested)
 
 func death_duration() -> float:
 	return TaskabukVisual.DEATH_DURATION

@@ -24,6 +24,16 @@ func gait_speed(a: Dictionary,gait: String) -> float:
 		return C.deer_escape_speed(str(a.get("age","adult")),float(a["energy"]))
 	return definition.run_speed if gait=="run" else (definition.trot_speed if gait=="trot" else definition.walk_speed)
 
+# Defaults preserve the established deer/rabbit movement behavior.
+func gait_acceleration(a: Dictionary) -> float:
+	return C.DEER_ESCAPE_ACCEL if a["state"]=="flee" else 1.6
+
+func gait_brake() -> float:
+	return 2.0
+
+func gait_turn_rate() -> float:
+	return 5.5
+
 func nearest_danger(body: Node3D,player_at: Vector3,other_threats: Dictionary) -> Vector3:
 	var nearest := player_at
 	var best := body.position.distance_squared_to(nearest)
@@ -337,7 +347,7 @@ func tick(dt: float,player_at: Vector3,other_threats: Dictionary = {}) -> void:
 		if runtime!=null and a.has("terrain_motion"):
 			var gait_name: String=a["terrain_motion"]["gait"]
 			var cruise := gait_speed(a,gait_name)
-			runtime.advance_traversal(world,a,str(id),mob_species(),dt,cruise,5.5,C.DEER_ESCAPE_ACCEL if a["state"]=="flee" else 1.6)
+			runtime.advance_traversal(world,a,str(id),mob_species(),dt,cruise,gait_turn_rate(),gait_acceleration(a))
 			continue
 		if a["target"]!=a["cell"]:
 			var from: Vector2i = a["cell"]; var to: Vector2i = a["target"]
@@ -346,7 +356,7 @@ func tick(dt: float,player_at: Vector3,other_threats: Dictionary = {}) -> void:
 				to=from
 			var target := world.center(to)
 			var speed := gait_speed(a,str(a["clip"]))
-			a["speed"]=move_toward(float(a["speed"]),speed,dt*(C.DEER_ESCAPE_ACCEL if a["state"]=="flee" else 1.6))
+			a["speed"]=move_toward(float(a["speed"]),speed,dt*gait_acceleration(a))
 			body.position=world.move_on_surface(body.position,target,float(a["speed"])*dt)
 			if body.position.distance_to(target)<0.001:
 				if to!=from: a["last_cell"]=from
@@ -354,7 +364,7 @@ func tick(dt: float,player_at: Vector3,other_threats: Dictionary = {}) -> void:
 				body.position=target; a["cell"]=to; a["target"]=to; body.set_meta("cell",to)
 				a["decision"]=C.HERB_DECISION
 		if a["cell"]==a["target"]:
-			a["speed"]=move_toward(float(a["speed"]),0.0,dt*2.0)
+			a["speed"]=move_toward(float(a["speed"]),0.0,dt*gait_brake())
 		if a["cell"]==a["target"] and a["decision"]>=C.HERB_DECISION and (runtime==null or runtime.take_decision(str(id))):
 			a["decision"]=0.0
 			decide(id,a,nearest_danger(body,player_at,other_threats))

@@ -1,12 +1,14 @@
 extends Node3D
 ## C03 approved V4 V2 native skin. One shared mesh, per-visible-actor 18 bone poses.
 const Rest = preload("res://voxel3d/taskabuk_model.gd")
+const C = preload("res://voxel3d/mob_config.gd")
 const PATH := "res://voxel3d/data/taskabuk_animation.zip"
 const TERRAIN_CLIPS := ["step_up","step_down"]
 const CLIPS := ["idle","walk","run","attack","death","feed","step_up","step_down"]
-const WALK_SPEED := 0.57 / 1.65
-const RUN_SPEED := 0.88 / 1.05
-const STEP_SPEED := 0.84 / 1.65
+# These are source stride / source period, NOT gameplay cruise speeds.
+const WALK_SPEED := C.C03_NATIVE_WALK
+const RUN_SPEED := C.C03_NATIVE_RUN
+const STEP_SPEED := C.C03_NATIVE_STEP
 const DEATH_DURATION := 3.2
 const BONE_COUNT := 18
 static var data: Dictionary = {}
@@ -149,8 +151,8 @@ func advance(at: Vector3,dt: float,requested: String,_ground: Callable,_precise:
 		requested="death"; elapsed=death_time
 	else:
 		if delta.length()>0.00001:
-			heading=rotate_toward(heading,atan2(delta.x,delta.z),dt*2.5); rotation.y=heading
-			requested="run" if requested in ["run","trot","flee"] else "walk"
+			heading=rotate_toward(heading,atan2(delta.x,delta.z),dt*C.C03_TURN); rotation.y=heading
+			requested="run" if requested in ["run","flee"] else "walk"
 		elif requested in ["walk","run","trot","flee"]: requested="idle"
 		if requested in ["graze","drink"]: requested="feed"
 		if requested not in CLIPS: requested="idle"
