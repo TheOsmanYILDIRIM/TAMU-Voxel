@@ -158,6 +158,9 @@ func _ready() -> void:
 	if not load_source():
 		push_error("C04 native animation load failed")
 		return
+	# Scale the whole candidate visual and rig together, never individual bones or the actor root.
+	# The approved source mesh/pose archive remains unmodified.
+	scale=Vector3.ONE*C.C04_MODEL_SCALE
 	skeleton=Skeleton3D.new(); skeleton.name="Rig"; add_child(skeleton)
 	for i: int in range(BONES):
 		skeleton.add_bone(str(data["names"][i]))

@@ -26,6 +26,14 @@ func run() -> void:
 	if failures>0: quit(1); return
 	ui.playing=false
 	var a := ui.animal
+	check(a.scale.is_equal_approx(Vector3.ONE*0.5),"candidate size on actual preview instance")
+	var rest_vertices: PackedVector3Array=Visual.shared_mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var lo := rest_vertices[0]; var hi := lo
+	for vertex: Vector3 in rest_vertices:
+		lo=lo.min(vertex); hi=hi.max(vertex)
+	var physical := (hi-lo)*a.scale
+	check(physical.distance_to(Vector3(1.0855116,0.7403062,0.6082247))<0.0001,"rest size in world metres")
+	check(is_equal_approx(a.to_global(Vector3.RIGHT).distance_to(a.to_global(Vector3.ZERO)),0.5),"preview actual world unit conversion")
 	check(a.skeleton.get_bone_count()==103 and a.model.mesh==Visual.shared_mesh and a.model.skin==Visual.shared_skin,"native rig and shared mesh")
 	check(a.model.mesh.surface_get_array_index_len(0)==9828 and Visual.shared_material.albedo_texture.get_size()==Vector2(256,256),"approved triangles and texture")
 	check(ui.viewport.own_world_3d and ui.selector.item_count==8,"isolated preview and all clips")

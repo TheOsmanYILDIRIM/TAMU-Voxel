@@ -134,17 +134,20 @@ const C01_MEMORY := 6.0
 const C01_HERD_DISTANCE := 4.0
 const C01_HOME := 18.0
 # C04 — provisional balance; NOT admitted until both terrain clips are visually approved.
+## Explicit proportional size trial; keep original 5 cm authoring source unchanged.
+## Not a live catalog admission or final smaller-lattice authoring approval.
+const C04_MODEL_SCALE := 0.50
 const C04_HEALTH := 52.0
-const C04_WALK := 0.30
-const C04_RUN := 0.85
-const C04_ACCEL := 1.1
-const C04_FLEE_ACCEL := 2.0
-const C04_BRAKE := 1.5
+const C04_WALK := 0.30*C04_MODEL_SCALE
+const C04_RUN := 0.85*C04_MODEL_SCALE
+const C04_ACCEL := 1.1*C04_MODEL_SCALE
+const C04_FLEE_ACCEL := 2.0*C04_MODEL_SCALE
+const C04_BRAKE := 1.5*C04_MODEL_SCALE
 const C04_TURN := 2.0
-const C04_NATIVE_WALK := 0.20/(0.72*(34.0/30.0))
-const C04_NATIVE_RUN := 0.28/(0.66*(20.0/30.0))
+const C04_NATIVE_WALK := C04_MODEL_SCALE*0.20/(0.72*(34.0/30.0))
+const C04_NATIVE_RUN := C04_MODEL_SCALE*0.28/(0.66*(20.0/30.0))
 const C04_STRIKE := 7.0
-const C04_REACH := 1.25
+const C04_REACH := 1.25*C04_MODEL_SCALE
 const C04_STRIKE_TIMES := [15.0/30.0,24.0/30.0]
 const C04_ATTACK_DURATION := 1.2
 const C04_HURT_DURATION := 14.0/30.0

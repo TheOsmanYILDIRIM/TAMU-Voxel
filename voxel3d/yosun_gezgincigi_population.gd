@@ -1,8 +1,8 @@
 extends "res://voxel3d/woodland_deer_population.gd"
 ## C04 staged solitary surface grazer; registry admission is blocked until approved terrain clips.
 const C04Visual = preload("res://voxel3d/yosun_gezgincigi.gd")
-const MOUTH_REACH := 0.79
-const DRINK_REACH := 0.76
+const MOUTH_REACH := 0.79*C.C04_MODEL_SCALE
+const DRINK_REACH := 0.76*C.C04_MODEL_SCALE
 
 func _init() -> void:
 	definition.id=&"core:yosun_gezgincigi"
@@ -30,10 +30,10 @@ func spawn(id: String,p: Vector2i) -> void:
 	if C04Visual.load_source(): super.spawn(id,p)
 
 func pick_size() -> Vector3:
-	return Vector3(1.35,1.48,2.20)
+	return Vector3(1.35,1.48,2.20)*C.C04_MODEL_SCALE
 
 func pick_offset() -> Vector3:
-	return Vector3(0,0.74,0.05)
+	return Vector3(0,0.74,0.05)*C.C04_MODEL_SCALE
 
 func body_kind() -> String:
 	return "yosun_gezgincigi"
@@ -157,7 +157,7 @@ func turn_to(a: Dictionary,yaw: float,dt: float) -> void:
 func attack_aligned(a: Dictionary,at: Vector3) -> bool:
 	var delta: Vector3=at-a["body"].position
 	var planar := Vector2(delta.x,delta.z)
-	return absf(delta.y)<=0.55 and planar.length()<=C.C04_REACH and planar.length()>0.001 and absf(angle_difference(float(a["visual"].heading),atan2(delta.x,delta.z)))<0.40
+	return absf(delta.y)<=0.55*C.C04_MODEL_SCALE and planar.length()<=C.C04_REACH and planar.length()>0.001 and absf(angle_difference(float(a["visual"].heading),atan2(delta.x,delta.z)))<0.40
 
 func begin_flee(id: String,a: Dictionary,focus: Vector3) -> void:
 	change(a,"flee","run")
@@ -173,7 +173,7 @@ func decide(id: String,a: Dictionary,focus: Vector3) -> void:
 	if float(a["threat_memory"])>0.0:
 		if distance>definition.safe_range:
 			a["threat_memory"]=0.0; a["attacker_id"]=""
-		elif weak(a) or str(a.get("attacker_id","")).is_empty() or distance>C.C04_REACH+0.25:
+		elif weak(a) or str(a.get("attacker_id","")).is_empty() or distance>C.C04_REACH+0.25*C.C04_MODEL_SCALE:
 			begin_flee(id,a,focus); return
 		else:
 			if attack_aligned(a,focus):

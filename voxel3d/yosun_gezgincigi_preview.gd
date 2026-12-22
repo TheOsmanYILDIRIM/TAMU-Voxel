@@ -2,6 +2,7 @@ extends Control
 ## Actual C04 native skin in a private, animated game preview. No wildlife spawn.
 signal dismissed
 const Visual = preload("res://voxel3d/yosun_gezgincigi.gd")
+const C = preload("res://voxel3d/mob_config.gd")
 const LABELS := ["Bekleme", "Yürüme", "Kaçış", "Beslenme", "Su içme", "Savunma V2", "Darbe", "Ölüm"]
 var viewport: SubViewport
 var animal: Visual
@@ -25,7 +26,7 @@ func _ready() -> void:
 	var stack := VBoxContainer.new(); margins.add_child(stack)
 	var title := Label.new(); title.text="Yosun Gezginciği — animasyonlar"
 	title.add_theme_font_size_override("font_size",22); stack.add_child(title)
-	var info := Label.new(); info.text="3.276 üçgen · 256² albedo · 8 klip"
+	var info := Label.new(); info.text="3.276 üçgen · 256² albedo · 8 klip\nBoyut adayı: 1,09 m × 0,61 m · 0,74 m yükseklik"
 	stack.add_child(info)
 	var host := SubViewportContainer.new(); host.custom_minimum_size=Vector2(0,220)
 	host.size_flags_vertical=Control.SIZE_EXPAND_FILL; host.stretch=true; stack.add_child(host)
@@ -40,7 +41,7 @@ func _ready() -> void:
 	animal=Visual.new(); stage.add_child(animal)
 	if animal.model==null: info.text="Yosun Gezginciği model yükleme hatası."
 	camera=Camera3D.new(); camera.projection=Camera3D.PROJECTION_ORTHOGONAL; stage.add_child(camera)
-	camera.position=Vector3(4,3,-3); camera.look_at(Vector3(0,0.86,0)); camera.current=true
+	camera.position=Vector3(4,3,-3); camera.look_at(Vector3(0,0.86*C.C04_MODEL_SCALE,0)); camera.current=true
 	host.resized.connect(_fit_camera); _fit_camera()
 	selector=OptionButton.new(); selector.custom_minimum_size=Vector2(0,52); stack.add_child(selector)
 	for caption: String in LABELS: selector.add_item(caption)

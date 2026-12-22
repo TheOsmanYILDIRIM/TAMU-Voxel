@@ -40,8 +40,13 @@ func run() -> void:
 	p.animals[id]=a
 	check(visual.model.mesh==Visual.shared_mesh and visual.skeleton.get_bone_count()==103,"native shared geometry")
 	visual.heading=0.0; visual.reset_motion(body.position,Callable(w,"surface_y_at"))
-	check((visual.basis*Vector3.RIGHT).distance_to(Vector3.BACK)<0.0001,"source +X maps to gameplay +Z")
-	var player := body.position+Vector3(0,0,1.05)
+	check((visual.basis*Vector3.RIGHT).normalized().distance_to(Vector3.BACK)<0.0001,"source +X maps to gameplay +Z")
+	var player := body.position+Vector3(0,0,1.05*C.C04_MODEL_SCALE)
+	check(visual.scale.is_equal_approx(Vector3.ONE*0.5),"uniform candidate size applies to entire rig")
+	check(p.pick_size().is_equal_approx(Vector3(0.675,0.74,1.10)) and p.pick_offset().is_equal_approx(Vector3(0,0.37,0.025)),"scaled pick footprint and centre")
+	check(is_equal_approx(p.mouth_at(a,0.0).distance_to(body.position),0.395),"scaled actual mouth reach")
+	check(p.attack_aligned(a,player) and not p.attack_aligned(a,body.position+Vector3(0,0,1.05)),"new short attack reach; old reach rejected")
+	check(is_equal_approx(C.C04_WALK/C.C04_NATIVE_WALK,0.30/(0.20/(0.72*(34.0/30.0)))) and is_equal_approx(C.C04_RUN/C.C04_NATIVE_RUN,0.85/(0.28/(0.66*(20.0/30.0)))),"stride cadence preserved after resize")
 	a["hunger"]=0.0; a["thirst"]=0.0
 	p.decide(id,a,p.nearest_danger(body,player,{}))
 	check(a["state"] not in ["attack","defend","flee"],"passing player not attacked")
