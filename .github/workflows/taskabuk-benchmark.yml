@@ -1,0 +1,116 @@
+name: C03 100-mesh Android benchmark
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'voxel3d/taskabuk_mesh.gd'
+      - 'voxel3d/taskabuk_benchmark.*'
+      - 'voxel3d/data/taskabuk_mesh.part*'
+      - 'tools/assemble_taskabuk_mesh.py'
+      - '.github/workflows/taskabuk-benchmark.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Assemble verified offline mesh
+        run: python tools/assemble_taskabuk_mesh.py
+      - name: Install verified Godot 4.7.2
+        run: |
+          set -euo pipefail
+          archive=Godot_v4.7.2-stable_linux.x86_64.zip
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          printf '%s  %s\n' 9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65 "$RUNNER_TEMP/$archive" | sha512sum --check
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot-bin"
+          mv "$RUNNER_TEMP/godot-bin/Godot_v4.7.2-stable_linux.x86_64" "$RUNNER_TEMP/godot-bin/godot"
+          chmod +x "$RUNNER_TEMP/godot-bin/godot"
+          "$RUNNER_TEMP/godot-bin/godot" --version | grep -E '^4\.7\.2\.stable\.'
+          echo "$RUNNER_TEMP/godot-bin" >> "$GITHUB_PATH"
+
+      - name: Install verified official Android export template
+        run: |
+          set -euo pipefail
+          archive=Godot_v4.7.2-stable_export_templates.tpz
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          printf '%s  %s\n' f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011 "$RUNNER_TEMP/$archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/godot-template-extract" "$HOME/.local/share/godot/export_templates/4.7.2.stable"
+          unzip -q "$RUNNER_TEMP/$archive" 'templates/android_debug.apk' -d "$RUNNER_TEMP/godot-template-extract"
+          install -m 0644 "$RUNNER_TEMP/godot-template-extract/templates/android_debug.apk" "$HOME/.local/share/godot/export_templates/4.7.2.stable/android_debug.apk"
+          test -s "$HOME/.local/share/godot/export_templates/4.7.2.stable/android_debug.apk"
+
+      - name: Set up Android SDK command-line tools
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
+
+      - name: Prepare Android SDK and debug signing key
+        run: |
+          set -euo pipefail
+          test -n "${ANDROID_HOME:-}"
+          test -d "$ANDROID_HOME"
+          export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          command -v sdkmanager
+          command -v adb
+          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          mkdir -p "$HOME/.local/share/godot/keystores"
+          if [ ! -s "$HOME/.local/share/godot/keystores/debug.keystore" ]; then
+            keytool -genkeypair -v -keystore "$HOME/.local/share/godot/keystores/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Prepare isolated benchmark with production loader
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/c03/voxel3d/data" "$RUNNER_TEMP/c03-apk"
+          cp voxel3d/taskabuk_mesh.gd voxel3d/taskabuk_benchmark.gd voxel3d/taskabuk_benchmark.tscn "$RUNNER_TEMP/c03/voxel3d/"
+          cp voxel3d/data/taskabuk_mesh.zip "$RUNNER_TEMP/c03/voxel3d/data/"
+          python - <<'PY'
+          from pathlib import Path
+          import os
+          p=Path(os.environ["RUNNER_TEMP"])/"c03"
+          config=Path("project.godot").read_text()
+          config=config.replace('TAMU Voxel 3D Wilderness','TAMU C03 100 Test').replace('res://voxel3d/main.tscn','res://voxel3d/taskabuk_benchmark.tscn')
+          config='\n'.join(x for x in config.splitlines() if not x.startswith(('config/icon=','SaveManager=')))
+          (p/"project.godot").write_text(config+"\n")
+          preset=Path("export_presets.cfg").read_text()
+          preset=preset.replace('com.avenox.tamu.voxel3d.wilderness','com.avenox.tamu.c03benchmark').replace('TAMU Voxel 0.4','TAMU C03 100 Test')
+          preset='\n'.join('include_filter="voxel3d/data/taskabuk_mesh.zip"' if x.startswith('include_filter=') else x for x in preset.splitlines())
+          (p/"export_presets.cfg").write_text(preset+"\n")
+          PY
+      - name: Real Godot render and log smoke
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/c03"
+          godot --headless --editor --path . --import 2>&1 | tee "$RUNNER_TEMP/c03-import.log"
+          timeout 60 xvfb-run -a -s "-screen 0 540x960x24" godot --path . --resolution 540x960 --windowed --audio-driver Dummy -- --c03-smoke 2>&1 | tee "$RUNNER_TEMP/c03-smoke.log"
+          grep -F C03_BENCHMARK_SMOKE_OK "$RUNNER_TEMP/c03-smoke.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|FAIL:|SHADER ERROR|ERROR:' "$RUNNER_TEMP"/c03-{import,smoke}.log; then exit 1; fi
+          cp "$HOME/.local/share/godot/app_userdata/TAMU C03 100 Test/c03-100.png" "$RUNNER_TEMP/c03-apk/"
+      - name: Export and verify separate ARM64 APK
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/c03"
+          godot --headless --path . --export-debug "Android Debug" "$RUNNER_TEMP/c03-apk/TAMU-C03-100-test.apk" 2>&1 | tee "$RUNNER_TEMP/c03-export.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|ERROR:' "$RUNNER_TEMP/c03-export.log"; then exit 1; fi
+          apk="$RUNNER_TEMP/c03-apk/TAMU-C03-100-test.apk"
+          unzip -t "$apk" >/dev/null
+          unzip -p "$apk" assets/voxel3d/data/taskabuk_mesh.zip | cmp - voxel3d/data/taskabuk_mesh.zip
+          unzip -Z1 "$apk" | grep 'lib/arm64-v8a/'
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep "package: name='com.avenox.tamu.c03benchmark'"
+          cd "$RUNNER_TEMP/c03-apk"
+          sha256sum TAMU-C03-100-test.apk > SHA256.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TAMU-C03-100-test
+          path: ${{ runner.temp }}/c03-apk/
+          if-no-files-found: error
+          retention-days: 14

@@ -1,5 +1,9 @@
 # Session handoff
 
+## C03 — 100-model mobile render benchmark (2026-12-22)
+
+User approved offline conversion for integration and requested 100 on-screen models + TXT download. Approved 4,048-voxel candidate: 8,430 triangles, 16,860 vertices, 121 ownership IDs, 2048² albedo, no normal map. Archive SHA256 `2ea7dc2c056ce6899ed96bf5799461f31fa1a4e7bc98f317cb23d91dd6ab483f`. Nine immutable binary chunks are reassembled and verified before import/export with `python tools/assemble_taskabuk_mesh.py`; no runtime voxel meshing. `voxel3d/taskabuk_mesh.gd` shares one ArrayMesh and material. `voxel3d/taskabuk_benchmark.tscn` provides 100 static instances vs MultiMesh, same transforms, 3s warm-up + 30s measurement per mode, 60 FPS cap, no shadows/AI/terrain/animation; separate APK identity, native Android SAF TXT save and private backup. Main game scene unchanged; active C03 population/animations and physical device results pending. Existing V14 retained. Dedicated workflow verifies Godot render/log and signed APK. CI result must be checked separately. Drive source `1giJEhWGdA-1LWOkBpsC_FnvHJiCZ-y2b`, native archive `1qj6ZiA9R-_YLwd0kAOWT6fAopfgTo1gO`.
+
 ## Canonical repository — 2026-12-21
 
 The active 3D project is [TAMU-Voxel / main](https://github.com/TheOsmanYILDIRIM/TAMU-Voxel/tree/main), repository ID `1461616123`. Previously `TAMU-Topdown`; `experiment/voxel-3d` was fast-forwarded into `main` at `cf8fce0dc28703ba1e066c371d923ddadd125a40`. Use `main` for new voxel work; historical 2D reports and branch references below are retained as history. The existing canonical Avenox task ID remains `tamu-topdown-bootstrap`.
