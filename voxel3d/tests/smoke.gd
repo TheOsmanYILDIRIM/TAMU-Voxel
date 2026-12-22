@@ -1,5 +1,6 @@
 extends SceneTree
 const S = preload("res://voxel3d/scale.gd")
+const MobConfig = preload("res://voxel3d/mob_config.gd")
 const World = preload("res://voxel3d/world.gd")
 const Trees = preload("res://voxel3d/voxel_trees.gd")
 const VoxelRocks = preload("res://voxel3d/voxel_rocks.gd")
@@ -296,6 +297,26 @@ func verify_v4(scene: PackedScene) -> void:
 	check(unique.size()>=4,"surface erosion/climate produces multiple terrain materials")
 	check(game.world.dry(Vector2i.ZERO) and not game.world.path(Vector2i.ZERO,Vector2i(1,0)).is_empty(),"V4 dry traversable starter")
 	check(game.world.wet_columns>0 and game.world.water_quads<game.world.wet_columns,"V4 actual water runs")
+	check(is_equal_approx(game.player_travel_speed(true,0.0),MobConfig.PLAYER_WALK) and is_equal_approx(game.player_travel_speed(false,0.2),MobConfig.PLAYER_WADE) and is_equal_approx(game.player_travel_speed(true,game.SWIM_DEPTH),MobConfig.PLAYER_SWIM),"O01 same speed profile on dry land, shallow water and swimming")
+	check(MobConfig.PLAYER_WALK>MobConfig.KABUK_SPEEDS["charge"] and MobConfig.PLAYER_WALK>MobConfig.C03_RUN and MobConfig.PLAYER_WALK<MobConfig.C01_SPEEDS["flee"] and MobConfig.PLAYER_WALK<MobConfig.C05_RUN and MobConfig.PLAYER_WALK<MobConfig.DEER_ESCAPE_TIRED,"human normal travel is faster than armored mobs but slower than fleeing prey and hunter")
+	var start: Vector3=game.player.position
+	var start_cell: Vector2i=game.world.player_cell
+	var dry_neighbor := start_cell
+	for d: Vector2i in MobConfig.DIRECTIONS:
+		var q := start_cell+d
+		if game.world.can_travel(start_cell,q) and game.world.dry(q):
+			dry_neighbor=q
+			break
+	check(dry_neighbor!=start_cell,"O01 dry speed fixture has a legal neighboring cell")
+	if dry_neighbor!=start_cell:
+		game.route=PackedVector2Array([Vector2(dry_neighbor)])
+		game.advance_player(0.1,Vector2i.ZERO)
+		var moved := Vector2(game.player.position.x-start.x,game.player.position.z-start.z).length()
+		check(absf(moved-MobConfig.PLAYER_WALK*0.1)<0.001 and game.world.player_cell==start_cell,"actual V4 movement consumes 1.4 metres per second, not legacy 4.5")
+		game.route.clear()
+		game.player.position=start
+		game.motion_previous=start
+		game.world.viewer.position=start
 	await verify_v4_navigation(game)
 	var ready := false
 	for attempt: int in range(360):
@@ -666,7 +687,7 @@ func verify_sector_stream(game) -> void:
 		game.advance_player(1.0/60.0,Vector2i.ZERO)
 		var current: Vector2=Vector2(game.player.position.x,game.player.position.z)+Vector2(game.active_sector)*S.SECTOR_METRES
 		var step := previous.distance_to(current)
-		if step>4.5/60.0+0.001: continuous=false
+		if step>MobConfig.PLAYER_WALK/60.0+0.001: continuous=false
 		travelled+=step; previous=current; frames+=1
 	check(continuous and frames>1 and absf(travelled-S.NAV_M)<0.001,"sector seam is walked at real speed without teleporting")
 	check(game.active_sector==Vector2i.RIGHT and game.world.player_cell==destination and S.global_nav(game.active_sector,destination)==global_before+Vector2i.RIGHT,"global player moves exactly one navigation cell")

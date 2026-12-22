@@ -3,13 +3,13 @@ const World = preload("res://voxel3d/world.gd")
 const VoxelTrees = preload("res://voxel3d/voxel_trees.gd")
 const CharacterVisual = preload("res://voxel3d/character.gd")
 const AmbientDirector = preload("res://voxel3d/o01_ambient_director.gd")
-const SWIM_SPEED := 0.48
 const SWIM_DEPTH := 0.63
 const TREAD_DEPTH := 1.45
 const WoodlandDeerPopulation = preload("res://voxel3d/woodland_deer_population.gd")
 const KabukSirtiPopulation = preload("res://voxel3d/kabuk_sirti_population.gd")
 const Hunting = preload("res://voxel3d/hunting.gd")
 const MobConfig = preload("res://voxel3d/mob_config.gd")
+const SWIM_SPEED := MobConfig.PLAYER_SWIM
 const MobRuntime = preload("res://voxel3d/mob_runtime.gd")
 var mob_runtime: MobRuntime
 var enemy_records: Dictionary = {}
@@ -1701,6 +1701,12 @@ func _physics_process(delta: float) -> void:
 
 # Consume time, including the remainder after each waypoint, so cell borders
 # do not insert a one-tick pause. Navigation and terrain contact stay authoritative.
+func player_travel_speed(dry: bool, depth: float) -> float:
+	# Historical V3 is an explicit regression mode, not current gameplay.
+	if legacy_generation: return 4.5 if dry else 2.475
+	if depth>=SWIM_DEPTH: return SWIM_SPEED
+	return MobConfig.PLAYER_WALK if dry else MobConfig.PLAYER_WADE
+
 func advance_player(delta: float, input: Vector2i) -> void:
 	if seam_direction!=Vector2i.ZERO:
 		advance_seam(delta)
@@ -1731,8 +1737,8 @@ func advance_player(delta: float, input: Vector2i) -> void:
 			break
 		var target: Vector3 = world.center(next)
 		var distance := Vector2(player.position.x,player.position.z).distance_to(Vector2(target.x,target.z))
-		var speed := 4.5 if world.dry(next) else 2.475
-		if not legacy_generation and world.swim_profile(player.position).y>=SWIM_DEPTH: speed=SWIM_SPEED
+		var depth := 0.0 if legacy_generation else world.swim_profile(player.position).y
+		var speed := player_travel_speed(world.dry(next),depth)
 		var travel := minf(distance,remaining*speed)
 		player.position = world.move_on_surface(player.position,target,travel)
 		remaining = maxf(0.0,remaining-travel/speed)
@@ -2156,8 +2162,7 @@ func advance_seam(delta: float) -> void:
 	var offset := Vector3(d.x,0,d.y)*S.SECTOR_METRES
 	var target := sector_preview.center(destination)+offset
 	var distance := Vector2(player.position.x,player.position.z).distance_to(Vector2(target.x,target.z))
-	var speed := 4.5 if sector_preview.dry(destination) else 2.475
-	if world.swim_profile(player.position).y>=SWIM_DEPTH: speed=SWIM_SPEED
+	var speed := player_travel_speed(sector_preview.dry(destination),world.swim_profile(player.position).y)
 	var travel := minf(distance,delta*speed)
 	player.position=world.move_on_surface(player.position,target,travel)
 	world.viewer.position=player.position

@@ -133,6 +133,12 @@ const C01_SAFE := 11.0
 const C01_MEMORY := 6.0
 const C01_HERD_DISTANCE := 4.0
 const C01_HOME := 18.0
+# O01 normal player travel; same metre/second world as the mob catalogue.
+# A separate sprint control is not part of the current movement contract.
+const PLAYER_WALK := 1.40
+const PLAYER_WADE_FACTOR := 0.55
+const PLAYER_WADE := PLAYER_WALK * PLAYER_WADE_FACTOR
+const PLAYER_SWIM := 0.48
 # Existing non-biological enemy.
 const ENEMY_HEALTH := 30
 const ENEMY_SPEED := 2.0
