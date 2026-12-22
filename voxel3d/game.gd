@@ -16,6 +16,7 @@ var enemy_records: Dictionary = {}
 const Appearance = preload("res://voxel3d/appearance.gd")
 const Customization = preload("res://voxel3d/character_customization.gd")
 const TaskabukPreview = preload("res://voxel3d/taskabuk_preview.gd")
+const YosunPreview = preload("res://voxel3d/yosun_gezgincigi_preview.gd")
 const S = preload("res://voxel3d/scale.gd")
 const Rules = preload("res://voxel3d/world_rules.gd")
 const Inventory = preload("res://scripts/inventory_bridge.gd")
@@ -1269,6 +1270,7 @@ func show_settings() -> void:
 	if not legacy_generation:
 		button(box,"Karakter kişiselleştirme",show_customization)
 		button(box,"Taşkabuk modelini incele",show_taskabuk_preview)
+		button(box,"Yosun Gezginciği animasyonlarını incele",show_yosun_preview)
 	button(box,"Kaydet",func(): message("Kayıt: " + error_string(save_game())))
 	button(box,"Yükle",func(): message("Yükleme: " + error_string(load_game())))
 	button(box,"Duraklat / Sürdür",func(): paused_game = not paused_game; message("Duraklatıldı" if paused_game else "Sürüyor"))
@@ -1284,6 +1286,18 @@ func show_taskabuk_preview() -> void:
 	customization_layer.layer = 20
 	add_child(customization_layer)
 	var ui := TaskabukPreview.new()
+	ui.dismissed.connect(close_customization)
+	customization_layer.add_child(ui)
+
+func show_yosun_preview() -> void:
+	if legacy_generation or is_instance_valid(customization_layer): return
+	clear_panel()
+	customization_was_paused=paused_game
+	paused_game=true
+	customization_layer=CanvasLayer.new()
+	customization_layer.layer=20
+	add_child(customization_layer)
+	var ui := YosunPreview.new()
 	ui.dismissed.connect(close_customization)
 	customization_layer.add_child(ui)
 

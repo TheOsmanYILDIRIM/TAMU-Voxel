@@ -53,6 +53,9 @@ jobs:
           timeout 120 xvfb-run -a -s "-screen 0 540x960x24" godot --path . --resolution 540x960 --windowed --audio-driver Dummy -s res://voxel3d/tests/taskabuk_preview_test.gd 2>&1 | tee "$RUNNER_TEMP/c03_preview.log"
           grep -F 'C03_GAME_PREVIEW_OK' "$RUNNER_TEMP/c03_preview.log"
           if grep -E 'SCRIPT ERROR|Parse Error|FAIL:|SHADER ERROR' "$RUNNER_TEMP/c03_preview.log"; then exit 1; fi
+          timeout 120 xvfb-run -a -s "-screen 0 540x960x24" godot --path . --resolution 540x960 --windowed --audio-driver Dummy -s res://voxel3d/tests/yosun_gezgincigi_preview_test.gd 2>&1 | tee "$RUNNER_TEMP/c04_preview.log"
+          grep -F 'C04_PREVIEW_FAILURES=0' "$RUNNER_TEMP/c04_preview.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|FAIL:|SHADER ERROR' "$RUNNER_TEMP/c04_preview.log"; then exit 1; fi
           timeout 100 godot --headless --path . -s res://voxel3d/tests/mob_runtime_test.gd 2>&1 | tee "$RUNNER_TEMP/mob_runtime.log"
           grep -F 'MOB_RUNTIME_FAILURES=0' "$RUNNER_TEMP/mob_runtime.log"
           timeout 100 godot --headless --path . -s res://voxel3d/tests/fisilti_tavsani_test.gd 2>&1 | tee "$RUNNER_TEMP/c01.log"
@@ -87,6 +90,11 @@ jobs:
         with:
           name: TAMU-C03-V4-game-preview
           path: ${{ runner.temp }}/c03-v4-game.png
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TAMU-C04-animation-preview
+          path: ${{ runner.temp }}/c04-v2-game.png
           if-no-files-found: error
       - name: Measure dedicated terrain clips on original mesh and baked soles
         run: |
@@ -328,6 +336,8 @@ jobs:
           grep -F "assets/voxel3d/vegetation_atlas.png.import" "$RUNNER_TEMP/tamu-apk-files.txt"
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/taskabuk_animation.zip | cmp - voxel3d/data/taskabuk_animation.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/taskabuk_v4.zip | cmp - voxel3d/data/taskabuk_v4.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/yosun_gezgincigi_v2.zip | cmp - voxel3d/data/yosun_gezgincigi_v2.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/yosun_gezgincigi_animation.zip | cmp - voxel3d/data/yosun_gezgincigi_animation.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/o01_actions.zip | cmp - voxel3d/data/o01_actions.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/o01_defense.zip | cmp - voxel3d/data/o01_defense.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/o01_ambient.zip | cmp - voxel3d/data/o01_ambient.zip
