@@ -70,18 +70,18 @@ func run() -> void:
 					return
 				atlas.blit_rect(img,Rect2i(0,0,Imp.TILE,Imp.TILE),Vector2i(direction*Imp.TILE,frame*Imp.TILE))
 				total+=1
-		# ETC2 RGBA is supported on the target GLES3 hardware. No mip bleeding.
-		if atlas.compress(Image.COMPRESS_ETC2)!=OK or not atlas.is_compressed():
-			fail("ETC2 compression "+key)
-			return
-		bytes+=atlas.get_data().size()
-		var tex := ImageTexture.create_from_image(atlas)
-		if tex==null or ResourceSaver.save(tex,Imp.PREFIX+key+".res",ResourceSaver.FLAG_COMPRESS)!=OK:
+		# Portable Basis Universal transcodes for the actual GPU; raw ETC2 ImageTexture
+		# roundtrip produced corrupted pixels on desktop Compatibility.
+		var tex := PortableCompressedTexture2D.new()
+		tex.set_keep_compressed_buffer(true)
+		tex.create_from_image(atlas,PortableCompressedTexture2D.COMPRESSION_MODE_BASIS_UNIVERSAL)
+		bytes+=atlas.get_width()*atlas.get_height() # RGBA block-compressed target budget
+		if tex.get_width()!=atlas.get_width() or tex.get_height()!=atlas.get_height() or ResourceSaver.save(tex,Imp.PREFIX+key+".res",ResourceSaver.FLAG_COMPRESS)!=OK:
 			fail("save "+key)
 			return
 		print("C03_ATLAS ",key," ",tex.get_width(),"x",tex.get_height())
 	if total!=1856 or bytes>32*1024*1024:
 		fail("frame or memory budget %d %d" % [total,bytes])
 		return
-	print("C03_IMPOSTOR_BAKE_OK frames=",total," etc2_bytes=",bytes)
+	print("C03_IMPOSTOR_BAKE_OK frames=",total," block_target_bytes=",bytes)
 	quit()

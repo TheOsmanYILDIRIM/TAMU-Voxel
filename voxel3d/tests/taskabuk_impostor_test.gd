@@ -81,5 +81,25 @@ func run() -> void:
 		check(img!=null and not img.is_empty(),"comparison render")
 		if img!=null:
 			check(img.save_png(OS.get_environment("RUNNER_TEMP").path_join("c03-impostor-comparison.png"))==OK,"capture")
+			# Compare translated silhouette and color, not only resource dimensions.
+			var bg := img.get_pixel(0,0)
+			var shift := roundi(5.3*float(vp.size.y)/cam.size)
+			var union_count := 0
+			var overlap := 0
+			var color_error := 0.0
+			for y: int in range(300,620):
+				for x: int in range(0,vp.size.x-shift):
+					var ca := img.get_pixel(x,y)
+					var cb := img.get_pixel(x+shift,y)
+					var aa := Vector3(ca.r-bg.r,ca.g-bg.g,ca.b-bg.b).length()>0.07
+					var bb := Vector3(cb.r-bg.r,cb.g-bg.g,cb.b-bg.b).length()>0.07
+					if aa or bb: union_count+=1
+					if aa and bb:
+						overlap+=1
+						color_error+=Vector3(ca.r-cb.r,ca.g-cb.g,ca.b-cb.b).length()
+			var iou := float(overlap)/maxf(1.0,float(union_count))
+			var mae := color_error/maxf(1.0,float(overlap))
+			print("C03_IMPOSTOR_VISUAL iou=",iou," color_error=",mae)
+			check(overlap>1000 and iou>0.65 and mae<0.27,"actual GPU silhouette and color similarity")
 	print("C03_IMPOSTOR_FAILURES=",failures)
 	quit(0 if failures==0 else 1)
