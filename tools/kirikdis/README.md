@@ -1,0 +1,9 @@
+# Kırıkdiş — V6 TOVS, 512²
+
+2026-12-23: Kullanıcının tür düzeltmesi: iki ayaklı T-Rex benzeri V6 model Kırıkdiş'e aittir, İz Avcısı (C05) değildir. [Kanonik konsept](https://github.com/TheOsmanYILDIRIM/TAMU-K-K/blob/main/docs/bestiary/kirikdis.md): orman kenarı, kısa kavrayıcı ön uzuvlar, digitigrad arka bacaklar, mineralize kuyruk topuzu. Kesin konsept/model görsel karşılaştırması henüz yapılmadı.
+
+- `approved_v6_512.glb`: 3.062.924 B; SHA256 `39288c756f1af12fbe1dc56af60bbf6e7a5be78df967500a2e723560b86266d3`, Git blob `f6291cb4550b74b337ad7223e5fe0020febaa6f8`. Dosya yeniden üretilmedi; aynı blob taşındı.
+- 5.774 üçgen, 17.322 GPU vertex, 38 kemik, 11 klip, 512² albedo, normal map yok. [TextureCraft kaynak ZIP](https://drive.google.com/file/d/1BxTQ6bWB5OuBPR5SD8rPsjb9lM7UkfZv/view).
+- Native kaynak: `voxel3d/data/kirikdis_v6.zip`; `voxel3d/kirikdis_visual.gd`. Yeniden üretim: `node tools/kirikdis/bake_v6.js`. Önceki adayın kaynak bake ve skin parity kontrolü geçti (maksimum hata 0.0000634891112), ancak görünür dokulu önizleme testi başarısız oldu; Android adımı çalışmadı. [CI](https://github.com/TheOsmanYILDIRIM/TAMU-Voxel/actions/runs/51385323460).
+
+Kırıkdiş canlı tür olarak henüz kabul edilmedi: bağımsız stable species ID, iki ayaklı arazi hareketi/temas, av ve olay eşlemesi, kayıt/doğum/leş yönlendirmesi, Godot görsel/regresyon/Android testleri açık. V6 kaynak kesişme kusurları da açık. Gerçek C05 İz Avcısı dört ayaklı runtime ve kayıtları aynen korunur. Yeni/revize mob ana albedo standardı 512² korunur.
