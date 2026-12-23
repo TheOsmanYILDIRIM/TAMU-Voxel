@@ -525,10 +525,10 @@ func build_page_ecology(target: World,page_record: Dictionary,anchor: Vector2i,d
 			else: hunter.spawn_catalog(species,page_record["removed"],anchor,slot)
 	if saved is Dictionary:
 		for id: String in saved.keys():
-			if MobConfig.is_birth_id(id) and MobConfig.instance_species(id,region)=="core:iz_avcisi":
+			if MobConfig.is_birth_id(id) and MobConfig.instance_species(id,region) in MobConfig.hunter_species(region):
 				if hunter.restore_live(id,saved[id]): dormant.erase(id)
 	for id: String in hunter.carcasses:
-		if MobConfig.is_birth_id(id) and MobConfig.instance_species(id,region)=="core:iz_avcisi": hunter.spawn_c05(page_record["removed"],anchor,0,{},id)
+		if MobConfig.is_birth_id(id) and MobConfig.instance_species(id,region) in MobConfig.hunter_species(region): hunter.spawn_catalog(MobConfig.instance_species(id,region),page_record["removed"],anchor,0,{},id)
 	var runtime := MobRuntime.new()
 	runtime.windowed=true
 	hunter.runtime=runtime
@@ -2348,13 +2348,14 @@ func try_population(species: String,group: int,provider: Node,day: int) -> Strin
 	var live := int(population_live.get(key,0))
 	if live>=limits.y: return birth_outcome(species,"target")
 	if int(population_occupied.get(key,0))>=limits.z: return birth_outcome(species,"capacity")
-	var migrant := live<limits.x or int(population_adults.get(key,0))<2
+	var migrant := bool(entry["life"].get("migration_only",false)) or live<limits.x or int(population_adults.get(key,0))<2
 	if live>=limits.x and day%int(entry["life"]["birth_interval"])!=0: return ""
 	var born := MobConfig.birth_id(species,group,day,region)
 	var arrival := MobConfig.migration_id(species,group,day,region)
-	for id: String in [born,arrival]:
-		if id.is_empty() or state()["removed"].has(id) or dormant_mobs.has(id) or mob_runtime.contains_id(id): return birth_outcome(species,"id_used")
 	var id := arrival if migrant else born
+	if id.is_empty(): return birth_outcome(species,"id_used")
+	for candidate: String in [born,arrival]:
+		if not candidate.is_empty() and (state()["removed"].has(candidate) or dormant_mobs.has(candidate) or mob_runtime.contains_id(candidate)): return birth_outcome(species,"id_used")
 	var anchor := Vector2i.ZERO
 	var has_anchor := false
 	var members: Dictionary=provider.hunters if predator else provider.animals
@@ -2375,7 +2376,7 @@ func try_population(species: String,group: int,provider: Node,day: int) -> Strin
 		population_site_checks+=1
 		if not world.inside(p) or not population_hidden(world.center(p)): continue
 		if predator:
-			if not hunting.c05_open(p) or not hunting.c05_spawn_clear(p): continue
+			if not hunting.c05_open(p,null,species) or not hunting.c05_spawn_clear(p): continue
 		elif not provider.site_ok(p,id) or not world.flat_patch(p) or not provider.food_at(p): continue
 		var home := MobConfig.cell_data(p)
 		if species=="core:kabuk_sirti" and bool(provider.has_herd_home): home=MobConfig.cell_data(provider.herd_home)

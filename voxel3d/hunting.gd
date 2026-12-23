@@ -505,8 +505,8 @@ func tick(dt: float,player_at: Vector3,player_health: float) -> float:
 func spawn_c05(removed: Dictionary,protected: Vector2i,slot: int=0,live_record: Dictionary={},birth: String="") -> bool:
 	return spawn_native_hunter("core:iz_avcisi",removed,protected,slot,live_record,birth)
 
-func spawn_kirikdis(removed: Dictionary,protected: Vector2i,slot: int=0,live_record: Dictionary={}) -> bool:
-	return spawn_native_hunter("core:kirikdis",removed,protected,slot,live_record)
+func spawn_kirikdis(removed: Dictionary,protected: Vector2i,slot: int=0,live_record: Dictionary={},birth: String="") -> bool:
+	return spawn_native_hunter("core:kirikdis",removed,protected,slot,live_record,birth)
 
 func spawn_native_hunter(species: String,removed: Dictionary,protected: Vector2i,slot: int=0,live_record: Dictionary={},birth: String="") -> bool:
 	var kirikdis := species=="core:kirikdis"
@@ -576,17 +576,17 @@ func spawn_native_hunter(species: String,removed: Dictionary,protected: Vector2i
 
 # One shared hunter source. New native hunters register a constructor
 # in the catalog and retain this common lifecycle/corpse authority.
-func spawn_catalog(species: String,removed: Dictionary,protected: Vector2i,slot: int,record: Dictionary={}) -> bool:
+func spawn_catalog(species: String,removed: Dictionary,protected: Vector2i,slot: int,record: Dictionary={},generated_id: String="") -> bool:
 	var entry: Dictionary=C.SPECIES.get(species,{})
 	if entry.get("category")!="hunter": return false
 	var method := str(entry.get("spawn_method",""))
 	if method.is_empty() or not has_method(method): return false
-	return bool(call(method,removed,protected,slot,record))
+	return bool(call(method,removed,protected,slot,record,generated_id)) if not generated_id.is_empty() else bool(call(method,removed,protected,slot,record))
 
 func restore_live(id: String,record: Dictionary) -> bool:
 	var species := C.instance_species(id,"surface")
 	if C.is_birth_id(id):
-		return species=="core:iz_avcisi" and spawn_c05(c05_removed,world.player_cell,0,record,id)
+		return spawn_catalog(species,c05_removed,world.player_cell,0,record,id)
 	return spawn_catalog(species,c05_removed,world.player_cell,int(id.get_slice(":",2)),record)
 
 func capture_live_record(id: String) -> Dictionary:

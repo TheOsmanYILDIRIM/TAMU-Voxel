@@ -3,7 +3,7 @@ extends SceneTree
 # scheduler, game calendar, birth and death functions; no model of their own.
 const C = preload("res://voxel3d/mob_config.gd")
 const DT := 1.0/60.0
-const SPECIES := ["core:woodland_deer","core:kabuk_sirti","core:iz_avcisi"]
+const SPECIES := ["core:woodland_deer","core:kabuk_sirti","core:fisilti_tavsani","core:taskabuk","core:iz_avcisi","core:kirikdis"]
 var failures := 0
 var seen: Dictionary={}
 var last_live: Dictionary={}
@@ -65,7 +65,7 @@ func event_sample(game: Node3D,measure_modes: bool=false) -> void:
 		if measure_modes:
 			var sp := C.instance_species(id,"surface")
 			var mode := str(a.get("state",a.get("mode","idle")))
-			if sp=="core:iz_avcisi":
+			if sp in C.hunter_species("surface"):
 				hunter_bites[id]={"attempts":int(a.get("bite_attempts",0)),"hits":int(a.get("successful_bites",0)),"satiety_remaining":maxf(0.0,float(a.get("sated_until",0.0))-game.hunting.elapsed)}
 			if sp=="core:woodland_deer":
 				var hp := float(a["health"])
@@ -158,7 +158,7 @@ func run() -> void:
 				distance=minf(distance,d); furthest=maxf(furthest,d)
 				if d<=C.SIM_FAR:
 					active+=1
-					if C.instance_species(id,"surface")=="core:iz_avcisi": predators+=1
+					if C.instance_species(id,"surface") in C.hunter_species("surface"): predators+=1
 					else: prey_count+=1
 			if predators==0 or prey_count==0: continue
 			var score := float(active)*1000.0+distance-maxf(0.0,furthest-(C.SIM_FAR-4.0))*3.0

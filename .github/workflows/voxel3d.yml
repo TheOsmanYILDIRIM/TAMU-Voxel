@@ -67,6 +67,9 @@ jobs:
           grep -F 'C01_FAILURES=0' "$RUNNER_TEMP/c01.log"
           if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "$RUNNER_TEMP/c01.log"; then exit 1; fi
           if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "$RUNNER_TEMP/mob_runtime.log"; then exit 1; fi
+          timeout 120 godot --headless --path . -s res://voxel3d/tests/kirikdis_gameplay_test.gd 2>&1 | tee "$RUNNER_TEMP/kirikdis-gameplay.log"
+          grep -F 'KIRIKDIS_GAMEPLAY_FAILURES=0' "$RUNNER_TEMP/kirikdis-gameplay.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "$RUNNER_TEMP/kirikdis-gameplay.log"; then exit 1; fi
           timeout 75 godot --headless --path . -s res://voxel3d/tests/kabuk_sirti_test.gd 2>&1 | tee "$RUNNER_TEMP/kabuk_sirti.log"
           grep -F 'KABUK_SIRTI_FAILURES=0' "$RUNNER_TEMP/kabuk_sirti.log"
           if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "$RUNNER_TEMP/kabuk_sirti.log"; then exit 1; fi
@@ -85,9 +88,6 @@ jobs:
           timeout 100 godot --headless --path . -s res://voxel3d/tests/iz_avcisi_gameplay_test.gd 2>&1 | tee "$RUNNER_TEMP/iz_avcisi_gameplay.log"
           grep -F 'C05_GAMEPLAY_FAILURES=0' "$RUNNER_TEMP/iz_avcisi_gameplay.log"
           if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "$RUNNER_TEMP/iz_avcisi_gameplay.log"; then exit 1; fi
-          timeout 120 godot --headless --path . -s res://voxel3d/tests/kirikdis_gameplay_test.gd 2>&1 | tee "$RUNNER_TEMP/kirikdis-gameplay.log"
-          grep -F 'KIRIKDIS_GAMEPLAY_FAILURES=0' "$RUNNER_TEMP/kirikdis-gameplay.log"
-          if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "$RUNNER_TEMP/kirikdis-gameplay.log"; then exit 1; fi
           timeout 240 godot --headless --path . -s res://voxel3d/tests/smoke.gd 2>&1 | tee "$RUNNER_TEMP/smoke.log"
           grep -F 'TAMU_VOXEL_SMOKE_FAILURES=0' "$RUNNER_TEMP/smoke.log"
           timeout 90 godot --headless --path . -s res://voxel3d/tests/o01_action_test.gd 2>&1 | tee "$RUNNER_TEMP/o01_action.log"

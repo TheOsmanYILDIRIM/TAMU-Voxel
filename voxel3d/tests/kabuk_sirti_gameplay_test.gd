@@ -83,11 +83,14 @@ func run() -> void:
 	game.paused_game=false
 	await process_frame
 	# Unthreatened gait fixture; the active predator is covered separately.
-	if is_instance_valid(game.hunting) and game.hunting.hunters.has("surface:iz_avcisi:0"):
-		var hunter_body: Node3D=game.hunting.hunters["surface:iz_avcisi:0"]["body"]
-		game.world.objects.erase("surface:iz_avcisi:0")
-		game.hunting.hunters.erase("surface:iz_avcisi:0")
-		hunter_body.queue_free()
+	if is_instance_valid(game.hunting):
+		for hunter_id: String in game.hunting.hunters.keys():
+			var hunter_body: Node3D=game.hunting.hunters[hunter_id]["body"]
+			game.world.objects.erase(hunter_id)
+			game.hunting.hunters.erase(hunter_id)
+			hunter_body.queue_free()
+		game.mob_runtime.begin_step(0.0,game.player.position)
+		check(game.hunting.threats().is_empty(),"unthreatened gait fixture has no active hunters")
 	var population: Population=game.armored_wildlife
 	check(is_instance_valid(population) and not population.animals.is_empty(),"actual surface main scene spawned Kabuk Sirti with exit")
 	if not is_instance_valid(population) or population.animals.is_empty(): quit(1); return

@@ -293,6 +293,8 @@ func run() -> void:
 	check(C.initial_id("core:woodland_deer",1)=="surface:woodland_deer:1","stable deer ID")
 	check(C.initial_id("core:kabuk_sirti",4)=="surface:kabuk_sirti:4","stable armored ID")
 	check(C.initial_id("core:iz_avcisi",0)=="surface:iz_avcisi:0","stable hunter ID")
+	check(C.birth_id("core:kirikdis",0,4).is_empty() and C.migration_id("core:kirikdis",0,4)=="surface:kirikdis:m:0:4" and C.regional_population("core:kirikdis",{},20)==Vector3i(1,1,2),"Kirikdis adult replacement, one live target, separate corpse allowance")
+	check(C.valid_live_record("surface:kirikdis:m:0:4",C.newborn_record("core:kirikdis",Vector2i.ZERO,[],4,true),"surface",{}),"Kirikdis adult migrant save record")
 	check(C.initial_id("core:kirikdis",0)=="surface:kirikdis:0" and C.instance_id("core:kirikdis",1).is_empty() and C.corpse_limit("surface:kirikdis:0","surface")==2,"independent Kirikdis slot and corpse limit")
 	check(C.initial_id("core:legacy_enemy",0,"cave")=="cave:enemy","stable legacy enemy ID")
 	check(C.initial_id("core:woodland_deer",2).is_empty() and C.initial_id("core:woodland_deer",0,"cave").is_empty(),"initial slot and region bounds")
@@ -668,7 +670,7 @@ func run() -> void:
 	game.mob_runtime.begin_step(0.0,game.player.position)
 	for step: int in range(4):
 		if game.population_due(3): game.tick_population(3)
-	check(not game.population_due(3) and game.population_passes==before_passes+1 and game.population_site_checks-before_checks<=(game.prey_groups.size()+1)*C.POPULATION_SITE_BUDGET,"one bounded daily census and site budget")
+	check(not game.population_due(3) and game.population_passes==before_passes+1 and game.population_site_checks-before_checks<=(game.prey_groups.size()+C.hunter_species("surface").size())*C.POPULATION_SITE_BUDGET,"one bounded daily census and site budget")
 	var prior_checks: int=game.population_site_checks
 	for step: int in range(20): game.tick_population(3)
 	check(game.population_passes==before_passes+1 and game.population_site_checks==prior_checks,"no same-day repeated search")
@@ -679,10 +681,15 @@ func run() -> void:
 	check(game.hunting.hunters.has(first_hunter),"actual initial hunter exists")
 	if game.hunting.hunters.has(first_hunter):
 		game.hunting.hurt(first_hunter,1000.0,game.player.position)
+	var first_kirikdis := "surface:kirikdis:0"
+	check(game.hunting.hunters.has(first_kirikdis),"actual initial Kirikdis exists")
+	if game.hunting.hunters.has(first_kirikdis): game.hunting.hurt(first_kirikdis,1000.0,game.player.position)
 	game.clock.day=4
 	game.mob_runtime.begin_step(0.0,game.player.position)
 	for step: int in range(4):
 		if game.population_due(4): game.tick_population(4)
+	var kirikdis_migrant := C.migration_id("core:kirikdis",0,4)
+	check(game.hunting.hunters.has(kirikdis_migrant) and game.state()["removed"].has(first_kirikdis),"Kirikdis replacement uses a new adult ID")
 	var migrant_id := C.migration_id("core:iz_avcisi",0,4)
 	check(game.hunting.hunters.has(migrant_id) and game.state()["removed"].has(first_hunter),"regional deficit restores an adult with a new ID")
 	if game.hunting.hunters.has(migrant_id):
@@ -705,6 +712,7 @@ func run() -> void:
 				if game.validate_page_record(page,saved_region,migration_save.clock.day)!=OK: print("INVALID_STREAMED_PAGE ",page_key)
 		else: print("MIGRATION_RESTORED live=",game.hunting.hunters.has(migrant_id)," dormant=",game.dormant_mobs.get(migrant_id,{}))
 		check(restored==OK and game.hunting.hunters.has(migrant_id) and game.hunting.hunters[migrant_id]["age"]=="adult","migration identity survives real JSON save/load")
+		check(restored==OK and game.hunting.hunters.has(kirikdis_migrant) and game.hunting.hunters[kirikdis_migrant]["age"]=="adult","Kirikdis migrant survives real JSON save/load")
 		for step: int in range(4):
 			if game.population_due(4): game.tick_population(4)
 		check(game.hunting.hunters.has(migrant_id) and not game.hunting.hunters.has(C.birth_id("core:iz_avcisi",0,4)),"same-day reload cannot duplicate arrivals")

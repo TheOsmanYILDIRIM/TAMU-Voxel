@@ -205,8 +205,8 @@ const SPECIES := {
 	"core:fisilti_tavsani": {"key":"fisilti_tavsani","life":{"mature":3,"elder":15,"death":22,"birth_interval":3,"birth_extra":2},"movement":{"step_lead":2,"step_span":1.2,"radius":0,"max_step":0,"max_relief":0,"dry_only":true},"label":"Fısıltı Tavşanı","provider_script":"res://voxel3d/fisilti_tavsani_population.gd","provider_name":"FisiltiTavsaniPopulation","seed_offset":204,"hunt_priority":2,"xp":8,"diet":"herbivore","temperament":"timid","social":true,"bravery":0.10,"habitat":"forest_floor","speeds":C01_SPEEDS,"alert":C01_ALERT,"panic":3.0,"memory":C01_MEMORY,"visual_script":"res://voxel3d/fisilti_tavsani.gd","region":"surface","initial_slots":C01_COUNT,"slot_limit":C01_COUNT*2,"group_size":C01_COUNT,"corpse_portions":1,"profile":"herbivore","category":"prey","health":C01_HEALTH,"save_profile":"grazer","policy":"core:herd_herbivore"},
 	"core:taskabuk": {"key":"taskabuk","life":{"mature":18,"elder":70,"death":90,"birth_interval":12,"birth_extra":1},"movement":{"step_lead":3,"step_span":1.60,"radius":3,"max_step":0,"max_relief":0,"dry_only":true},"label":"Taşkabuk","provider_script":"res://voxel3d/taskabuk_population.gd","provider_name":"TaskabukPopulation","seed_offset":205,"hunt_priority":3,"xp":50,"diet":"herbivore","temperament":"defensive","social":false,"bravery":0.90,"habitat":"forest_clearing","speeds":{"walk":C03_WALK,"trot":C03_WALK,"run":C03_RUN},"accel":C03_ACCEL,"flee_accel":C03_FLEE_ACCEL,"brake":C03_BRAKE,"turn":C03_TURN,"alert":4.0,"panic":2.0,"memory":C03_MEMORY,"visual_script":"res://voxel3d/taskabuk.gd","region":"surface","initial_slots":0,"slot_limit":1,"group_size":1,"corpse_portions":6,"profile":"herbivore","category":"prey","health":C03_HEALTH,"save_profile":"grazer","policy":"core:taskabuk_defensive"},
 	"core:iz_avcisi": {"key":"iz_avcisi","life":{"mature":8,"elder":36,"death":48,"birth_interval":7,"birth_extra":2},"movement":{"step_lead":3,"step_span":1.5,"radius":0,"max_step":0,"max_relief":0,"dry_only":true},"label":"İz Avcısı","diet":"carnivore","habitat":"deep_forest","speeds":{"walk":C05_WALK,"stalk":C05_STALK,"trot":C05_TROT,"run":C05_RUN},"sight":HUNT_SIGHT,"hearing":HUNT_HEARING,"smell":HUNT_SMELL,"visual_script":"res://voxel3d/iz_avcisi.gd","region":"surface","initial_slots":1,"slot_limit":2,"corpse_portions":2,"profile":"hunter","category":"hunter","health":C05_HEALTH,"save_profile":"hunter","satiety_cap":HUNT_MEAL,"spawn_method":"spawn_c05"},
-	# Candidate balance only: no canonical biological lifespan or new births assumed.
-	"core:kirikdis": {"key":"kirikdis","life":{"mature":8,"elder":36,"death":48,"birth_interval":7,"birth_extra":0},"movement":{"step_lead":0,"radius":0,"max_step":0,"max_relief":0,"dry_only":true},"label":"Kırıkdiş","diet":"carnivore","habitat":"forest_edge","speeds":{"walk":C05_WALK,"stalk":C05_STALK,"trot":C05_TROT,"run":C05_RUN},"sight":HUNT_SIGHT,"hearing":HUNT_HEARING,"smell":HUNT_SMELL,"visual_script":"res://voxel3d/kirikdis_visual.gd","region":"surface","initial_slots":1,"slot_limit":1,"corpse_portions":2,"profile":"hunter","category":"hunter","health":C05_HEALTH,"save_profile":"hunter","satiety_cap":HUNT_MEAL,"spawn_method":"spawn_kirikdis"},
+	# Candidate balance only: no canonical biological lifespan or reproduction assumed. One adult migrant may replace a lost individual.
+	"core:kirikdis": {"key":"kirikdis","life":{"mature":8,"elder":36,"death":48,"birth_interval":7,"birth_extra":1,"migration_only":true},"movement":{"step_lead":0,"radius":0,"max_step":0,"max_relief":0,"dry_only":true},"label":"Kırıkdiş","diet":"carnivore","habitat":"forest_edge","speeds":{"walk":C05_WALK,"stalk":C05_STALK,"trot":C05_TROT,"run":C05_RUN},"sight":HUNT_SIGHT,"hearing":HUNT_HEARING,"smell":HUNT_SMELL,"visual_script":"res://voxel3d/kirikdis_visual.gd","region":"surface","initial_slots":1,"slot_limit":1,"corpse_portions":2,"profile":"hunter","category":"hunter","health":C05_HEALTH,"save_profile":"hunter","satiety_cap":HUNT_MEAL,"spawn_method":"spawn_kirikdis"},
 	"core:legacy_enemy": {"key":"enemy","region":"","initial_slots":1,"corpse_portions":0,"profile":"enemy","category":"enemy","health":ENEMY_HEALTH,"save_profile":"legacy"}
 }
 
@@ -226,12 +226,16 @@ static func instance_id(species: String,slot: int,region: String="surface") -> S
 # Birth identity is deterministic per herd and calendar day. It never
 # aliases an original slot or a previously consumed corpse.
 static func birth_id(species: String,group: int,day: int,region: String="surface") -> String:
+	if bool(SPECIES.get(species,{}).get("life",{}).get("migration_only",false)): return ""
+	return generated_population_id(species,group,day,region,"b")
+
+static func generated_population_id(species: String,group: int,day: int,region: String,kind: String) -> String:
 	var entry: Dictionary=SPECIES.get(species,{})
 	if int(entry.get("life",{}).get("birth_extra",0))<=0 or day<1 or day>2147483647 or entry.get("region")!=region: return ""
 	if entry.get("category")=="hunter":
 		if group!=0: return ""
 	elif group_id(species,group,region).is_empty(): return ""
-	return "%s:%s:b:%d:%d"%[region,entry["key"],group,day]
+	return "%s:%s:%s:%d:%d"%[region,entry["key"],kind,group,day]
 
 # Historical helper name: all generated population IDs share the same
 # capacity, tombstone, source routing and restore path.
@@ -239,8 +243,7 @@ static func is_birth_id(id: String) -> bool:
 	return id.get_slice_count(":")==5 and id.get_slice(":",2) in ["b","m"]
 
 static func migration_id(species: String,group: int,day: int,region: String="surface") -> String:
-	var born := birth_id(species,group,day,region)
-	return born.replace(":b:",":m:") if not born.is_empty() else ""
+	return generated_population_id(species,group,day,region,"m")
 
 static func is_migration_id(id: String) -> bool:
 	return is_birth_id(id) and id.get_slice(":",2)=="m"
@@ -392,7 +395,8 @@ static func regional_population(species: String,counts: Dictionary,prey_live: in
 	var entry: Dictionary=SPECIES[species]
 	var maximum := population_limit(species,counts)
 	if entry["category"]=="hunter":
-		var target := mini(maximum,mini(configured_slots(species,counts)+1,floori(float(prey_live)/PREY_PER_HUNTER)))
+		var desired := configured_slots(species,counts) if bool(entry["life"].get("migration_only",false)) else configured_slots(species,counts)+1
+		var target := mini(maximum,mini(desired,floori(float(prey_live)/PREY_PER_HUNTER)))
 		return Vector3i(maxi(0,target-1) if target>1 else target,target,maximum)
 	var base := int(entry.get("group_size",1))
 	return Vector3i(maxi(2,base-1),mini(maximum,base+1),maximum)

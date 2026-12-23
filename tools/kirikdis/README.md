@@ -13,3 +13,6 @@ Branch `asset/kirikdis-v6-integration`: one independent Kırıkdiş with stable 
 
 ## CI follow-up
 3D CI reported six registry/terrain contract failures: old capacity expectations predate the extra hunter; Kırıkdiş has no accepted distance-keyed terrain sampler. Update exact capacity expectations (11 default corpse slots, 12 with second C05, 13 total configured actors including legacy) and independent ID/portion assertions. Explicitly test flat-only restriction and source step clip sampling; existing species retain full terrain contract checks. This is not an approval of two-foot ledge contact. Godot gameplay and Android rerun pending.
+
+## Population follow-up
+Normal 65-day observation recorded combat death on day 10 and no replacement. Enable adult migration only, no births: target one live individual when prey supports it; capacity two records to allow one corpse alongside replacement. Generalize generated hunter ID save/restore/corpse routing and validate actual migrant save round-trip. Observation now reports all registered native species and counts both hunters as predators. Dense observation gets a longer wall-clock allowance (same 65 days and 60 Hz). Kabuk gait fixture removes every active hunter, not only C05; unchanged planted-foot tolerances. Verification pending.
