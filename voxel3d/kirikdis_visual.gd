@@ -1,5 +1,5 @@
 extends Node3D
-## Native two-legged Kırıkdiş V6 visual resource. Not yet admitted as a wildlife actor.
+## Native two-legged Kırıkdiş V6 visual resource; live flat-ground integration.
 const PATH := "res://voxel3d/data/kirikdis_v6.zip"
 const SOURCE_SHA := "39288c756f1af12fbe1dc56af60bbf6e7a5be78df967500a2e723560b86266d3"
 const BONES := 38
@@ -107,7 +107,7 @@ static func load_source() -> bool:
 
 func _ready() -> void:
 	if not load_source():
-		push_error("Kırıkdiş V6 native preview source invalid")
+		push_error("Kırıkdiş V6 native source invalid")
 		return
 	skeleton=Skeleton3D.new(); skeleton.name="Rig"; add_child(skeleton)
 	for i: int in range(BONES):

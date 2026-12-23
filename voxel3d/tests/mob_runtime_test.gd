@@ -263,8 +263,9 @@ func run() -> void:
 	birth_corpse[C.birth_id("core:woodland_deer",0,6)]={"cell":[0,0],"portions":2}
 	check(C.valid_population_records(birth_actors,{},"surface",{}) and not C.valid_population_records(birth_actors,birth_corpse,"surface",{}),"birth cap includes uneaten remains")
 	check(not C.SPECIES.has("core:yosun_gezgincigi") and C.C04_CANDIDATE["habitat"]=="moist_forest_floor","C04 behavior candidate remains outside live registry until terrain approval")
-	# New land creature admission: both directions must exist on its actual
-	# visual implementation. Legacy placeholder is the only existing exception.
+	# Every approved terrain-enabled creature must implement both directions.
+	# User-authorized Kırıkdiş interim admission is strictly flat-only; test
+	# its actual source clips and disabled terrain profile, not terrain acceptance.
 	for species: String in C.SPECIES:
 		if species=="core:legacy_enemy": continue
 		var entry: Dictionary=C.SPECIES[species]
@@ -273,24 +274,36 @@ func run() -> void:
 		if visual_path.is_empty() or not ResourceLoader.exists(visual_path): continue
 		var script := load(visual_path) as Script
 		var constants := script.get_script_constant_map()
-		check(constants.get("TERRAIN_CLIPS",[])==["step_up","step_down"],"required ascent/descent contract "+species)
 		var model: Variant=script.new()
-		check(model.has_method("terrain_pose"),"distance-keyed terrain clip sampler "+species)
-		root.add_child(model)
+		if species=="core:kirikdis":
+			var movement := C.movement_profile(species)
+			check(int(movement.get("step_lead",-1))==0 and int(movement["max_step"])==0 and int(movement["max_relief"])==0,"Kirikdis interim flat-only terrain profile")
+			check("step_up" in constants.get("CLIPS",[]) and "step_down" in constants.get("CLIPS",[]),"Kirikdis authored step clips present")
+			root.add_child(model)
+			check(model.model!=null and model.skeleton.get_bone_count()==38,"Kirikdis actual native skin")
+			if model.model!=null:
+				for name: String in ["step_up","step_down"]:
+					model.seek(name,1.0)
+					check(model.clip==name and is_equal_approx(model.elapsed,1.0),"Kirikdis source clip samples "+name)
+		else:
+			check(constants.get("TERRAIN_CLIPS",[])==["step_up","step_down"],"required ascent/descent contract "+species)
+			check(model.has_method("terrain_pose"),"distance-keyed terrain clip sampler "+species)
+			root.add_child(model)
 		model.free()
 	check(C.initial_id("core:woodland_deer",1)=="surface:woodland_deer:1","stable deer ID")
 	check(C.initial_id("core:kabuk_sirti",4)=="surface:kabuk_sirti:4","stable armored ID")
 	check(C.initial_id("core:iz_avcisi",0)=="surface:iz_avcisi:0","stable hunter ID")
+	check(C.initial_id("core:kirikdis",0)=="surface:kirikdis:0" and C.instance_id("core:kirikdis",1).is_empty() and C.corpse_limit("surface:kirikdis:0","surface")==2,"independent Kirikdis slot and corpse limit")
 	check(C.initial_id("core:legacy_enemy",0,"cave")=="cave:enemy","stable legacy enemy ID")
 	check(C.initial_id("core:woodland_deer",2).is_empty() and C.initial_id("core:woodland_deer",0,"cave").is_empty(),"initial slot and region bounds")
 	check(C.instance_species("surface:kabuk_sirti:04","surface").is_empty() and C.instance_species("surface:kabuk_sirti:-1","surface").is_empty() and C.instance_species("surface:unknown:0","surface").is_empty(),"noncanonical and unknown IDs rejected")
-	check(C.initial_corpse_capacity("surface")==10 and C.initial_corpse_capacity("cave")==0,"catalog capacity includes C01 slots without changing prior IDs")
+	check(C.initial_corpse_capacity("surface")==11 and C.initial_corpse_capacity("cave")==0,"catalog capacity includes C01 slots without changing prior IDs")
 	check(C.corpse_limit("surface:kabuk_sirti:4","surface")==3 and C.corpse_limit("surface:woodland_deer:1","surface")==2 and C.corpse_limit("surface:iz_avcisi:0","surface")==2 and C.corpse_limit("surface:enemy","surface")==0,"catalog corpse limits match legacy save")
 	var counts := {"core:iz_avcisi":2}
 	check(C.valid_counts(counts,"surface") and C.configured_slots("core:iz_avcisi",{})==1,"optional hunter count keeps old default")
 	check(not C.valid_counts(counts,"cave") and not C.valid_counts({"core:iz_avcisi":3},"surface") and not C.valid_counts({"core:iz_avcisi":1.5},"surface"),"regional slot configuration bounded and integral")
 	check(C.initial_id("core:iz_avcisi",1).is_empty() and C.instance_id("core:iz_avcisi",1)=="surface:iz_avcisi:1","additional stable instance without changing old default")
-	check(C.configured_corpse_capacity("surface",counts)==11 and C.configured_corpse_limit("surface:iz_avcisi:1","surface",counts)==2 and C.configured_corpse_limit("surface:iz_avcisi:1","surface",{})==0,"extra corpse only accepted for configured slot")
+	check(C.configured_corpse_capacity("surface",counts)==12 and C.configured_corpse_limit("surface:iz_avcisi:1","surface",counts)==2 and C.configured_corpse_limit("surface:iz_avcisi:1","surface",{})==0,"extra corpse only accepted for configured slot")
 	check(C.group_id("core:kabuk_sirti",0)=="surface:kabuk_sirti:herd:0" and C.group_id("core:kabuk_sirti",1)!=C.group_id("core:kabuk_sirti",0),"stable independent group keys")
 	check(C.valid_counts({"core:kabuk_sirti":10,"core:woodland_deer":4},"surface") and not C.valid_counts({"core:kabuk_sirti":6},"surface"),"only full configured herd slots")
 	check(C.group_member_id("core:kabuk_sirti",1,0)=="surface:kabuk_sirti:5" and C.instance_group("surface:kabuk_sirti:6")=="surface:kabuk_sirti:herd:1","stable group and member mapping")
@@ -308,8 +321,8 @@ func run() -> void:
 	invalid_state=live_state.duplicate(true); invalid_state["actors"][live_id]["cell"]=[4.5,5]
 	check(not C.valid_mob_state(invalid_state,"surface",{},{}),"fractional saved cell rejected")
 	check(C.prey_species("surface")==["core:woodland_deer","core:kabuk_sirti","core:fisilti_tavsani","core:taskabuk"] and C.prey_species("cave").is_empty(),"catalog drives region provider construction")
-	check(C.hunter_species("surface")==["core:iz_avcisi"] and C.hunter_species("cave").is_empty(),"catalog drives hunter construction")
-	check(C.configured_actor_capacity("surface",counts)==12 and C.configured_actor_capacity("cave",{})==1,"live capacity includes non-carcass actors")
+	check(C.hunter_species("surface")==["core:iz_avcisi","core:kirikdis"] and C.hunter_species("cave").is_empty(),"catalog drives hunter construction")
+	check(C.configured_actor_capacity("surface",counts)==13 and C.configured_actor_capacity("cave",{})==1,"live capacity includes non-carcass actors")
 	# Synthetic new species definition: independent plate count, age and HP.
 	var fixture_definition := {"health":60.0,"save_profile":"armored","age_cycle":["adult","juvenile"],"age_health":{"adult":1.0,"juvenile":0.5},"plate_count":2,"plate_health":8.0}
 	var fixture_record := {"cell":[2,3],"home":[0,1],"health":25.0,"age":"juvenile","plates":[3.0,8.0]}
