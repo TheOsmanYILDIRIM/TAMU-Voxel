@@ -1,7 +1,7 @@
 name: TAMU 3D voxel prototype
 on:
   push:
-    branches: ['main', 'experiment/voxel-3d']
+    branches: ['main', 'experiment/voxel-3d', 'asset/c05-v6-preview']
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,6 +25,8 @@ jobs:
           python tools/bake_ambient.py
           python tools/bake_kabuk_sirti.py
           test -s voxel3d/data/kabuk_sirti_animation.zip
+          node tools/iz_avcisi/bake_v6_preview.js tools/iz_avcisi/approved_v6_512.glb "$RUNNER_TEMP/c05-v6-check.zip"
+          cmp "$RUNNER_TEMP/c05-v6-check.zip" voxel3d/data/iz_avcisi_v6_preview.zip
           python tools/bake_iz_avcisi.py
           test -s voxel3d/data/iz_avcisi_animation.zip
           python tools/bake_fisilti_tavsani.py
@@ -44,6 +46,9 @@ jobs:
           set -o pipefail
           timeout 75 godot --headless --editor --path . --import 2>&1 | tee "$RUNNER_TEMP/import.log"
           if grep -E 'SCRIPT ERROR|Parse Error|Shader compilation failed|SHADER ERROR|Failed loading resource' "$RUNNER_TEMP/import.log"; then exit 1; fi
+          timeout 120 xvfb-run -a -s "-screen 0 540x960x24" godot --path . --resolution 540x960 --windowed --audio-driver Dummy -s res://voxel3d/tests/iz_avcisi_v6_preview_test.gd 2>&1 | tee "$RUNNER_TEMP/c05-v6-preview.log"
+          grep -F 'C05_V6_PREVIEW_FAILURES=0' "$RUNNER_TEMP/c05-v6-preview.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|FAIL:|SHADER ERROR' "$RUNNER_TEMP/c05-v6-preview.log"; then exit 1; fi
           timeout 75 godot --headless --path . -s res://voxel3d/tests/taskabuk_behavior_test.gd 2>&1 | tee "$RUNNER_TEMP/c03_behavior.log"
           grep -F 'C03_BEHAVIOR_FAILURES=0' "$RUNNER_TEMP/c03_behavior.log"
           if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "$RUNNER_TEMP/c03_behavior.log"; then exit 1; fi
@@ -98,6 +103,11 @@ jobs:
         with:
           name: TAMU-C04-animation-preview
           path: ${{ runner.temp }}/c04-v2-game.png
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TAMU-C05-V6-candidate-preview
+          path: ${{ runner.temp }}/c05-v6-preview.png
           if-no-files-found: error
       - name: Measure dedicated terrain clips on original mesh and baked soles
         run: |
@@ -395,6 +405,7 @@ jobs:
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/o01_ambient.zip | cmp - voxel3d/data/o01_ambient.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/kabuk_sirti_animation.zip | cmp - voxel3d/data/kabuk_sirti_animation.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/iz_avcisi_animation.zip | cmp - voxel3d/data/iz_avcisi_animation.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/iz_avcisi_v6_preview.zip | cmp - voxel3d/data/iz_avcisi_v6_preview.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/fisilti_tavsani_animation.zip | cmp - voxel3d/data/fisilti_tavsani_animation.zip
           if grep -E "assets/voxel3d/data/B0[123]_source.png(\\.import)?$" "$RUNNER_TEMP/tamu-apk-files.txt"; then exit 1; fi
           unzip -t "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" >/dev/null

@@ -18,6 +18,7 @@ const Customization = preload("res://voxel3d/character_customization.gd")
 const TaskabukPreview = preload("res://voxel3d/taskabuk_preview.gd")
 const TaskabukImpostorPreview = preload("res://voxel3d/taskabuk_impostor_preview.gd")
 const YosunPreview = preload("res://voxel3d/yosun_gezgincigi_preview.gd")
+const C05V6Preview = preload("res://voxel3d/iz_avcisi_v6_preview.gd")
 const S = preload("res://voxel3d/scale.gd")
 const Rules = preload("res://voxel3d/world_rules.gd")
 const Inventory = preload("res://scripts/inventory_bridge.gd")
@@ -1273,6 +1274,7 @@ func show_settings() -> void:
 		button(box,"Taşkabuk modelini incele",show_taskabuk_preview)
 		button(box,"Taşkabuk impostor deneyi",show_taskabuk_impostor_preview)
 		button(box,"Yosun Gezginciği animasyonlarını incele",show_yosun_preview)
+		button(box,"İz Avcısı V6 adayını incele",show_c05_v6_preview)
 	button(box,"Kaydet",func(): message("Kayıt: " + error_string(save_game())))
 	button(box,"Yükle",func(): message("Yükleme: " + error_string(load_game())))
 	button(box,"Duraklat / Sürdür",func(): paused_game = not paused_game; message("Duraklatıldı" if paused_game else "Sürüyor"))
@@ -1312,6 +1314,18 @@ func show_yosun_preview() -> void:
 	customization_layer.layer=20
 	add_child(customization_layer)
 	var ui := YosunPreview.new()
+	ui.dismissed.connect(close_customization)
+	customization_layer.add_child(ui)
+
+func show_c05_v6_preview() -> void:
+	if legacy_generation or is_instance_valid(customization_layer): return
+	clear_panel()
+	customization_was_paused=paused_game
+	paused_game=true
+	customization_layer=CanvasLayer.new()
+	customization_layer.layer=20
+	add_child(customization_layer)
+	var ui := C05V6Preview.new()
 	ui.dismissed.connect(close_customization)
 	customization_layer.add_child(ui)
 

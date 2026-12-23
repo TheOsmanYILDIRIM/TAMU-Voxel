@@ -1,0 +1,144 @@
+extends Node3D
+## Native two-legged C05 V6 preview only. Never registered as a wildlife actor.
+const PATH := "res://voxel3d/data/iz_avcisi_v6_preview.zip"
+const SOURCE_SHA := "39288c756f1af12fbe1dc56af60bbf6e7a5be78df967500a2e723560b86266d3"
+const BONES := 38
+const VERTICES := 17322
+const TRIANGLES := 5774
+const FRAMES := 1195
+const CLIPS := ["idle","walk","run","attack","feed","drink","alert","hit","death","step_up","step_down"]
+static var shared_mesh: ArrayMesh
+static var shared_skin: Skin
+static var shared_material: StandardMaterial3D
+static var data: Dictionary = {}
+static var samples := PackedFloat32Array()
+static var rest_local: Array[Transform3D] = []
+var skeleton: Skeleton3D
+var model: MeshInstance3D
+var clip := "idle"
+var elapsed := 0.0
+
+static func vec(a: Array) -> Vector3:
+	return Vector3(float(a[0]),float(a[1]),float(a[2]))
+
+static func load_source() -> bool:
+	if shared_mesh!=null: return true
+	var z := ZIPReader.new()
+	if z.open(PATH)!=OK: return false
+	var value: Variant=JSON.parse_string(z.read_file("manifest.json").get_string_from_utf8())
+	var p := z.read_file("positions.f32").to_float32_array()
+	var n := z.read_file("normals.f32").to_float32_array()
+	var uv := z.read_file("uv.f32").to_float32_array()
+	var idx := z.read_file("indices.i32").to_int32_array()
+	var joints := z.read_file("joints.i32").to_int32_array()
+	var weights := z.read_file("weights.f32").to_float32_array()
+	var bank := z.read_file("poses.f32").to_float32_array()
+	var image := Image.new()
+	var err := image.load_png_from_buffer(z.read_file("skin.png"))
+	z.close()
+	if not value is Dictionary or err!=OK or image.get_size()!=Vector2i(512,512): return false
+	var m: Dictionary=value
+	if int(m.get("version",0))!=1 or str(m.get("source_sha256",""))!=SOURCE_SHA or int(m.get("vertices",0))!=VERTICES or int(m.get("triangles",0))!=TRIANGLES or int(m.get("bones",0))!=BONES or int(m.get("frames",0))!=FRAMES: return false
+	if p.size()!=VERTICES*3 or n.size()!=p.size() or uv.size()!=VERTICES*2 or joints.size()!=VERTICES*4 or weights.size()!=joints.size() or idx.size()!=TRIANGLES*3 or bank.size()!=FRAMES*BONES*7: return false
+	if m["names"].size()!=BONES or m["parents"].size()!=BONES or m["rest"].size()!=BONES or m["clips"].size()!=CLIPS.size(): return false
+	var local: Array[Transform3D]=[]
+	var global_rest: Array[Transform3D]=[]
+	var skin := Skin.new()
+	for i: int in range(BONES):
+		var parent := int(m["parents"][i])
+		if (i==0 and parent!=-1) or (i>0 and (parent<0 or parent>=i)): return false
+		var tr := Transform3D(Basis.IDENTITY,vec(m["rest"][i]))
+		if not tr.origin.is_finite(): return false
+		local.append(tr)
+		var g := tr if parent<0 else global_rest[parent]*tr
+		global_rest.append(g)
+		skin.add_bind(i,g.affine_inverse())
+	var next := 0
+	for name: String in CLIPS:
+		if not m["clips"].has(name): return false
+		var c: Dictionary=m["clips"][name]
+		if int(c["start"])!=next or int(c["count"])<2 or float(c["duration"])<=0.0: return false
+		next+=int(c["count"])
+	if next!=FRAMES: return false
+	for i: int in range(0,bank.size(),7):
+		var v := Vector3(bank[i],bank[i+1],bank[i+2])
+		var q := Quaternion(bank[i+3],bank[i+4],bank[i+5],bank[i+6])
+		if not v.is_finite() or not q.is_finite() or absf(q.length_squared()-1.0)>0.0001: return false
+	var positions := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var texcoords := PackedVector2Array()
+	for i: int in range(VERTICES):
+		var v := Vector3(p[i*3],p[i*3+1],p[i*3+2])
+		var normal := Vector3(n[i*3],n[i*3+1],n[i*3+2])
+		var t := Vector2(uv[i*2],uv[i*2+1])
+		if not v.is_finite() or not normal.is_finite() or not t.is_finite() or t.x<0.0 or t.x>1.0 or t.y<0.0 or t.y>1.0: return false
+		var total := 0.0
+		for j: int in range(4):
+			var k := i*4+j
+			if joints[k]<0 or joints[k]>=BONES or not is_finite(weights[k]) or weights[k]<0.0: return false
+			total+=weights[k]
+		if absf(total-1.0)>0.0001: return false
+		positions.append(v); normals.append(normal); texcoords.append(t)
+	for i: int in idx:
+		if i<0 or i>=VERTICES: return false
+	var arrays := []; arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX]=positions
+	arrays[Mesh.ARRAY_NORMAL]=normals
+	arrays[Mesh.ARRAY_TEX_UV]=texcoords
+	arrays[Mesh.ARRAY_BONES]=joints
+	arrays[Mesh.ARRAY_WEIGHTS]=weights
+	arrays[Mesh.ARRAY_INDEX]=idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	var material := StandardMaterial3D.new()
+	image.generate_mipmaps()
+	material.albedo_texture=ImageTexture.create_from_image(image)
+	material.roughness=0.94
+	material.normal_enabled=false
+	material.texture_filter=BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	material.texture_repeat=false
+	mesh.surface_set_material(0,material)
+	var lo := vec(m["bounds_min"]); var hi := vec(m["bounds_max"])
+	if not lo.is_finite() or not hi.is_finite() or hi.x<=lo.x or hi.y<=lo.y or hi.z<=lo.z: return false
+	mesh.custom_aabb=AABB(lo,hi-lo)
+	data=m; samples=bank; rest_local=local
+	shared_skin=skin; shared_mesh=mesh; shared_material=material
+	return true
+
+func _ready() -> void:
+	if not load_source():
+		push_error("C05 V6 native preview source invalid")
+		return
+	skeleton=Skeleton3D.new(); skeleton.name="Rig"; add_child(skeleton)
+	for i: int in range(BONES):
+		skeleton.add_bone(str(data["names"][i]))
+		var parent := int(data["parents"][i])
+		if parent>=0: skeleton.set_bone_parent(i,parent)
+		skeleton.set_bone_rest(i,rest_local[i])
+	model=MeshInstance3D.new(); model.mesh=shared_mesh; model.skin=shared_skin
+	add_child(model); model.skeleton=model.get_path_to(skeleton)
+	seek("idle",0.0)
+
+func seek(name: String,t: float) -> void:
+	if not is_instance_valid(skeleton) or name not in CLIPS: return
+	var c: Dictionary=data["clips"][name]
+	var duration := float(c["duration"])
+	elapsed=clampf(t,0.0,duration); clip=name
+	var f := elapsed/duration*float(int(c["count"])-1)
+	var k := mini(floori(f),int(c["count"])-1)
+	var start := int(c["start"])
+	var a := start+k; var b := start+mini(k+1,int(c["count"])-1)
+	var w := f-float(k)
+	for bone: int in range(BONES):
+		var i := (a*BONES+bone)*7; var j := (b*BONES+bone)*7
+		var p := Vector3(samples[i],samples[i+1],samples[i+2]).lerp(Vector3(samples[j],samples[j+1],samples[j+2]),w)
+		var qa := Quaternion(samples[i+3],samples[i+4],samples[i+5],samples[i+6]).normalized()
+		var qb := Quaternion(samples[j+3],samples[j+4],samples[j+5],samples[j+6]).normalized()
+		skeleton.set_bone_pose_position(bone,p)
+		skeleton.set_bone_pose_rotation(bone,qa.slerp(qb,w).normalized())
+
+func advance_preview(dt: float) -> void:
+	if not is_instance_valid(skeleton) or dt<=0.0: return
+	var c: Dictionary=data["clips"][clip]
+	var duration := float(c["duration"])
+	seek(clip,fposmod(elapsed+dt,duration) if bool(c["loop"]) else minf(elapsed+dt,duration))

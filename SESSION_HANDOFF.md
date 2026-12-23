@@ -1,5 +1,10 @@
 # Session handoff
 
+## C05 V6 — native aday önizleme dalı (2026-12-23)
+
+`asset/c05-v6-preview`: onaylı GLB'den `tools/iz_avcisi/bake_v6_preview.js` ile native bankaya dönüşüm yapıldı; 1195 kaynak kare, 38 hiyerarşik kemik, 4-weight skin, 5774 tri/17322 GPU vertex, 512² kaynak PNG, 11 klip. GLB bind matrisleri, ağırlık toplamı, UV, kare zamanları ve kaynak pozlar dönüşüm sırasında kontrol edildi; 33 poz × 17 vertex bağımsız Godot karşılaştırma fixture'ı bankada. `voxel3d/data/iz_avcisi_v6_preview.zip` Git blob `6ee051660c2ee370542a4e5d22c5db7b40f4e89f`. Ayarlar > İz Avcısı V6 adayını incele, izole viewport; eski C05 provider ve 34 klip korunur. CI/Android sonucu henüz doğrulanmadı; hareket kesişmesi ve canlı biped terrain adaptörü açık. Bu kaynak aday, canlı değişim veya oyun kabulü değildir.
+
+
 ## C05 — İz Avcısı V6 TOVS, onaylı 512² kaynak (2026-12-23)
 
 Kullanıcı AI kaynaklı onarılmış iki ayaklı İz Avcısı'nın 512² TextureCraft albedosunu onayladı, GitHub ve oyun entegrasyonu istedi. Bundan sonraki yeni/revize canlı mob ana albedo standardı 512²; eski onaylı kaynaklar sessizce değiştirilmez. Kaynak GLB `tools/iz_avcisi/approved_v6_512.glb` (3.062.924 B, SHA256 `39288c756f1af12fbe1dc56af60bbf6e7a5be78df967500a2e723560b86266d3`, Git blob `f6291cb4550b74b337ad7223e5fe0020febaa6f8`). 5.774 üçgen, 17.322 UV/normal-split GPU vertex, 38 kemik, 11 klip, tek albedo, normal map yok. [512² Drive yedeği](https://drive.google.com/file/d/1t5PRYt40ulARcDSBX1XbJcb8GQ-s8sMN/view); [tam kaynak TextureCraft ZIP](https://drive.google.com/file/d/1BxTQ6bWB5OuBPR5SD8rPsjb9lM7UkfZv/view), SHA256 `2a6874d802bad8e2884ddaca977e4fface086a51084f5a8fe65a0a290c8ba240`.
