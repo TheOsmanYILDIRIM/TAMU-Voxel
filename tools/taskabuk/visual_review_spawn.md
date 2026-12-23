@@ -1,2 +1,5 @@
 # C03 Android visual REST admission
 Default surface spawn is one Taskabuk. Main scene test on 033e9c8 failed because no legal 7x7 navigation footprint was found. C04 did spawn and the seven-day simulation completed. For visual review, C03 keeps the full radius-three dry, unoccupied collision footprint, while allowing up to two fine terrain voxels (0.4 m) of height relief around a strictly flat centre. Ordinary edge height difference remains zero; authored ledge traversal is unchanged. This is an interim placement policy, not proof of sole contact across uneven ground. Actual main-scene spawn assertion stays mandatory; no model assets or dimensions changed.
+
+## Temporary Android visual review
+User requested skipping spawn regions. `MobConfig.VISUAL_REVIEW_FREE_SPAWN = true` skips habitat/food checks only during C03 and C04 initial placement. Both still search legal dry, unoccupied terrain with flat centre and their configured clearance; normal feeding, movement and daily migration rules stay intact. Both initial-spawn assertions remain mandatory. Disable the flag after device review to restore habitat-based initial placement.

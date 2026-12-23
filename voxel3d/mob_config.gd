@@ -158,6 +158,9 @@ const C04_DRINK_IMPACT := 1.4
 const C04_DRINK_DURATION := 3.6
 const C04_MEMORY := 7.0
 const C04_FLEE_FRACTION := 0.35
+# Temporary Android visual review: C03/C04 initial spawn ignores habitat,
+# but terrain and collision clearance still apply. Disable after review.
+const VISUAL_REVIEW_FREE_SPAWN := true
 # C04 flat-ground visual-test admission: live registry uses this same definition.
 # No dedicated terrain animation acceptance yet.
 const C04_CANDIDATE := {"key":"yosun_gezgincigi","life":{"mature":6,"elder":24,"death":34,"birth_interval":6,"birth_extra":1},"movement":{"step_lead":0,"radius":1,"max_step":0,"max_relief":0,"dry_only":true},"label":"Yosun Gezginciği","provider_script":"res://voxel3d/yosun_gezgincigi_population.gd","provider_name":"YosunGezgincigiPopulation","seed_offset":206,"hunt_priority":2,"xp":12,"diet":"herbivore","temperament":"defensive","social":false,"bravery":0.35,"habitat":"moist_forest_floor","speeds":{"walk":C04_WALK,"trot":C04_WALK,"run":C04_RUN},"accel":C04_ACCEL,"flee_accel":C04_FLEE_ACCEL,"brake":C04_BRAKE,"turn":C04_TURN,"alert":2.6,"panic":1.5,"memory":C04_MEMORY,"visual_script":"res://voxel3d/yosun_gezgincigi.gd","region":"surface","initial_slots":1,"slot_limit":2,"group_size":1,"corpse_portions":2,"profile":"herbivore","category":"prey","health":C04_HEALTH,"save_profile":"grazer","policy":"core:yosun_defensive"}

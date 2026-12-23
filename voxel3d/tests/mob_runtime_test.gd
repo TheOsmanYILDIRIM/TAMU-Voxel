@@ -637,6 +637,7 @@ func run() -> void:
 	game.set_process(false); game.set_physics_process(false)
 	await process_frame
 	check(game.mob_runtime!=null and game.mob_runtime.sources.size()==7 and game.prey_groups.size()==5,"actual surface registers enemy, hunting and all five prey providers")
+	check(C.VISUAL_REVIEW_FREE_SPAWN,"temporary Android initial habitat bypass enabled")
 	for species: String in ["core:taskabuk","core:yosun_gezgincigi"]:
 		var found := false
 		for provider: Node in game.prey_groups:
