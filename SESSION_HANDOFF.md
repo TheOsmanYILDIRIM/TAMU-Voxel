@@ -1,5 +1,12 @@
 # Session handoff
 
+## C05 — İz Avcısı V6 TOVS, onaylı 512² kaynak (2026-12-23)
+
+Kullanıcı AI kaynaklı onarılmış iki ayaklı İz Avcısı'nın 512² TextureCraft albedosunu onayladı, GitHub ve oyun entegrasyonu istedi. Bundan sonraki yeni/revize canlı mob ana albedo standardı 512²; eski onaylı kaynaklar sessizce değiştirilmez. Kaynak GLB `tools/iz_avcisi/approved_v6_512.glb` (3.062.924 B, SHA256 `39288c756f1af12fbe1dc56af60bbf6e7a5be78df967500a2e723560b86266d3`, Git blob `f6291cb4550b74b337ad7223e5fe0020febaa6f8`). 5.774 üçgen, 17.322 UV/normal-split GPU vertex, 38 kemik, 11 klip, tek albedo, normal map yok. [512² Drive yedeği](https://drive.google.com/file/d/1t5PRYt40ulARcDSBX1XbJcb8GQ-s8sMN/view); [tam kaynak TextureCraft ZIP](https://drive.google.com/file/d/1BxTQ6bWB5OuBPR5SD8rPsjb9lM7UkfZv/view), SHA256 `2a6874d802bad8e2884ddaca977e4fface086a51084f5a8fe65a0a290c8ba240`.
+
+Mevcut C05 native 39+ rigid transform slot, 34 klip, dört ayak IK/terrain ve avcı/save sözleşmesi farklıdır; yeni iki ayaklı V6'nın 11 klibi bunların doğrudan yerine geçemez. Yerel V6 kesişme denetiminde kalan sorunlar (özellikle çene, ölüm/ara kare ve basamak) açık; görsel kaynak onayı, hareket/terrain kabulü değildir. Yeni kaynak oyun importundan `tools/iz_avcisi/.gdignore` ile ayrıdır. Native iki-ayaklı adaptör, gait/event mapping, 20 cm terrain temas ve mevcut C05 regresyonları geçmeden canlı provider değiştirilmez. Mevcut runtime, ID, spawn, save, AI ve diğer varlıklar korunur. Beyin DirectSync snapshot/write-back doğrulanmadı; yeni görev/receipt yok.
+
+
 ## C03 — fixed-camera animated impostor experiment (2026-12-23)
 
 İlk gerçek Godot CI (51373737456) atlas sayılarını geçti ancak görüntüde ciddi ETC2 ImageTexture bozulması vardı; bu nedenle kabul edilmedi. PortableCompressedTexture2D Basis Universal ve ekran görüntüsü silüet/renk benzerliği kapısı eklendi. Önceki başarısız görsel üretim kabul kanıtı değildir.
