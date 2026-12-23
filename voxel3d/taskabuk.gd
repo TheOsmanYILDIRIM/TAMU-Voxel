@@ -1,6 +1,7 @@
 extends Node3D
 ## C03 V5 native skin; V2 motion tracks adapted to the approved replacement. One shared mesh, per-visible-actor 18 bone poses.
 const Rest = preload("res://voxel3d/taskabuk_model.gd")
+const Impostor = preload("res://voxel3d/taskabuk_impostor.gd")
 const C = preload("res://voxel3d/mob_config.gd")
 const PATH := "res://voxel3d/data/taskabuk_animation.zip"
 const TERRAIN_CLIPS := ["step_up","step_down"]
@@ -17,6 +18,9 @@ static var shared_skin: Skin
 static var samples := PackedFloat32Array()
 var skeleton: Skeleton3D
 var model: MeshInstance3D
+# -1 uses session-only trial switch; 0 native; 1 explicit comparison.
+var impostor_mode := -1
+var impostor: Impostor
 var heading := 0.0
 var death_time := -1.0
 var precise_ground := true
@@ -116,6 +120,21 @@ static func sample_indices(name: String,t: float) -> Vector3:
 
 func apply_sample(name: String,t: float,vertical_offset: float=0.0,blend: float=1.0) -> void:
 	if not is_instance_valid(skeleton) or name not in CLIPS: return
+	var trial := impostor_mode==1 or (impostor_mode<0 and Impostor.live_enabled)
+	var cam := get_viewport().get_camera_3d()
+	if trial and blend>=0.9999 and is_zero_approx(vertical_offset) and Impostor.COUNTS.has(name) and Impostor.supports_camera(cam):
+		if not is_instance_valid(impostor):
+			impostor=Impostor.new()
+			add_child(impostor)
+		var forward := global_basis.z
+		if impostor.display_pose(name,t,data["clips"][name],atan2(forward.x,forward.z),cam):
+			model.hide()
+			return
+	if is_instance_valid(impostor): impostor.hide()
+	model.show()
+	_apply_native_sample(name,t,vertical_offset,blend)
+
+func _apply_native_sample(name: String,t: float,vertical_offset: float=0.0,blend: float=1.0) -> void:
 	var indices := sample_indices(name,t)
 	for b: int in range(BONE_COUNT):
 		var i := (int(indices.x)*BONE_COUNT+b)*7
@@ -135,6 +154,9 @@ func seek(name: String,t: float) -> void:
 
 func transition(name: String) -> void:
 	if name==clip or not is_instance_valid(skeleton): return
+	# Refresh the hidden rig at the last exact sample before a real cross-fade.
+	if is_instance_valid(impostor) and impostor.visible:
+		_apply_native_sample(clip,elapsed)
 	for b: int in range(BONE_COUNT):
 		previous_p[b]=skeleton.get_bone_pose_position(b)
 		previous_q[b]=skeleton.get_bone_pose_rotation(b)

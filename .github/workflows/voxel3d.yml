@@ -237,8 +237,48 @@ jobs:
           path: ${{ runner.temp }}/TAMU-Voxel-3D.zip
 
 
+  c03-impostor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Bake C03 directional atlases with real Godot Compatibility
+        run: |
+          set -euo pipefail
+          archive=Godot_v4.7.2-stable_linux.x86_64.zip
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          echo "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  $RUNNER_TEMP/$archive" | sha512sum -c
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot-c03"
+          godot="$RUNNER_TEMP/godot-c03/Godot_v4.7.2-stable_linux.x86_64"
+          mini="$RUNNER_TEMP/c03-impostor"
+          mkdir -p "$mini/voxel3d/data" "$mini/voxel3d/tests"
+          cp voxel3d/{taskabuk,taskabuk_model,taskabuk_impostor,taskabuk_impostor_preview,mob_config,scale}.gd "$mini/voxel3d/"
+          cp voxel3d/tests/taskabuk_impostor_{bake,test}.gd "$mini/voxel3d/tests/"
+          cp voxel3d/data/taskabuk_{v5,animation}.zip "$mini/voxel3d/data/"
+          printf 'config_version=5\n[application]\nconfig/name="C03 impostor"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n' > "$mini/project.godot"
+          "$godot" --headless --editor --path "$mini" --import 2>&1 | tee "$RUNNER_TEMP/c03-impostor-import.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|ERROR:' "$RUNNER_TEMP/c03-impostor-import.log"; then exit 1; fi
+          timeout 480 xvfb-run -a -s "-screen 0 540x960x24" "$godot" --path "$mini" --rendering-method gl_compatibility --audio-driver Dummy --disable-vsync -s res://voxel3d/tests/taskabuk_impostor_bake.gd 2>&1 | tee "$RUNNER_TEMP/c03-impostor-bake.log"
+          grep -F C03_IMPOSTOR_BAKE_OK "$RUNNER_TEMP/c03-impostor-bake.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|FAIL:|SHADER ERROR' "$RUNNER_TEMP/c03-impostor-bake.log"; then exit 1; fi
+          timeout 90 xvfb-run -a -s "-screen 0 540x960x24" "$godot" --path "$mini" --rendering-method gl_compatibility --audio-driver Dummy -s res://voxel3d/tests/taskabuk_impostor_test.gd 2>&1 | tee "$RUNNER_TEMP/c03-impostor-test.log"
+          grep -F C03_IMPOSTOR_FAILURES=0 "$RUNNER_TEMP/c03-impostor-test.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|FAIL:|SHADER ERROR' "$RUNNER_TEMP/c03-impostor-test.log"; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TAMU-C03-impostor-atlases
+          path: ${{ runner.temp }}/c03-impostor/voxel3d/baked/c03_v5_*.res
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TAMU-C03-impostor-comparison
+          path: ${{ runner.temp }}/c03-impostor-comparison.png
+          if-no-files-found: error
+
   android-package:
-    needs: test
+    needs: [test, c03-impostor]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -301,6 +341,11 @@ jobs:
         with:
           name: TAMU-Voxel-3D-visual
           path: ${{ runner.temp }}/tamu-visual
+      - name: Download C03 directional atlas resources
+        uses: actions/download-artifact@v4
+        with:
+          name: TAMU-C03-impostor-atlases
+          path: voxel3d/baked
       - name: Install packaged impostor resources
         run: |
           set -euo pipefail
@@ -339,6 +384,10 @@ jobs:
           grep -F "assets/voxel3d/vegetation_atlas.png.import" "$RUNNER_TEMP/tamu-apk-files.txt"
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/taskabuk_animation.zip | cmp - voxel3d/data/taskabuk_animation.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/taskabuk_v5.zip | cmp - voxel3d/data/taskabuk_v5.zip
+          for clip in idle walk run attack feed death; do
+            test -s "voxel3d/baked/c03_v5_$clip.res"
+            unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" "assets/voxel3d/baked/c03_v5_$clip.res" | cmp - "voxel3d/baked/c03_v5_$clip.res"
+          done
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/yosun_gezgincigi_v2.zip | cmp - voxel3d/data/yosun_gezgincigi_v2.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/yosun_gezgincigi_animation.zip | cmp - voxel3d/data/yosun_gezgincigi_animation.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/o01_actions.zip | cmp - voxel3d/data/o01_actions.zip
