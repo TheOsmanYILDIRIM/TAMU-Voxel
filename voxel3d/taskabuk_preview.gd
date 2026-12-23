@@ -26,7 +26,7 @@ func _ready() -> void:
 	title.add_theme_font_size_override("font_size", 24)
 	stack.add_child(title)
 	var info := Label.new()
-	info.text = "3.336 üçgen · 256² albedo · statik önizleme"
+	info.text = "2.200 üçgen · 512² albedo · statik önizleme"
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	stack.add_child(info)
 	var host := SubViewportContainer.new()

@@ -25,7 +25,7 @@ func _run() -> void:
 	await process_frame
 	var ok: bool = ui != null and ui.model != null and ui.model.mesh == Model.shared_mesh and game.paused_game
 	if ok:
-		ok = ui.viewport.own_world_3d and ui.model.mesh.surface_get_array_index_len(0) == 10008
+		ok = ui.viewport.own_world_3d and ui.model.mesh.surface_get_array_index_len(0) == 6600
 		for i: int in range(8):
 			ui._rotate(PI / 4.0)
 			var box := ui.model.mesh.get_aabb()
@@ -42,7 +42,7 @@ func _run() -> void:
 					for x: int in range(0, image.get_width(), 8):
 						colors[image.get_pixel(x, y).to_html()] = true
 				ok = colors.size() > 30
-				ok = ok and image.save_png(OS.get_environment("RUNNER_TEMP").path_join("c03-v4-game.png")) == OK
+				ok = ok and image.save_png(OS.get_environment("RUNNER_TEMP").path_join("c03-v5-game.png")) == OK
 		ui.dismissed.emit()
 		ok = ok and game.customization_layer == null and not game.paused_game
 	if not ok:

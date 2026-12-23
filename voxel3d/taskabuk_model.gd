@@ -1,6 +1,6 @@
 extends RefCounted
-## C03 V4 measured-contrast approved rest model; no behavior, animation or normal map.
-const PATH := "res://voxel3d/data/taskabuk_v4.zip"
+## C03 V5 user-approved repaired organic mesh; native one-surface rest model.
+const PATH := "res://voxel3d/data/taskabuk_v5.zip"
 static var shared_mesh: ArrayMesh
 static var shared_material: StandardMaterial3D
 static var part_indices := PackedInt32Array()
@@ -11,7 +11,7 @@ static func load_source() -> bool:
 		return true
 	var z := ZIPReader.new()
 	if z.open(PATH) != OK:
-		push_error("C03 V4 archive missing")
+		push_error("C03 V5 archive missing")
 		return false
 	var value: Variant = JSON.parse_string(z.read_file("manifest.json").get_string_from_utf8())
 	var raw_p := z.read_file("positions.f32")
@@ -22,15 +22,15 @@ static func load_source() -> bool:
 	var image := Image.new()
 	var err := image.load_webp_from_buffer(z.read_file("skin.webp"))
 	z.close()
-	if not value is Dictionary or err != OK or image.get_size() != Vector2i(256, 256):
+	if not value is Dictionary or err != OK or image.get_size() != Vector2i(512, 512):
 		push_error("C03 invalid manifest or albedo")
 		return false
 	var meta: Dictionary = value
 	var count := int(meta.get("vertex_count", 0))
 	var faces := int(meta.get("triangles", 0))
-	if int(meta.get("version", 0)) != 4 or str(meta.get("revision", "")) != "measured_contrast" or count != 8745 or faces != 3336 or int(meta.get("texture_size", 0)) != 256 or bool(meta.get("normal_map", true)):
+	if int(meta.get("version", 0)) != 5 or str(meta.get("revision", "")) != "ai_repair_512_approved" or count != 4610 or faces != 2200 or int(meta.get("texture_size", 0)) != 512 or bool(meta.get("normal_map", true)):
 		return false
-	if not meta.has("part_keys") or meta["part_keys"].size() != 93:
+	if not meta.has("part_keys") or meta["part_keys"].size() != 18:
 		return false
 	if raw_p.size() != count * 12 or raw_n.size() != count * 12 or raw_uv.size() != count * 8 or raw_idx.size() != faces * 12 or raw_owner.size() != count * 4:
 		return false
@@ -51,7 +51,7 @@ static func load_source() -> bool:
 		var t := Vector2(uv[i * 2], uv[i * 2 + 1])
 		if not a.is_finite() or not b.is_finite() or not t.is_finite():
 			return false
-		if absf(b.length_squared() - 1.0) > 0.001 or t.x < 0.0 or t.x > 1.0 or t.y < 0.0 or t.y > 1.0 or owners[i] < 0 or owners[i] >= 93:
+		if absf(b.length_squared() - 1.0) > 0.001 or t.x < 0.0 or t.x > 1.0 or t.y < 0.0 or t.y > 1.0 or owners[i] < 0 or owners[i] >= 18:
 			return false
 		vertices[i] = a
 		normals[i] = b
@@ -63,7 +63,8 @@ static func load_source() -> bool:
 		var a := idx[j]
 		var b := idx[j + 1]
 		var c := idx[j + 2]
-		if owners[a] != owners[b] or owners[a] != owners[c]:
+		# Welded organic surface can cross skin ownership boundaries.
+		if a == b or b == c or c == a:
 			return false
 		if (vertices[b] - vertices[a]).cross(vertices[c] - vertices[a]).dot(normals[a]) >= 0.0:
 			return false
@@ -75,7 +76,7 @@ static func load_source() -> bool:
 	arrays[Mesh.ARRAY_INDEX] = idx
 	var material := StandardMaterial3D.new()
 	material.albedo_texture = ImageTexture.create_from_image(image)
-	material.roughness = 1.0
+	material.roughness = 0.88
 	material.metallic = 0.0
 	material.normal_enabled = false
 	# Preserve the approved albedo and UV sampling; no unvalidated lower mips.

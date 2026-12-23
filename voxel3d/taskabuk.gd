@@ -1,5 +1,5 @@
 extends Node3D
-## C03 approved V4 V2 native skin. One shared mesh, per-visible-actor 18 bone poses.
+## C03 V5 native skin; V2 motion tracks adapted to the approved replacement. One shared mesh, per-visible-actor 18 bone poses.
 const Rest = preload("res://voxel3d/taskabuk_model.gd")
 const C = preload("res://voxel3d/mob_config.gd")
 const PATH := "res://voxel3d/data/taskabuk_animation.zip"
@@ -43,10 +43,11 @@ static func load_source() -> bool:
 	z.close()
 	if not decoded is Dictionary: return false
 	var m: Dictionary = decoded
-	if int(m.get("version",0))!=2 or int(m.get("vertex_count",0))!=8745 or int(m.get("triangles",0))!=3336 or int(m.get("bone_count",0))!=BONE_COUNT: return false
-	if str(m.get("rest_sha256",""))!="d240c83d87f6e2cb2755a8d19434739d9723f9016f1ee24f5c9bdace47ede66d": return false
-	if joints.size()!=8745*4 or weights.size()!=joints.size() or values.size()!=int(m["frame_count"])*BONE_COUNT*7: return false
+	if int(m.get("version",0))!=3 or int(m.get("vertex_count",0))!=4610 or int(m.get("triangles",0))!=2200 or int(m.get("bone_count",0))!=BONE_COUNT: return false
+	if str(m.get("rest_sha256",""))!="12b0661d3cd573c2a958e7b55d86d7e2f006f705093f97fe33dd9ecff19969ae": return false
+	if joints.size()!=4610*4 or weights.size()!=joints.size() or values.size()!=int(m["frame_count"])*BONE_COUNT*7: return false
 	if m["names"].size()!=BONE_COUNT or m["parents"].size()!=BONE_COUNT or m["pivots"].size()!=BONE_COUNT or m["clips"].size()!=CLIPS.size(): return false
+	if m["names"] != Rest.manifest["part_keys"]: return false
 	var skin := Skin.new()
 	for i: int in range(BONE_COUNT):
 		var parent := int(m["parents"][i])
@@ -55,7 +56,8 @@ static func load_source() -> bool:
 		var p := Vector3(float(a[0]),float(a[1]),float(a[2]))
 		if not p.is_finite(): return false
 		skin.add_bind(i,Transform3D(Basis.IDENTITY,-p))
-	for i: int in range(8745):
+	for i: int in range(4610):
+		if joints[i*4] != Rest.part_indices[i]: return false
 		var total := 0.0
 		for k: int in range(4):
 			var j := i*4+k
