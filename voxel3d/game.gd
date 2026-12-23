@@ -1254,6 +1254,12 @@ func show_map() -> void:
 		var p: Vector2i = value.get_meta("cell")
 		if String(value.get_meta("kind"))=="portal":
 			image.set_pixel(p.x+S.NAV_HALF,p.y+S.NAV_HALF,Color("#bd83ff"))
+		var species := str(value.get_meta("species_id",""))
+		if world.inside(p) and species in ["core:taskabuk","core:yosun_gezgincigi","core:kirikdis"]:
+			var marker: Color={"core:taskabuk":Color("#f5a623"),"core:yosun_gezgincigi":Color("#43e67c"),"core:kirikdis":Color("#ff5555")}[species]
+			for offset: Vector2i in [Vector2i.ZERO,Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]:
+				var q := p+offset
+				if world.inside(q): image.set_pixel(q.x+S.NAV_HALF,q.y+S.NAV_HALF,marker)
 	image.set_pixel(world.player_cell.x+S.NAV_HALF,world.player_cell.y+S.NAV_HALF,Color.WHITE)
 	var map := TextureRect.new()
 	map.texture = ImageTexture.create_from_image(image)
@@ -1263,7 +1269,7 @@ func show_map() -> void:
 	map.custom_minimum_size = Vector2(220,220)
 	box.add_child(map)
 	var label := Label.new()
-	label.text = "Beyaz: oyuncu | Mor: mağara | Kahverengi: yapı\nDünya hücresi: %s"%str(S.global_nav(active_sector,world.player_cell))
+	label.text = "Beyaz: oyuncu | Mor: mağara | Kahverengi: yapı\nTuruncu: Taşkabuk | Yeşil: Yosun Gezginciği | Kırmızı: Kırıkdiş\nDünya hücresi: %s"%str(S.global_nav(active_sector,world.player_cell))
 	box.add_child(label)
 
 func show_settings() -> void:

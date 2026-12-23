@@ -22,7 +22,7 @@ func run() -> void:
 	check(Visual.load_source(),"approved 18-bone archive loaded")
 	if Visual.shared_mesh==null: quit(1); return
 	check(Visual.shared_mesh.surface_get_array_index_len(0)==6600,"approved V5 replacement geometry loaded")
-	check(C.configured_slots("core:taskabuk",{})==0 and C.valid_counts({"core:taskabuk":1},"surface"),"normal population gated; explicit trial catalog")
+	check(C.configured_slots("core:taskabuk",{})==1 and C.valid_counts({"core:taskabuk":1},"surface") and C.valid_counts({"core:taskabuk":0},"surface"),"normal population enabled; prior explicit opt-out save valid")
 	var w := FlatWorld.new(); root.add_child(w)
 	w.objects_root=Node3D.new(); w.add_child(w.objects_root)
 	w.player_cell=Vector2i(-20,0)

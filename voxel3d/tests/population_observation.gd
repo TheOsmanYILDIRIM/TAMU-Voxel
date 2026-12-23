@@ -3,7 +3,7 @@ extends SceneTree
 # scheduler, game calendar, birth and death functions; no model of their own.
 const C = preload("res://voxel3d/mob_config.gd")
 const DT := 1.0/60.0
-const SPECIES := ["core:woodland_deer","core:kabuk_sirti","core:fisilti_tavsani","core:taskabuk","core:iz_avcisi","core:kirikdis"]
+const SPECIES := ["core:woodland_deer","core:kabuk_sirti","core:fisilti_tavsani","core:taskabuk","core:yosun_gezgincigi","core:iz_avcisi","core:kirikdis"]
 var failures := 0
 var seen: Dictionary={}
 var last_live: Dictionary={}

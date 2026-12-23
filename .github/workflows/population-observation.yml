@@ -9,6 +9,8 @@ on:
       - 'voxel3d/game.gd'
       - 'voxel3d/woodland_deer_population.gd'
       - 'voxel3d/kabuk_sirti_population.gd'
+      - 'voxel3d/taskabuk_population.gd'
+      - 'voxel3d/yosun_gezgincigi_population.gd'
       - 'voxel3d/hunting.gd'
       - 'voxel3d/mob_runtime.gd'
   workflow_dispatch:
@@ -33,7 +35,7 @@ jobs:
             seconds: 480
             density: dense
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -71,7 +73,7 @@ jobs:
           set -euo pipefail
           mkdir -p population-results
           export TAMU_POPULATION_OUT="$PWD/population-results/${{ matrix.label }}.json"
-          timeout 1800 godot --headless --path . -s res://voxel3d/tests/population_observation.gd -- ${{ matrix.label }} ${{ matrix.days }} ${{ matrix.seconds }} ${{ matrix.density }} 2>&1 | tee "population-results/${{ matrix.label }}.log"
+          timeout 2400 godot --headless --path . -s res://voxel3d/tests/population_observation.gd -- ${{ matrix.label }} ${{ matrix.days }} ${{ matrix.seconds }} ${{ matrix.density }} 2>&1 | tee "population-results/${{ matrix.label }}.log"
           grep -F 'POPULATION_FAILURES=0' "population-results/${{ matrix.label }}.log"
           if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "population-results/${{ matrix.label }}.log"; then exit 1; fi
       - uses: actions/upload-artifact@v4

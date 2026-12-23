@@ -29,9 +29,9 @@ func run() -> void:
 	check(p.food_at(Vector2i.ZERO),"moist grass with nearby live tree is habitat")
 	p.moist=false; check(not p.food_at(Vector2i.ZERO),"dry forest is not spawn habitat")
 	p.moist=true; w.cave=true; check(not p.food_at(Vector2i.ZERO),"caves rejected"); w.cave=false
-	check(not C.SPECIES.has("core:yosun_gezgincigi") and C.initial_id("core:yosun_gezgincigi",0).is_empty(),"unapproved terrain gate keeps normal registry closed")
+	check(C.SPECIES.has("core:yosun_gezgincigi") and C.initial_id("core:yosun_gezgincigi",0)=="surface:yosun_gezgincigi:0","live visual-test registry enabled")
 	check(C.C04_CANDIDATE["region"]=="surface" and int(C.C04_CANDIDATE["movement"]["step_lead"])==0,"candidate habitat and flat-only movement profile")
-	# Isolated actual visual and provider decision fixture, not an admitted world actor.
+	# Isolated actual visual and provider decision fixture.
 	var id := "c04_behavior_fixture"
 	var body := StaticBody3D.new(); w.objects_root.add_child(body); body.position=w.center(Vector2i.ZERO)
 	body.set_meta("id",id)
@@ -88,7 +88,7 @@ func run() -> void:
 	check(absf(float(visual.elapsed)-0.5)<0.0001,"distance-driven locomotion")
 	p.change(a,"idle","idle"); a["health"]=10.0; p.hurt(id,1.0,player,"player")
 	check(a["state"]=="flee","wounded animal retreats")
-	# Death visual is the approved clip; persistent corpse/save admission remains gated.
+	# Death visual is the approved clip; shared runtime owns persistence.
 	visual.die(); visual.advance(body.position,3.0,"death",Callable(w,"surface_y_at"))
 	check(visual.clip=="death" and is_equal_approx(visual.death_time,2.8),"approved final prone death held")
 	w.free(); print("C04_BEHAVIOR_FAILURES=",failures); quit(0 if failures==0 else 1)

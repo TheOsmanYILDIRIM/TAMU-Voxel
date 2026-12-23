@@ -262,7 +262,7 @@ func run() -> void:
 	var birth_corpse: Dictionary={}
 	birth_corpse[C.birth_id("core:woodland_deer",0,6)]={"cell":[0,0],"portions":2}
 	check(C.valid_population_records(birth_actors,{},"surface",{}) and not C.valid_population_records(birth_actors,birth_corpse,"surface",{}),"birth cap includes uneaten remains")
-	check(not C.SPECIES.has("core:yosun_gezgincigi") and C.C04_CANDIDATE["habitat"]=="moist_forest_floor","C04 behavior candidate remains outside live registry until terrain approval")
+	check(C.SPECIES.has("core:yosun_gezgincigi") and C.SPECIES["core:yosun_gezgincigi"]["habitat"]=="moist_forest_floor","C04 live visual-test admission retains habitat")
 	# Every approved terrain-enabled creature must implement both directions.
 	# User-authorized Kırıkdiş interim admission is strictly flat-only; test
 	# its actual source clips and disabled terrain profile, not terrain acceptance.
@@ -285,6 +285,11 @@ func run() -> void:
 				for name: String in ["step_up","step_down"]:
 					model.seek(name,1.0)
 					check(model.clip==name and is_equal_approx(model.elapsed,1.0),"Kirikdis source clip samples "+name)
+		elif species=="core:yosun_gezgincigi":
+			var movement := C.movement_profile(species)
+			check(int(movement["step_lead"])==0 and int(movement["max_step"])==0 and int(movement["max_relief"])==0,"C04 flat-only visual review")
+			root.add_child(model)
+			check(model.model!=null and model.skeleton.get_bone_count()==103,"C04 actual native skin")
 		else:
 			check(constants.get("TERRAIN_CLIPS",[])==["step_up","step_down"],"required ascent/descent contract "+species)
 			check(model.has_method("terrain_pose"),"distance-keyed terrain clip sampler "+species)
@@ -299,13 +304,13 @@ func run() -> void:
 	check(C.initial_id("core:legacy_enemy",0,"cave")=="cave:enemy","stable legacy enemy ID")
 	check(C.initial_id("core:woodland_deer",2).is_empty() and C.initial_id("core:woodland_deer",0,"cave").is_empty(),"initial slot and region bounds")
 	check(C.instance_species("surface:kabuk_sirti:04","surface").is_empty() and C.instance_species("surface:kabuk_sirti:-1","surface").is_empty() and C.instance_species("surface:unknown:0","surface").is_empty(),"noncanonical and unknown IDs rejected")
-	check(C.initial_corpse_capacity("surface")==11 and C.initial_corpse_capacity("cave")==0,"catalog capacity includes C01 slots without changing prior IDs")
+	check(C.initial_corpse_capacity("surface")==13 and C.initial_corpse_capacity("cave")==0,"catalog capacity includes C01 slots without changing prior IDs")
 	check(C.corpse_limit("surface:kabuk_sirti:4","surface")==3 and C.corpse_limit("surface:woodland_deer:1","surface")==2 and C.corpse_limit("surface:iz_avcisi:0","surface")==2 and C.corpse_limit("surface:enemy","surface")==0,"catalog corpse limits match legacy save")
 	var counts := {"core:iz_avcisi":2}
 	check(C.valid_counts(counts,"surface") and C.configured_slots("core:iz_avcisi",{})==1,"optional hunter count keeps old default")
 	check(not C.valid_counts(counts,"cave") and not C.valid_counts({"core:iz_avcisi":3},"surface") and not C.valid_counts({"core:iz_avcisi":1.5},"surface"),"regional slot configuration bounded and integral")
 	check(C.initial_id("core:iz_avcisi",1).is_empty() and C.instance_id("core:iz_avcisi",1)=="surface:iz_avcisi:1","additional stable instance without changing old default")
-	check(C.configured_corpse_capacity("surface",counts)==12 and C.configured_corpse_limit("surface:iz_avcisi:1","surface",counts)==2 and C.configured_corpse_limit("surface:iz_avcisi:1","surface",{})==0,"extra corpse only accepted for configured slot")
+	check(C.configured_corpse_capacity("surface",counts)==14 and C.configured_corpse_limit("surface:iz_avcisi:1","surface",counts)==2 and C.configured_corpse_limit("surface:iz_avcisi:1","surface",{})==0,"extra corpse only accepted for configured slot")
 	check(C.group_id("core:kabuk_sirti",0)=="surface:kabuk_sirti:herd:0" and C.group_id("core:kabuk_sirti",1)!=C.group_id("core:kabuk_sirti",0),"stable independent group keys")
 	check(C.valid_counts({"core:kabuk_sirti":10,"core:woodland_deer":4},"surface") and not C.valid_counts({"core:kabuk_sirti":6},"surface"),"only full configured herd slots")
 	check(C.group_member_id("core:kabuk_sirti",1,0)=="surface:kabuk_sirti:5" and C.instance_group("surface:kabuk_sirti:6")=="surface:kabuk_sirti:herd:1","stable group and member mapping")
@@ -322,9 +327,9 @@ func run() -> void:
 	check(not C.valid_mob_state(invalid_state,"surface",{},{}),"live health over species maximum rejected")
 	invalid_state=live_state.duplicate(true); invalid_state["actors"][live_id]["cell"]=[4.5,5]
 	check(not C.valid_mob_state(invalid_state,"surface",{},{}),"fractional saved cell rejected")
-	check(C.prey_species("surface")==["core:woodland_deer","core:kabuk_sirti","core:fisilti_tavsani","core:taskabuk"] and C.prey_species("cave").is_empty(),"catalog drives region provider construction")
+	check(C.prey_species("surface")==["core:woodland_deer","core:kabuk_sirti","core:fisilti_tavsani","core:taskabuk","core:yosun_gezgincigi"] and C.prey_species("cave").is_empty(),"catalog drives region provider construction")
 	check(C.hunter_species("surface")==["core:iz_avcisi","core:kirikdis"] and C.hunter_species("cave").is_empty(),"catalog drives hunter construction")
-	check(C.configured_actor_capacity("surface",counts)==13 and C.configured_actor_capacity("cave",{})==1,"live capacity includes non-carcass actors")
+	check(C.configured_actor_capacity("surface",counts)==15 and C.configured_actor_capacity("cave",{})==1,"live capacity includes non-carcass actors")
 	# Synthetic new species definition: independent plate count, age and HP.
 	var fixture_definition := {"health":60.0,"save_profile":"armored","age_cycle":["adult","juvenile"],"age_health":{"adult":1.0,"juvenile":0.5},"plate_count":2,"plate_health":8.0}
 	var fixture_record := {"cell":[2,3],"home":[0,1],"health":25.0,"age":"juvenile","plates":[3.0,8.0]}
@@ -631,7 +636,18 @@ func run() -> void:
 	var game: Node3D=load("res://voxel3d/main.tscn").instantiate(); root.add_child(game)
 	game.set_process(false); game.set_physics_process(false)
 	await process_frame
-	check(game.mob_runtime!=null and game.mob_runtime.sources.size()==5 and game.prey_groups.size()==3,"actual surface registers enemy, hunting and all three prey providers")
+	check(game.mob_runtime!=null and game.mob_runtime.sources.size()==7 and game.prey_groups.size()==5,"actual surface registers enemy, hunting and all five prey providers")
+	for species: String in ["core:taskabuk","core:yosun_gezgincigi"]:
+		var found := false
+		for provider: Node in game.prey_groups:
+			if provider.mob_species()!=species: continue
+			var id := C.initial_id(species,0)
+			found=provider.animals.has(id) and provider.runtime==game.mob_runtime
+			if found:
+				var actor: Dictionary=provider.animals[id]
+				check(actor["visual"].model!=null and actor["body"].is_inside_tree(),"live native visual "+species)
+				print("VISUAL_REVIEW_SPAWN ",species," ",actor["cell"])
+		check(found,"real main scene initial spawn "+species)
 	var rabbit: Node=null
 	for provider: Node in game.prey_groups:
 		if provider.mob_species()=="core:fisilti_tavsani": rabbit=provider
@@ -668,7 +684,7 @@ func run() -> void:
 	var before_passes: int=game.population_passes
 	var before_checks: int=game.population_site_checks
 	game.mob_runtime.begin_step(0.0,game.player.position)
-	for step: int in range(4):
+	for step: int in range(game.prey_groups.size()+1):
 		if game.population_due(3): game.tick_population(3)
 	check(not game.population_due(3) and game.population_passes==before_passes+1 and game.population_site_checks-before_checks<=(game.prey_groups.size()+C.hunter_species("surface").size())*C.POPULATION_SITE_BUDGET,"one bounded daily census and site budget")
 	var prior_checks: int=game.population_site_checks
@@ -686,7 +702,7 @@ func run() -> void:
 	if game.hunting.hunters.has(first_kirikdis): game.hunting.hurt(first_kirikdis,1000.0,game.player.position)
 	game.clock.day=4
 	game.mob_runtime.begin_step(0.0,game.player.position)
-	for step: int in range(4):
+	for step: int in range(game.prey_groups.size()+1):
 		if game.population_due(4): game.tick_population(4)
 	var kirikdis_migrant := C.migration_id("core:kirikdis",0,4)
 	check(game.hunting.hunters.has(kirikdis_migrant) and game.state()["removed"].has(first_kirikdis),"Kirikdis replacement uses a new adult ID")
@@ -713,7 +729,7 @@ func run() -> void:
 		else: print("MIGRATION_RESTORED live=",game.hunting.hunters.has(migrant_id)," dormant=",game.dormant_mobs.get(migrant_id,{}))
 		check(restored==OK and game.hunting.hunters.has(migrant_id) and game.hunting.hunters[migrant_id]["age"]=="adult","migration identity survives real JSON save/load")
 		check(restored==OK and game.hunting.hunters.has(kirikdis_migrant) and game.hunting.hunters[kirikdis_migrant]["age"]=="adult","Kirikdis migrant survives real JSON save/load")
-		for step: int in range(4):
+		for step: int in range(game.prey_groups.size()+1):
 			if game.population_due(4): game.tick_population(4)
 		check(game.hunting.hunters.has(migrant_id) and not game.hunting.hunters.has(C.birth_id("core:iz_avcisi",0,4)),"same-day reload cannot duplicate arrivals")
 	# Real native life advancement: initialize, mature a wounded juvenile,
