@@ -7,3 +7,6 @@
 - Native kaynak: `voxel3d/data/kirikdis_v6.zip`; `voxel3d/kirikdis_visual.gd`. Yeniden üretim: `node tools/kirikdis/bake_v6.js`. Önceki adayın kaynak bake ve skin parity kontrolü geçti (maksimum hata 0.0000634891112), ancak görünür dokulu önizleme testi başarısız oldu; Android adımı çalışmadı. [CI](https://github.com/TheOsmanYILDIRIM/TAMU-Voxel/actions/runs/51385323460).
 
 Kırıkdiş canlı tür olarak henüz kabul edilmedi: bağımsız stable species ID, iki ayaklı arazi hareketi/temas, av ve olay eşlemesi, kayıt/doğum/leş yönlendirmesi, Godot görsel/regresyon/Android testleri açık. V6 kaynak kesişme kusurları da açık. Gerçek C05 İz Avcısı dört ayaklı runtime ve kayıtları aynen korunur. Yeni/revize mob ana albedo standardı 512² korunur.
+
+## Flat-ground live integration candidate
+Branch `asset/kirikdis-v6-integration`: one independent Kırıkdiş with stable ID `core:kirikdis`, shared bounded hunter planner/event/corpse/save authority, separate visual/clip mapping; provisional C05 gameplay tuning reused (not biological canon), no births, no step traversal. Android archive included and CI adds native gameplay test. Orientation, foot locking, true contact, clip impact and visible render remain unverified; do not merge until full regression and visual acceptance. No main wildlife change in source-correction commit.

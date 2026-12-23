@@ -1,7 +1,7 @@
 name: TAMU 3D voxel prototype
 on:
   push:
-    branches: ['main', 'experiment/voxel-3d']
+    branches: ['main', 'experiment/voxel-3d', 'asset/kirikdis-v6-integration']
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,6 +27,8 @@ jobs:
           test -s voxel3d/data/kabuk_sirti_animation.zip
           python tools/bake_iz_avcisi.py
           test -s voxel3d/data/iz_avcisi_animation.zip
+          node tools/kirikdis/bake_v6.js tools/kirikdis/approved_v6_512.glb "$RUNNER_TEMP/kirikdis-v6-check.zip"
+          cmp "$RUNNER_TEMP/kirikdis-v6-check.zip" voxel3d/data/kirikdis_v6.zip
           python tools/bake_fisilti_tavsani.py
           test -s voxel3d/data/fisilti_tavsani_animation.zip
       - name: Install verified Godot and Voxel Tools
@@ -83,6 +85,9 @@ jobs:
           timeout 100 godot --headless --path . -s res://voxel3d/tests/iz_avcisi_gameplay_test.gd 2>&1 | tee "$RUNNER_TEMP/iz_avcisi_gameplay.log"
           grep -F 'C05_GAMEPLAY_FAILURES=0' "$RUNNER_TEMP/iz_avcisi_gameplay.log"
           if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "$RUNNER_TEMP/iz_avcisi_gameplay.log"; then exit 1; fi
+          timeout 120 godot --headless --path . -s res://voxel3d/tests/kirikdis_gameplay_test.gd 2>&1 | tee "$RUNNER_TEMP/kirikdis-gameplay.log"
+          grep -F 'KIRIKDIS_GAMEPLAY_FAILURES=0' "$RUNNER_TEMP/kirikdis-gameplay.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "$RUNNER_TEMP/kirikdis-gameplay.log"; then exit 1; fi
           timeout 240 godot --headless --path . -s res://voxel3d/tests/smoke.gd 2>&1 | tee "$RUNNER_TEMP/smoke.log"
           grep -F 'TAMU_VOXEL_SMOKE_FAILURES=0' "$RUNNER_TEMP/smoke.log"
           timeout 90 godot --headless --path . -s res://voxel3d/tests/o01_action_test.gd 2>&1 | tee "$RUNNER_TEMP/o01_action.log"
@@ -227,7 +232,7 @@ jobs:
           git archive HEAD | tar -x -C "$RUNNER_TEMP/tamu-voxel"
           cp -a addons/zylann.voxel "$RUNNER_TEMP/tamu-voxel/addons/"
           cp -a voxel3d/baked "$RUNNER_TEMP/tamu-voxel/voxel3d/"
-          cp voxel3d/data/o01_actions.zip voxel3d/data/kabuk_sirti_animation.zip voxel3d/data/iz_avcisi_animation.zip voxel3d/data/fisilti_tavsani_animation.zip "$RUNNER_TEMP/tamu-voxel/voxel3d/data/"
+          cp voxel3d/data/o01_actions.zip voxel3d/data/kabuk_sirti_animation.zip voxel3d/data/iz_avcisi_animation.zip voxel3d/data/kirikdis_v6.zip voxel3d/data/fisilti_tavsani_animation.zip "$RUNNER_TEMP/tamu-voxel/voxel3d/data/"
           cd "$RUNNER_TEMP/tamu-voxel"
           zip -qr "$RUNNER_TEMP/TAMU-Voxel-3D.zip" .
           unzip -tq "$RUNNER_TEMP/TAMU-Voxel-3D.zip"
@@ -395,6 +400,7 @@ jobs:
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/o01_ambient.zip | cmp - voxel3d/data/o01_ambient.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/kabuk_sirti_animation.zip | cmp - voxel3d/data/kabuk_sirti_animation.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/iz_avcisi_animation.zip | cmp - voxel3d/data/iz_avcisi_animation.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/kirikdis_v6.zip | cmp - voxel3d/data/kirikdis_v6.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/fisilti_tavsani_animation.zip | cmp - voxel3d/data/fisilti_tavsani_animation.zip
           if grep -E "assets/voxel3d/data/B0[123]_source.png(\\.import)?$" "$RUNNER_TEMP/tamu-apk-files.txt"; then exit 1; fi
           unzip -t "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" >/dev/null

@@ -6,6 +6,8 @@ const Runtime = preload("res://voxel3d/mob_runtime.gd")
 var runtime: Runtime
 var pack_targets_cache: Dictionary = {}
 const C05Visual = preload("res://voxel3d/iz_avcisi.gd")
+const KirikdisVisual = preload("res://voxel3d/kirikdis_visual.gd")
+const KIRIKDIS_ID := "surface:kirikdis:0"
 const C05Tactics = preload("res://voxel3d/iz_avcisi_tactics.gd")
 const C05_ID := "surface:iz_avcisi:0"
 const C05_DIRS = C.DIRECTIONS
@@ -168,7 +170,7 @@ func actor_cell_taken(p: Vector2i,body: Node3D) -> bool:
 			var animal: Dictionary=population.animals[id]
 			if float(animal["health"])>0.0:
 				if animal["cell"]==p: return true
-				if is_instance_valid(body) and body.get_meta("species_id",&"")==&"core:iz_avcisi" and (animal.get("target")==p or p in animal.get("route",[])): return true
+				if is_instance_valid(body) and str(body.get_meta("species_id","")) in ["core:iz_avcisi","core:kirikdis"] and (animal.get("target")==p or p in animal.get("route",[])): return true
 	var hunter_ids: Array=runtime.nearby_ids(world.center(p),2.4,"hunter") if indexed else hunters.keys()
 	for id: String in hunter_ids:
 		if not hunters.has(id): continue
@@ -186,7 +188,7 @@ func approach_cell(at: Vector3,body: Node3D) -> Vector2i:
 			var pos := world.center(q)
 			var gap := pos.distance_to(at)
 			if gap<0.65 or gap>REACH: continue
-			if str(body.get_meta("species_id",""))=="core:iz_avcisi":
+			if str(body.get_meta("species_id","")) in ["core:iz_avcisi","core:kirikdis"]:
 				if not c05_open(q,body): continue
 			elif not world.passable(q) or not world.dry(q) or actor_cell_taken(q,body): continue
 			var score := pos.distance_to(body.position)
@@ -501,11 +503,20 @@ func tick(dt: float,player_at: Vector3,player_health: float) -> float:
 # All C05 instances share one bounded local planner and hunting authority.
 # The original slot zero remains the default for older worlds.
 func spawn_c05(removed: Dictionary,protected: Vector2i,slot: int=0,live_record: Dictionary={},birth: String="") -> bool:
-	var id := C.instance_id("core:iz_avcisi",slot) if birth.is_empty() else birth
-	if not birth.is_empty() and (not C.is_birth_id(birth) or C.instance_species(birth,"surface")!="core:iz_avcisi" or (live_record.is_empty() and not carcasses.has(birth))): return false
+	return spawn_native_hunter("core:iz_avcisi",removed,protected,slot,live_record,birth)
+
+func spawn_kirikdis(removed: Dictionary,protected: Vector2i,slot: int=0,live_record: Dictionary={}) -> bool:
+	return spawn_native_hunter("core:kirikdis",removed,protected,slot,live_record)
+
+func spawn_native_hunter(species: String,removed: Dictionary,protected: Vector2i,slot: int=0,live_record: Dictionary={},birth: String="") -> bool:
+	var kirikdis := species=="core:kirikdis"
+	var id := C.instance_id(species,slot) if birth.is_empty() else birth
+	if not birth.is_empty() and (not C.is_birth_id(birth) or C.instance_species(birth,"surface")!=species or (live_record.is_empty() and not carcasses.has(birth))): return false
 	if id.is_empty() or hunters.has(id) or world.objects.has(id): return false
 	c05_removed=removed
-	if not C05Visual.load_source(): return false
+	if kirikdis:
+		if not KirikdisVisual.load_source(): return false
+	elif not C05Visual.load_source(): return false
 	if removed.has(id) and not carcasses.has(id): return false
 	var p := Vector2i(999,999)
 	if carcasses.has(id):
@@ -513,7 +524,7 @@ func spawn_c05(removed: Dictionary,protected: Vector2i,slot: int=0,live_record: 
 		p=Vector2i(int(record["cell"][0]),int(record["cell"][1]))
 	elif not live_record.is_empty():
 		p=C.cell_value(live_record["cell"])
-		if not c05_open(p) or not c05_spawn_clear(p): return false
+		if not c05_open(p,null,species) or not c05_spawn_clear(p): return false
 	else:
 		var live := prey(); var focus := Vector3.ZERO; var found := false
 		for key: String in live:
@@ -527,28 +538,35 @@ func spawn_c05(removed: Dictionary,protected: Vector2i,slot: int=0,live_record: 
 				for z: int in range(-radius,radius+1):
 					if maxi(absi(x),absi(z))!=radius: continue
 					var q := origin+Vector2i(x,z)
-					if q.distance_squared_to(protected)<25 or not c05_open(q) or not c05_spawn_clear(q): continue
+					if q.distance_squared_to(protected)<25 or not c05_open(q,null,species) or not c05_spawn_clear(q): continue
 					var exits := 0
 					for d: Vector2i in C05_DIRS:
-						if c05_open(q+d) and travel(q,q+d) and world.height_at(q)==world.height_at(q+d): exits+=1
+						if c05_open(q+d,null,species) and travel(q,q+d) and world.height_at(q)==world.height_at(q+d): exits+=1
 					if exits==0: continue
 					var score := float(exits)*2.0-absf(world.center(q).distance_to(focus)-6.0)
 					if score>best: best=score; p=q
 			if p!=Vector2i(999,999): break
 	if not world.inside(p): return false
-	var body := StaticBody3D.new(); body.name="IzAvcisi"; body.collision_layer=2; body.collision_mask=0
+	var body := StaticBody3D.new(); body.name="Kirikdis" if kirikdis else "IzAvcisi"; body.collision_layer=2; body.collision_mask=0
 	world.objects_root.add_child(body); body.position=world.center(p)
 	if not register(id,body,"",false,C.C05_HEALTH,C.C05_RUN,C.C05_DAMAGE): body.queue_free(); return false
-	body.set_meta("species_id",&"core:iz_avcisi")
+	body.set_meta("species_id",StringName(species))
 	var pick := CollisionShape3D.new(); var box := BoxShape3D.new(); box.size=Vector3(0.74,1.25,1.55)
 	pick.shape=box; pick.position=Vector3(0,0.62,0.12); body.add_child(pick)
-	var visual := C05Visual.new(); body.add_child(visual); visual.reset_motion(body.position,0.0)
+	var visual: Node3D
+	if kirikdis: visual=KirikdisVisual.new()
+	else: visual=C05Visual.new()
+	body.add_child(visual)
+	if not kirikdis: visual.call("reset_motion",body.position,0.0)
 	var a: Dictionary=hunters[id]
 	a.merge({"c05":true,"visual":visual,"previous":body.position,"previous_yaw":0.0,"yaw":0.0,"velocity":0.0,"edge":p,"last_cell":p,"edge_revision":world.nav_revision,"locked":"","pressure_since":-1.0,"recover_until":0.0,"serial":0,"anim_clip":"","anim_until":0.0,"event_at":INF,"event_target":"","event_kind":"","edge_checks":0,"decision_count":0},true)
 	if carcasses.has(id):
 		a["health"]=0.0; a["mode"]="death"; a["portions"]=int(carcasses[id]["portions"]); a["anim_clip"]="death"; a["anim_until"]=INF
 		body.collision_layer=0; body.set_meta("hunting_dead",true); world.objects.erase(id)
-		visual.clip="death"; visual.time=2.5; visual.event_serial=0; visual.blend=1.0; visual.pose=C05Visual.sample("death",2.5); visual.publish()
+		if kirikdis: visual.call("seek","death",float(KirikdisVisual.data["clips"]["death"]["duration"]))
+		else:
+			var c05_visual := visual as C05Visual
+			c05_visual.clip="death"; c05_visual.time=2.5; c05_visual.event_serial=0; c05_visual.blend=1.0; c05_visual.pose=C05Visual.sample("death",2.5); c05_visual.publish()
 	elif not live_record.is_empty():
 		a["health"]=float(live_record["health"])
 		a["sated_until"]=elapsed+float(live_record["satiety"])
@@ -597,11 +615,12 @@ func c05_spawn_clear(p: Vector2i) -> bool:
 		if float(a["health"])>0.0 and (a["cell"]==p or a.get("edge")==p): return false
 	return true
 
-func c05_open(p: Vector2i,body: Node3D=null) -> bool:
-	if not Runtime.terrain_site(world,p,"core:iz_avcisi",runtime if runtime!=null and runtime.initialized else null): return false
+func c05_open(p: Vector2i,body: Node3D=null,spawn_species: String="core:iz_avcisi") -> bool:
+	var species := str(body.get_meta("species_id",spawn_species)) if is_instance_valid(body) else spawn_species
+	if not Runtime.terrain_site(world,p,species,runtime if runtime!=null and runtime.initialized else null): return false
 	if runtime!=null and runtime.initialized:
 		var except := str(body.get_meta("id","")) if is_instance_valid(body) else ""
-		return not runtime.mob_occupied(world,p,"core:iz_avcisi",except)
+		return not runtime.mob_occupied(world,p,species,except)
 	return not actor_cell_taken(p,body)
 
 func c05_order(a: Dictionary,mode: String,target: String,point: Vector3) -> void:
@@ -711,23 +730,24 @@ func c05_choose_edge(a: Dictionary) -> Vector2i:
 	var body: Node3D=a["body"]; var best := INF; var result := cell
 	if cell==goal: return cell
 	var id := str(body.get_meta("id",""))
+	var species := str(body.get_meta("species_id","core:iz_avcisi"))
 	if runtime!=null and a.has("detour"):
-		var guided := runtime.detour_next(world,id,a,"core:iz_avcisi",goal)
+		var guided := runtime.detour_next(world,id,a,species,goal)
 		if guided!=cell or a.has("detour"): return guided
 	for d: Vector2i in C05_DIRS:
 		var q := cell+d
 		# Four bounded neighbor checks per completed edge, no A*/HPA requests.
 		a["edge_checks"]=int(a["edge_checks"])+1
-		var macro := runtime.traversal_option(world,cell,d,"core:iz_avcisi",id) if runtime!=null and runtime.initialized else cell
+		var macro := runtime.traversal_option(world,cell,d,species,id) if runtime!=null and runtime.initialized else cell
 		var route_distance := float(q.distance_squared_to(goal))
 		if macro!=cell:
 			var projection := (goal.x-cell.x)*d.x+(goal.y-cell.y)*d.y
-			if projection>=int(C.movement_profile("core:iz_avcisi")["step_lead"]):
+			if projection>=int(C.movement_profile(species)["step_lead"]):
 				var along := clampi(projection,1,(macro.x-cell.x)*d.x+(macro.y-cell.y)*d.y)
 				var nearest := cell+d*along
 				var approach := float(nearest.distance_squared_to(goal))
 				if approach<route_distance: q=macro; route_distance=approach
-		if q!=macro and (not c05_open(q,body) or not Runtime.terrain_edge(world,cell,q,"core:iz_avcisi",runtime if runtime!=null and runtime.initialized else null)): continue
+		if q!=macro and (not c05_open(q,body) or not Runtime.terrain_edge(world,cell,q,species,runtime if runtime!=null and runtime.initialized else null)): continue
 		var score := route_distance+(1.5 if q==a["last_cell"] else 0.0)+absf(angle_difference(float(a["yaw"]),atan2(float(d.x),float(d.y))))*0.3
 		if score<best: best=score; result=q
 	# Local four-neighbour choices remain the default. Only repeated failure
@@ -736,7 +756,7 @@ func c05_choose_edge(a: Dictionary) -> Vector2i:
 		a["stall_edges"]=int(a.get("stall_edges",0))+1
 	else: a["stall_edges"]=0
 	if runtime!=null and int(a["stall_edges"])>=3:
-		var guided := runtime.detour_next(world,id,a,"core:iz_avcisi",goal)
+		var guided := runtime.detour_next(world,id,a,species,goal)
 		if guided!=cell or a.has("detour"):
 			a["stall_edges"]=0
 			return guided
@@ -759,10 +779,11 @@ func c05_face(a: Dictionary,target: Vector3,dt: float) -> float:
 func c05_move(a: Dictionary,dt: float) -> void:
 	var body: Node3D=a["body"]; var cell: Vector2i=a["cell"]
 	var id := str(body.get_meta("id",""))
+	var species := str(body.get_meta("species_id","core:iz_avcisi"))
 	if runtime!=null and a.has("terrain_motion"):
 		var gait_name: String=a["terrain_motion"]["gait"]
 		var cruise := C.C05_RUN if gait_name=="gallop" else (C.C05_TROT if gait_name=="trot" else C.C05_WALK)
-		runtime.advance_traversal(world,a,id,"core:iz_avcisi",dt,cruise,C.C05_TURN,C.C05_ACCEL)
+		runtime.advance_traversal(world,a,id,species,dt,cruise,C.C05_TURN,C.C05_ACCEL)
 		var terrain_pick := body.get_child(0) as CollisionShape3D
 		if terrain_pick!=null:
 			terrain_pick.rotation.y=float(a["yaw"]); terrain_pick.position=Basis(Vector3.UP,float(a["yaw"]))*Vector3(0,0.62,0.12)
@@ -786,15 +807,15 @@ func c05_move(a: Dictionary,dt: float) -> void:
 	var delta := edge-cell
 	if centered and maxi(absi(delta.x),absi(delta.y))>1:
 		var gait_name := "gallop" if a["mode"] in ["chase","drive","withdraw"] else ("trot" if a["mode"] in ["contest","scavenge"] else "walk")
-		if runtime!=null and runtime.begin_traversal(world,a,id,"core:iz_avcisi",edge,gait_name): return
+		if runtime!=null and runtime.begin_traversal(world,a,id,species,edge,gait_name): return
 		a["edge"]=cell; body.set_meta("hunt_edge",cell); a["next_edge_at"]=elapsed+DECISION
 		return
-	if int(a["edge_revision"])!=world.nav_revision and not Runtime.terrain_edge(world,cell,edge,"core:iz_avcisi",runtime if runtime!=null and runtime.initialized else null):
+	if int(a["edge_revision"])!=world.nav_revision and not Runtime.terrain_edge(world,cell,edge,species,runtime if runtime!=null and runtime.initialized else null):
 		body.position=world.center(cell); a["edge"]=cell; body.set_meta("hunt_edge",cell); a["velocity"]=0.0; return
 	if centered:
 		var clear := c05_open(edge,body)
 		if clear and runtime!=null and runtime.initialized:
-			clear=runtime.mob_edge_clear(world,cell,edge,"core:iz_avcisi",str(body.get_meta("id","")))
+			clear=runtime.mob_edge_clear(world,cell,edge,species,str(body.get_meta("id","")))
 		if not clear:
 			a["edge"]=cell; body.set_meta("hunt_edge",cell); a["next_edge_at"]=elapsed+DECISION
 			return
@@ -815,7 +836,8 @@ func render_catalog(dt: float,alpha: float,paused: bool) -> void:
 	if paused: return
 	for id: String in hunters:
 		var a: Dictionary=hunters[id]
-		if bool(a.get("c05",false)): render_c05_instance(id,a,dt,alpha)
+		if C.instance_species(id,"surface")=="core:kirikdis": render_kirikdis_instance(id,a,dt,alpha)
+		elif bool(a.get("c05",false)): render_c05_instance(id,a,dt,alpha)
 		else:
 			var draw: Callable=a.get("render_callback",Callable())
 			if draw.is_valid(): draw.call(id,a,dt,alpha)
@@ -865,3 +887,42 @@ func flat(p: Vector2i) -> bool:
 
 func mob_tick(dt: float,at: Vector3,health: float,_threats: Dictionary,_defend: Callable) -> float:
 	return tick(dt,at,health)
+
+# Flat-ground candidate: same shared decision/event authority, independent skin.
+# No quadruped IK, no step traversal until two-foot terrain contact is accepted.
+func render_kirikdis_instance(id: String,a: Dictionary,dt: float,alpha: float) -> void:
+	var body: Node3D=a["body"]
+	var v := a["visual"] as KirikdisVisual
+	if not is_instance_valid(body) or not is_instance_valid(v) or v.model==null: return
+	var at: Vector3=a["previous"].lerp(body.position,alpha)
+	var yaw := lerp_angle(float(a["previous_yaw"]),float(a["yaw"]),alpha)
+	v.position=at-body.position
+	v.rotation.y=yaw
+	var pose_dt := dt
+	if runtime!=null:
+		v.visible=runtime.drawn(id)
+		pose_dt=runtime.pose_delta(id,dt,at)
+	else: v.visible=true
+	if pose_dt<=0.0: return
+	var requested := "idle"
+	if a["mode"]=="death": requested="death"
+	elif elapsed<float(a["anim_until"]):
+		match str(a["anim_clip"]):
+			"bite": requested="attack"
+			"feed": requested="feed"
+			"hit_left","hit_right": requested="hit"
+	else:
+		var speed := float(a["velocity"])
+		if speed>1.3: requested="run"
+		elif speed>0.08: requested="walk"
+		elif a["mode"] in ["drive","watch","investigate"]: requested="alert"
+	if v.clip!=requested or (requested in ["attack","feed","hit"] and int(v.get_meta("event_serial",-1))!=int(a["serial"])):
+		v.seek(requested,0.0)
+		v.set_meta("event_serial",int(a["serial"]))
+	if requested in ["attack","feed","hit"]:
+		var action_duration := C.C05_BITE_DURATION if requested=="attack" else (C.C05_FEED_DURATION if requested=="feed" else 0.8)
+		var clip_duration := float(KirikdisVisual.data["clips"][requested]["duration"])
+		v.seek(requested,clampf(1.0-(float(a["anim_until"])-elapsed)/action_duration,0.0,1.0)*clip_duration)
+	else: v.advance_preview(pose_dt)
+	if requested=="death" and v.elapsed>=float(KirikdisVisual.data["clips"]["death"]["duration"]): a["visual_done"]=true
+	if runtime!=null: runtime.finish_pose()
