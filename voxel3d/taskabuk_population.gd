@@ -21,7 +21,9 @@ func _init() -> void:
 	definition.spawn_count=1
 
 # Wider body can require a clearing beyond the starter herds. Search only
-# legal, dry, flat sites; never force an overlapping model into terrain.
+# legal dry sites with a flat centre and bounded peripheral relief.
+# Interim visual review tolerates two 20 cm voxels of surrounding relief;
+# collision clearance is unchanged and ordinary movement still has max_step=0.
 func setup(target: World,consumed: Dictionary,protected: Vector2i,seed_value: int,group: int=0,saved: Variant=null) -> void:
 	if saved is Dictionary:
 		super.setup(target,consumed,protected,seed_value,group,saved)
@@ -34,9 +36,12 @@ func setup(target: World,consumed: Dictionary,protected: Vector2i,seed_value: in
 			for x: int in range(-radius,radius+1):
 				if maxi(absi(x),absi(z))!=radius: continue
 				var p := protected+Vector2i(x,z)
-				if not world.inside(p) or not food_at(p) or not site_ok(p): continue
+				if not world.inside(p) or not food_at(p) or not flat(p) or not site_ok(p): continue
 				spawn(id,p)
-				if animals.has(id): return
+				if animals.has(id):
+					print("C03_INITIAL_SPAWN ",p)
+					return
+	print("C03_INITIAL_SPAWN_NO_LEGAL_SITE ",target.sector)
 
 func make_visual() -> Node3D:
 	return TaskabukVisual.new()

@@ -646,6 +646,7 @@ func run() -> void:
 			if found:
 				var actor: Dictionary=provider.animals[id]
 				check(actor["visual"].model!=null and actor["body"].is_inside_tree(),"live native visual "+species)
+				check(provider.site_ok(actor["cell"],id) and provider.flat(actor["cell"]),"legal dry flat-centre spawn "+species)
 				print("VISUAL_REVIEW_SPAWN ",species," ",actor["cell"])
 		check(found,"real main scene initial spawn "+species)
 	var rabbit: Node=null
