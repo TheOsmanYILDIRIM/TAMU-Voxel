@@ -190,7 +190,29 @@ func exercise_flight_and_defense() -> void:
 	check(adult["state"]=="defend" and impacts.size()==1 and is_equal_approx(impacts[0],C.KABUK_DEFENSE_DAMAGE),"actual armored adult counters a close predator with telegraphed damage")
 	w.free()
 
+func hostile_query_parity() -> void:
+	var index := R.new()
+	var hunters: Dictionary={"hunter":actor(Vector3(-8.1,0,0),Vector2i(-10,0))}
+	var enemies: Dictionary={"enemy":actor(Vector3(8.1,0,0),Vector2i(10,0))}
+	var prey: Dictionary={"prey":actor(Vector3.ZERO,Vector2i.ZERO)}
+	index.register_source(hunters,"hunter","hunter")
+	index.register_source(enemies,"enemy","enemy")
+	index.register_source(prey,"herbivore","prey")
+	for alive: bool in [true,false]:
+		if not alive:
+			hunters["hunter"]["health"]=0.0
+			enemies["enemy"]["health"]=0.0
+		index.begin_step(0.0,Vector3.ZERO)
+		for x: int in range(-20,21):
+			for radius: float in [0.0,0.2,2.0,8.0,20.0]:
+				var point := Vector3(float(x),0,0)
+				var expected := not index.nearby_ids(point,radius,"hunter").is_empty() or not index.nearby_ids(point,radius,"enemy").is_empty()
+				check(index.nearby_hostile(point,radius)==expected,"hostile query parity "+str(alive)+" "+str(x)+" "+str(radius))
+	for group: Dictionary in [hunters,enemies,prey]:
+		for member: Dictionary in group.values(): member["body"].queue_free()
+
 func run() -> void:
+	hostile_query_parity()
 	check(C.deer_escape_speed("adult",1.0)>C.C05_RUN and C.deer_escape_speed("adult",0.0)>C.C05_RUN and C.deer_escape_speed("juvenile",1.0)<C.C05_RUN and C.deer_escape_speed("old",1.0)<C.C05_RUN,"healthy and tired adult deer outrun predator; calf and elder remain vulnerable")
 	check(C.KABUK_DEFENSE>C.HUNT_REACH,"armored adult can counter a predator within bite range")
 	exercise_flight_and_defense()

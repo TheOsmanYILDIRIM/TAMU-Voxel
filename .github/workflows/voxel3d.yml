@@ -1,6 +1,16 @@
 name: TAMU 3D - full regression
 on:
   workflow_dispatch:
+  push:
+    branches: ['main']
+    paths:
+      - 'voxel3d/game.gd'
+      - 'voxel3d/world.gd'
+      - 'voxel3d/mob_runtime.gd'
+      - 'voxel3d/terrain.gdshader'
+      - 'voxel3d/vegetation.gdshader'
+      - 'voxel3d/tests/mob_runtime_test.gd'
+      - '.github/workflows/voxel3d.yml'
   pull_request:
     branches: ['main']
   schedule:

@@ -50,8 +50,8 @@ jobs:
           MODES: before after before after
         run: |
           set -euo pipefail
-          export BASELINE_REF=4edc73891fdeda9c6ddf63d4acc744ed28b65876
-          files=(voxel3d/game.gd voxel3d/world.gd voxel3d/terrain.gd voxel3d/kabuk_sirti_population.gd)
+          export BASELINE_REF=8b5a158554a823f91897cb503943caa5be17fc50
+          files=(voxel3d/game.gd voxel3d/world.gd voxel3d/mob_runtime.gd voxel3d/terrain.gdshader voxel3d/vegetation.gdshader)
           i=0
           for mode in $MODES; do
             i=$((i+1))

@@ -280,6 +280,22 @@ func take_path() -> bool:
 
 # Index built once per physics step. Exact current positions are checked after
 # bucket lookup; padding covers one bounded movement edge during this step.
+# Boolean queries need neither two bucket traversals nor result arrays.
+func nearby_hostile(at: Vector3,radius: float) -> bool:
+	var lo := spatial_key(at-Vector3.ONE*(radius+0.8))
+	var hi := spatial_key(at+Vector3.ONE*(radius+0.8))
+	var r2 := radius*radius
+	for z: int in range(lo.y,hi.y+1):
+		for x: int in range(lo.x,hi.x+1):
+			for id: String in buckets.get(Vector2i(x,z),[]):
+				var category: String=profiles[id]["category"]
+				if category!="hunter" and category!="enemy": continue
+				var a: Dictionary=records[id]
+				if float(a.get("health",0.0))<=0.0: continue
+				var body: Node3D=a["body"]
+				if is_instance_valid(body) and distance_sq(at,body.position)<=r2: return true
+	return false
+
 func nearby_ids(at: Vector3,radius: float,category: String) -> Array[String]:
 	var result: Array[String]=[]
 	var lo := spatial_key(at-Vector3.ONE*(radius+0.8)); var hi := spatial_key(at+Vector3.ONE*(radius+0.8))
@@ -521,7 +537,7 @@ func motion_delta(id: String,dt: float,critical: bool=false) -> float:
 	var limit := C.SIM_NEAR if windowed else (C.COARSE_EXIT if coarse_flags[i]!=0 else C.COARSE_ENTER)
 	var coarse: bool = not critical and not is_urgent(id,body.position) and d>limit*limit and (windowed or profiles[id]["category"]=="prey")
 	if coarse:
-		coarse=nearby_ids(body.position,C.INTERACTION_RADIUS,"hunter").is_empty() and nearby_ids(body.position,C.INTERACTION_RADIUS,"enemy").is_empty()
+		coarse=not nearby_hostile(body.position,C.INTERACTION_RADIUS)
 	coarse_flags[i]=int(coarse)
 	coarse_accum[i]+=dt
 	if coarse:

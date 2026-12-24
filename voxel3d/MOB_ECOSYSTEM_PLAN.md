@@ -1,5 +1,9 @@
 # TAMU — Merkezi canlı ve ekosistem geliştirme planı
 
+## 2026-12-24 — FPS iyileştirme geçişi
+
+Önceki kanıt: 65 s katman testi [51635172765](https://github.com/TheOsmanYILDIRIM/TAMU-Voxel/actions/runs/51635172765), tek tehdit taraması deneyi [51631260138](https://github.com/TheOsmanYILDIRIM/TAMU-Voxel/actions/runs/51631260138) (referans aralığında, tek başına kesin FPS artışı yok). İki tahsisli kategori sorgusu yerine aynı güncel bucket, sağlık, kategori ve uzaklık koşullarını kullanan erken dönen tek sorgu; hunter/enemy/prey, ölü kayıt, negatif bucket ve farklı menzil parite fixture'ı eklendi. ECS zamanlama, global bütçe, 40 m canlı alan, spawn/save ve animasyon değişmez. Sektör sıralaması aynı mesafeleri bir kez hesaplar; 60 m ön yükleme korunur. Yeni tam regresyon ve aynı-run A/B sonuçları açık; fiziksel Android ölçümü açık.
+
 - Dal: `main` (2026-12-21; önceki `experiment/voxel-3d` geçmişi korunur).
 - Başlangıç: 2026-12-12
 - Durum: Aşama 1 tamamlandı; Aşama 2 uygulaması CI başarılı, bilinmeyen biyoloji ve tam yeni tür kabulü açık; Aşama 3 ortak arazi/hareket başladı.

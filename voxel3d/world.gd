@@ -1017,7 +1017,7 @@ func update_tree_visibility(camera_pos: Vector3, actor_pos: Vector3) -> void:
 				hidden = canopy.get_aabb().grow(0.25).intersects_segment(canopy.to_local(focus),canopy.to_local(camera_pos)) != null
 			if bool(body.get_meta("voxel_canopy_hidden",false)) != hidden:
 				changed = true
-			VoxelTrees.set_occluded(body,hidden)
+				VoxelTrees.set_occluded(body,hidden)
 			continue
 		var offset := canopy.global_position-focus
 		if offset.length_squared()>25.0:

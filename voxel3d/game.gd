@@ -229,7 +229,7 @@ func _ready() -> void:
 	sun.rotation_degrees = Vector3(-48, -40, 0)
 	sun.light_color = Color("#fff0d5")
 	sun.directional_shadow_max_distance = 28.0
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.shadow_enabled = true
 	add_child(sun)
 	add_child(player)
@@ -1961,14 +1961,19 @@ func desired_stream_pages() -> Array[Vector2i]:
 	var radius := visual_stream_radius()
 	var extent := ceili(radius/S.SECTOR_METRES)+1
 	var candidates: Array[Vector2i]=[]
+	# A sector's distance is stable throughout this synchronous sort.
+	var distances: Dictionary={}
 	for z: int in range(-extent,extent+1):
 		for x: int in range(-extent,extent+1):
 			var page := active_sector+Vector2i(x,z)
 			if page==active_sector or wanted.has(page) or not S.valid_sector(page): continue
-			if page_distance_sq(page)<=radius*radius: candidates.append(page)
+			var distance := page_distance_sq(page)
+			if distance<=radius*radius:
+				candidates.append(page)
+				distances[page]=distance
 	candidates.sort_custom(func(a: Vector2i,b: Vector2i) -> bool:
-		var da := page_distance_sq(a)
-		var db := page_distance_sq(b)
+		var da: float=distances[a]
+		var db: float=distances[b]
 		if da!=db: return da<db
 		return a.x<b.x if a.x!=b.x else a.y<b.y)
 	for page: Vector2i in candidates:
@@ -2448,9 +2453,12 @@ func apply_lighting() -> void:
 		if is_instance_valid(target): target.update_tree_light(daylight,sun.basis)
 
 func refresh() -> void:
-	hud.text = "%s | Gün %d %02d:00\nCan %d   Açlık %d   Su %d\nOdun %d  Tahta %d  Taş %d  Meyve %d\nTezgâh %d  | Sv %d XP %d" % ["Mağara" if region=="cave" else "TAMU",clock.day,int(clock.time_of_day*24),hp,needs.hunger,needs.thirst,inventory.count(inventory.bag),inventory.count_item(inventory.bag,&"core:wood_plank"),inventory.count_item(inventory.bag,&"core:stone"),inventory.count_item(inventory.bag,&"tamu:berry"),inventory.count_item(inventory.bag,&"core:workbench"),1+int(xp/25),xp]
-	context.text = "Etkileşim: "+resource_label(selected_kind()) if not selected.is_empty() else "Etkileşim"
-	context.disabled = not in_range() or death
+	var next_hud: String = "%s | Gün %d %02d:00\nCan %d   Açlık %d   Su %d\nOdun %d  Tahta %d  Taş %d  Meyve %d\nTezgâh %d  | Sv %d XP %d" % ["Mağara" if region=="cave" else "TAMU",clock.day,int(clock.time_of_day*24),hp,needs.hunger,needs.thirst,inventory.count(inventory.bag),inventory.count_item(inventory.bag,&"core:wood_plank"),inventory.count_item(inventory.bag,&"core:stone"),inventory.count_item(inventory.bag,&"tamu:berry"),inventory.count_item(inventory.bag,&"core:workbench"),1+int(xp/25),xp]
+	if hud.text!=next_hud: hud.text=next_hud
+	var next_context := "Etkileşim: "+resource_label(selected_kind()) if not selected.is_empty() else "Etkileşim"
+	if context.text!=next_context: context.text=next_context
+	var next_disabled := not in_range() or death
+	if context.disabled!=next_disabled: context.disabled=next_disabled
 	if is_instance_valid(select_marker):
 		var node: Node3D = world.objects.get(selected)
 		select_marker.visible = is_instance_valid(node) and placement.is_empty()

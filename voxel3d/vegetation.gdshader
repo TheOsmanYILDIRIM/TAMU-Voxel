@@ -23,6 +23,8 @@ void vertex() {
 }
 void fragment() {
     vec4 data = texture(atlas, atlas_uv);
+    // Same cutout threshold as ALPHA_SCISSOR_THRESHOLD; avoid shading empty card pixels.
+    if (data.a < 0.45) discard;
     float d = data.r;
     // The accepted five coherent meadow palettes (02–06); no per-blade noise.
     vec3 short_base = vec3(122.0, 135.0, 64.0);
