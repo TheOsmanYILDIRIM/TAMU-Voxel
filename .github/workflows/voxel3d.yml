@@ -4,6 +4,9 @@ on:
   push:
     branches: ['main']
     paths:
+      - 'voxel3d/hybrid_oak.gd'
+      - 'voxel3d/tests/bake_tree_source.gd'
+      - 'voxel3d/tests/visual.gd'
       - 'voxel3d/game.gd'
       - 'voxel3d/world.gd'
       - 'voxel3d/mob_runtime.gd'
@@ -216,12 +219,21 @@ jobs:
           grep -F "TAMU_VEGETATION_CONTACT_CAPTURE_OK" "$RUNNER_TEMP/visual.log"
           grep -F "CAPTURE_OK all canopies" "$RUNNER_TEMP/visual.log"
           test -s voxel-captures/cave.png
+      - name: Generate and verify all 80 exact tree source meshes
+        run: |
+          set -euo pipefail
+          timeout 180 godot --headless --path . -s res://voxel3d/tests/bake_tree_source.gd 2>&1 | tee "$RUNNER_TEMP/tree-source-pack.log"
+          grep -F 'TREE_SOURCE_PACK_FAILURES=0' "$RUNNER_TEMP/tree-source-pack.log"
+          test "$(find voxel3d/baked/tree-source -name '*.res' -type f | wc -l)" = 80
+          if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "$RUNNER_TEMP/tree-source-pack.log"; then exit 1; fi
       - name: Verify packaged impostors in actual game
         run: |
           set -euo pipefail
           mkdir -p voxel3d/baked
           cp voxel-captures/baked/*.res voxel3d/baked/
-          TAMU_REQUIRE_PACKAGED=1 timeout 480 xvfb-run -a -s "-screen 0 540x960x24" godot --path . --resolution 540x960 --windowed --audio-driver Dummy -s res://voxel3d/tests/visual.gd 2>&1 | tee "$RUNNER_TEMP/packaged-visual.log"
+          cp -a voxel3d/baked/tree-source voxel-captures/baked/
+          TAMU_REQUIRE_TREE_SOURCE=1 TAMU_REQUIRE_PACKAGED=1 timeout 480 xvfb-run -a -s "-screen 0 540x960x24" godot --path . --resolution 540x960 --windowed --audio-driver Dummy -s res://voxel3d/tests/visual.gd 2>&1 | tee "$RUNNER_TEMP/packaged-visual.log"
+          grep -F 'TAMU_TREE_SOURCE_RUNTIME_OK' "$RUNNER_TEMP/packaged-visual.log"
           grep -F 'TAMU_TREE_PACKAGED_OK' "$RUNNER_TEMP/packaged-visual.log"
           grep -F 'TAMU_APPROVED_WORLD_ROCKS_OK' "$RUNNER_TEMP/packaged-visual.log"
           grep -F 'TAMU_APPROVED_WORLD_TREES_OK' "$RUNNER_TEMP/packaged-visual.log"
@@ -388,6 +400,11 @@ jobs:
           test -s voxel3d/data/iz_avcisi_animation.zip
           python tools/bake_fisilti_tavsani.py
           test -s voxel3d/data/fisilti_tavsani_animation.zip
+      - name: Install verified tree source resources from this run
+        run: |
+          set -euo pipefail
+          cp -a "$RUNNER_TEMP/tamu-visual/baked/tree-source" voxel3d/baked/
+          test "$(find voxel3d/baked/tree-source -name '*.res' -type f | wc -l)" = 80
       - name: Export and verify Android debug APK
         run: |
           set -euo pipefail
@@ -428,6 +445,14 @@ jobs:
               echo "TAMU_APK_BAKED_RESOURCE_OK $resource"
             done
           done
+          count=0
+          for resource in voxel3d/baked/tree-source/*.res; do
+            test -s "$resource"
+            unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" "assets/$resource" | cmp - "$resource"
+            count=$((count+1))
+          done
+          test "$count" = 80
+          echo "TAMU_APK_TREE_SOURCE_OK $count"
           unzip -Z1 "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" | grep -E "lib/arm64-v8a/.*voxel.*\\.so$"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" | tee "$RUNNER_TEMP/tamu-apksigner.log"
           sha256sum "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" | tee "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk.sha256"

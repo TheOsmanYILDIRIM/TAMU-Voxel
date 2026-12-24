@@ -3,3 +3,6 @@ export_credentials.cfg
 *.keystore
 
 voxel3d/data/fisilti_tavsani_animation.zip
+
+# Generated from approved source meshes by the verified build step.
+voxel3d/baked/tree-source/

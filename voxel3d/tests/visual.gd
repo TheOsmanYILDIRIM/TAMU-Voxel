@@ -164,6 +164,12 @@ func capture() -> void:
 				push_error("CAPTURE_FAILED tree variant diversity")
 				quit(1)
 				return
+			if OS.get_environment("TAMU_REQUIRE_TREE_SOURCE")=="1":
+				if Trees.Hybrid.packed_source_hits<=0 or Trees.Hybrid.generated_source_hits!=0:
+					push_error("CAPTURE_FAILED packed source runtime fallback")
+					quit(1)
+					return
+				print("TAMU_TREE_SOURCE_RUNTIME_OK hits=",Trees.Hybrid.packed_source_hits)
 			print("TAMU_APPROVED_WORLD_TREES_OK")
 			var fallen_count := 0
 			for body: Node3D in game.world.objects.values():

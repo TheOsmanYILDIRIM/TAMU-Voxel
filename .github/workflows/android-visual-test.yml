@@ -176,10 +176,18 @@ jobs:
           timeout 90 godot --headless --path . -s res://voxel3d/tests/stream_cache_test.gd 2>&1 | tee "$RUNNER_TEMP/stream-cache.log"
           grep -F "STREAM_CACHE_FAILURES=0" "$RUNNER_TEMP/stream-cache.log"
           if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "$RUNNER_TEMP/stream-cache.log"; then exit 1; fi
+      - name: Generate and verify all 80 exact tree source meshes
+        run: |
+          set -euo pipefail
+          timeout 180 godot --headless --path . -s res://voxel3d/tests/bake_tree_source.gd 2>&1 | tee "$RUNNER_TEMP/tree-source-pack.log"
+          grep -F 'TREE_SOURCE_PACK_FAILURES=0' "$RUNNER_TEMP/tree-source-pack.log"
+          test "$(find voxel3d/baked/tree-source -name '*.res' -type f | wc -l)" = 80
+          if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "$RUNNER_TEMP/tree-source-pack.log"; then exit 1; fi
       - name: Bake required tree resources from current source
         run: |
           set -euo pipefail
-          timeout 480 xvfb-run -a -s "-screen 0 540x960x24" godot --path . --resolution 540x960 --windowed --audio-driver Dummy -s res://voxel3d/tests/visual.gd 2>&1 | tee "$RUNNER_TEMP/fast-trees.log"
+          TAMU_REQUIRE_TREE_SOURCE=1 timeout 480 xvfb-run -a -s "-screen 0 540x960x24" godot --path . --resolution 540x960 --windowed --audio-driver Dummy -s res://voxel3d/tests/visual.gd 2>&1 | tee "$RUNNER_TEMP/fast-trees.log"
+          grep -F 'TAMU_TREE_SOURCE_RUNTIME_OK' "$RUNNER_TEMP/fast-trees.log"
           grep -F 'TAMU_TREE_TEXTURE_QUALITY_OK 80 color/shadow pairs' "$RUNNER_TEMP/fast-trees.log"
           grep -F 'CAPTURE_OK surface' "$RUNNER_TEMP/fast-trees.log"
           grep -F 'CAPTURE_OK cave' "$RUNNER_TEMP/fast-trees.log"
@@ -234,6 +242,14 @@ jobs:
               echo "TAMU_APK_BAKED_RESOURCE_OK $resource"
             done
           done
+          count=0
+          for resource in voxel3d/baked/tree-source/*.res; do
+            test -s "$resource"
+            unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" "assets/$resource" | cmp - "$resource"
+            count=$((count+1))
+          done
+          test "$count" = 80
+          echo "TAMU_APK_TREE_SOURCE_OK $count"
           unzip -Z1 "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" | grep -E "lib/arm64-v8a/.*voxel.*\\.so$"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" | tee "$RUNNER_TEMP/tamu-apksigner.log"
           sha256sum "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" | tee "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk.sha256"
