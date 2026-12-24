@@ -24,7 +24,7 @@ p.write_text(s)
 p=Path("voxel3d/world.gd")
 s=p.read_text()
 s=once(s,"var ci_fast_height:=false","var ci_fast_height:=false\nvar ci_runtime_facts:=false")
-s=once(s,'ci_fast_height=OS.get_environment("HISTORY_MODE") in ["runtime_facts","fast_height"]','ci_fast_height=OS.get_environment("HISTORY_MODE") in ["runtime_facts","fast_height"]\n\tci_runtime_facts=OS.get_environment("HISTORY_MODE")=="runtime_facts"')
+s=once(s,'ci_fast_height=OS.get_environment("HISTORY_MODE")=="fast_height"','ci_fast_height=OS.get_environment("HISTORY_MODE") in ["runtime_facts","fast_height"]\n\tci_runtime_facts=OS.get_environment("HISTORY_MODE")=="runtime_facts"')
 s=once(s,"\t# All terrain blocks are opaque cubes.","""	if ci_runtime_facts and not cave and not generator.legacy and heights.is_empty() and ecology_flat_facts.is_empty():
 		var facts:=prepare_ecology_facts(generator)
 		ecology_flat_facts=facts["flat"]
