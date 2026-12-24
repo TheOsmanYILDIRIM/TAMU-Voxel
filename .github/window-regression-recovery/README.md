@@ -1,0 +1,1 @@
+Target confirmed regression af2e48a2, not content reduction. CI-only static lookahead 44/48m, preserve 40m simulation and collision, original native view, wider-aspect radius as needed and forced crossing priority. Report page lifecycle counts and full moving combat frame timings. A performance win alone is insufficient: verify boundary readiness and visuals before production.
