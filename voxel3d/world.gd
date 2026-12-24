@@ -110,6 +110,7 @@ func setup(seed_number: int, is_cave: bool, delta: Dictionary, legacy: bool = fa
 	grass_material.set_shader_parameter("snow_detail",preload("res://voxel3d/snow_detail.png"))
 	grass_material.set_shader_parameter("ice_detail",preload("res://voxel3d/ice_detail.png"))
 	grass_material.set_shader_parameter("terrain_v4",not legacy)
+	grass_material.set_shader_parameter("diagnostic_simple",false)
 	var palette := VoxelColorPalette.new()
 	palette.set_color(0,Color(0,0,0,0))
 	var colors: Array[Color] = Rules.COLORS.duplicate()

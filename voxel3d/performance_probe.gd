@@ -60,7 +60,7 @@ func set_mode(game: Node3D,name: String) -> void:
 		elif mode=="no_vegetation": hide_node(target.vegetation)
 		elif mode=="simple_terrain" and is_instance_valid(target.grass_material):
 			var mat: ShaderMaterial=target.grass_material
-			saved_materials.append([weakref(mat),bool(mat.get_shader_parameter("diagnostic_simple"))])
+			saved_materials.append([weakref(mat),mat.get_shader_parameter("diagnostic_simple")==true])
 			mat.set_shader_parameter("diagnostic_simple",true)
 	phase_start=Time.get_ticks_usec()
 	last_frame=phase_start

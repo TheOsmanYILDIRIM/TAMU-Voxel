@@ -156,6 +156,12 @@ jobs:
           timeout 75 godot --headless --path . -s res://voxel3d/tests/performance_probe_test.gd 2>&1 | tee "$RUNNER_TEMP/perf-probe.log"
           grep -F "PERF_PROBE_FAILURES=0" "$RUNNER_TEMP/perf-probe.log"
           if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "$RUNNER_TEMP/perf-probe.log"; then exit 1; fi
+      - name: Warm sector cache lifecycle smoke
+        run: |
+          set -euo pipefail
+          timeout 90 godot --headless --path . -s res://voxel3d/tests/stream_cache_test.gd 2>&1 | tee "$RUNNER_TEMP/stream-cache.log"
+          grep -F "STREAM_CACHE_FAILURES=0" "$RUNNER_TEMP/stream-cache.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "$RUNNER_TEMP/stream-cache.log"; then exit 1; fi
       - name: Bake required tree resources from current source
         run: |
           set -euo pipefail
