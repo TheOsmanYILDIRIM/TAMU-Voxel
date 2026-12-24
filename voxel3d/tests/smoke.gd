@@ -658,6 +658,11 @@ func verify_sector_stream(game) -> void:
 	var preview: World=game.sector_preview
 	check(preview.generator.voxel_origin==Vector2i(S.SECTOR_VOXELS,0) and preview.generator.base_levels!=original_base,"neighbor uses distinct global terrain")
 	check(preview.viewer==null and preview.static_ready and not preview.pick_enabled,"neighbor reuses native static assets without a second viewer")
+	# Static-ready precedes atomic ecology publication in a cooperative build.
+	deadline=Time.get_ticks_msec()+120000
+	while preview.ecology.is_empty() and Time.get_ticks_msec()<deadline:
+		await process_frame
+		game.pump_sector_stream()
 	check(not preview.ecology.is_empty(),"neighbor inside gameplay circle materializes its native ecology before entry")
 	var next_runtime: Variant=preview.ecology.get("runtime")
 	var previous_runtime: Variant=game.mob_runtime
@@ -711,6 +716,11 @@ func verify_sector_stream(game) -> void:
 	check(is_instance_valid(game.sector_preview) and game.preview_sector==Vector2i.ZERO,"return terrain prepared asynchronously")
 	if is_instance_valid(game.sector_preview):
 		game.world.player_cell=destination; game.player.position=game.world.center(destination)
+		deadline=Time.get_ticks_msec()+120000
+		while game.sector_preview.ecology.is_empty() and Time.get_ticks_msec()<deadline:
+			await process_frame
+			game.pump_sector_stream()
+		check(not game.sector_preview.ecology.is_empty(),"return ecology published before entry")
 		check(game.try_cross_sector(Vector2i.LEFT),"return starts through same real terrain edge")
 		for frame: int in range(180):
 			if game.active_sector==Vector2i.ZERO: break

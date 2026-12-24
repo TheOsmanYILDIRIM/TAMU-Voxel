@@ -28,18 +28,25 @@ func run() -> void:
 	check(game.stream_pages.get(Vector2i.RIGHT)==target and target.visible and target.generator==generator and is_instance_valid(marker),"same native scene and resources reused")
 	check(game.stream_prepared_count==builds and game.stream_cache_hits==1,"no second generator build")
 	var twin := World.new()
+	twin.position=target.position
 	game.add_child(twin)
 	twin.setup(20261205,false,{},false,Vector2i.RIGHT,{},true)
 	twin.static_ready=true
 	var record: Dictionary={"removed":{},"edits":{},"placed":[]}
+	twin.player_cell=twin.cell_at(twin.to_local(game.player.global_position))
 	game.build_page_ecology(twin,record.duplicate(true),Vector2i.ZERO,{},null)
 	game.start_stream_ecology(target,record.duplicate(true),1)
 	check(game.stream_ecology_target==target and target.ecology.is_empty(),"budgeted setup suspends before publication")
 	game.prune_stream_pages(wanted)
-	check(game.stream_pages.get(Vector2i.RIGHT)==target,"incomplete ecology pinned during pruning")
-	game.advance_stream_ecology(1)
-	game.finish_stream_ecology()
-	check(game.stream_ecology_target==null and not target.ecology.is_empty(),"forced promotion finishes exactly once")
+	check(game.stream_warm_pages.get(Vector2i.RIGHT)==target and not target.visible,"incomplete ecology parks without publication")
+	game.request_sector_preview(Vector2i.RIGHT)
+	check(game.stream_pages.get(Vector2i.RIGHT)==target and game.stream_ecology_target==target,"warm return resumes exact pending setup")
+	var deadline := Time.get_ticks_msec()+120000
+	while game.stream_ecology_target==target and Time.get_ticks_msec()<deadline:
+		await process_frame
+		game.advance_stream_ecology()
+	check(game.stream_ecology_target==null,"cooperative setup reaches publication within deadline")
+	check(game.stream_ecology_target==null and not target.ecology.is_empty(),"cooperative build publishes exactly once")
 	check(ecology_records(twin)==ecology_records(target),"sliced and synchronous initial records match")
 	twin.free()
 	game.prune_stream_pages(wanted)

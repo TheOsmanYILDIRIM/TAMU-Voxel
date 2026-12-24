@@ -2094,6 +2094,7 @@ func evict_oldest_warm_page() -> bool:
 		target.pump_navigation(false)
 		if target.nav_index_job!=null or not target.nav_jobs.is_empty(): return false
 		var began := Time.get_ticks_usec()
+		if target==stream_ecology_target: cancel_stream_ecology()
 		save_page_ecology(target)
 		target.nav_peers.clear()
 		target.neighbors.clear()
@@ -2139,8 +2140,6 @@ func prune_stream_pages(wanted: Array[Vector2i]) -> void:
 		if wanted.has(page): continue
 		if retired>=1: break
 		var target: World=stream_pages[page]
-		# A live setup owns this page until publication or explicit cancellation.
-		if target==stream_ecology_target: continue
 		if is_instance_valid(target) and target.static_ready:
 			if stream_warm_pages.size()>=MAX_WARM_PAGES and not evict_oldest_warm_page(): break
 			stream_pages.erase(page)
@@ -2534,6 +2533,10 @@ func try_cross_sector(d: Vector2i) -> bool:
 	var adjacent: World=stream_pages.get(active_sector+d)
 	if not is_instance_valid(adjacent) or not adjacent.static_ready:
 		request_sector_preview(d)
+		return false
+	# A ready visual page is not yet a ready gameplay page. Normal pumping
+	# completes the destination before the real-time seam walk begins.
+	if region=="surface" and adjacent.ecology.is_empty():
 		return false
 	select_stream_preview(active_sector+d)
 	if not legal_sector_edge(d):
