@@ -742,10 +742,25 @@ func verify_sector_stream(game) -> void:
 		check(game.world.voxel_height(point)==diagonal.voxel_height(point-Vector2i.ONE*S.SECTOR_VOXELS),"diagonal terrain support uses native neighbor sample")
 		for target: World in game.stream_pages.values():
 			check(target.viewer==null and not target.pick_enabled,"neighbor pages have no independent viewer")
+	if corner_ready:
+		var cached_world: World=game.stream_pages[Vector2i.ONE]
+		var cached_generator: Variant=cached_world.generator
+		var old_builds: int=game.stream_prepared_count
+		var old_hits: int=game.stream_cache_hits
+		var wanted: Array[Vector2i]=[]
+		for key: Vector2i in game.stream_pages:
+			if key!=Vector2i.ONE: wanted.append(key)
+		game.prune_stream_pages(wanted)
+		check(not game.stream_pages.has(Vector2i.ONE) and game.stream_warm_pages.get(Vector2i.ONE)==cached_world and not cached_world.visible,"distant page parked hidden, not destroyed")
+		game.request_sector_preview(Vector2i.ONE)
+		check(game.stream_pages.get(Vector2i.ONE)==cached_world and cached_world.generator==cached_generator and cached_world.visible and game.stream_cache_hits==old_hits+1 and game.stream_prepared_count==old_builds,"warm return reuses exact scene and generator without cold build")
+		check(game.stream_warm_pages.size()<=game.MAX_WARM_PAGES,"warm cache bounded")
 	game.world.player_cell=Vector2i(-39,-39); game.player.position=game.world.center(game.world.player_cell)
-	await process_frame
-	game.pump_sector_stream()
-	check(not game.stream_pages.has(Vector2i.ONE),"distant visual page is evicted by player-centered radius")
+	for i: int in range(game.MAX_STREAM_PREVIEWS+5):
+		await process_frame
+		game.pump_sector_stream()
+		if not game.stream_pages.has(Vector2i.ONE): break
+	check(not game.stream_pages.has(Vector2i.ONE),"distant visual page leaves active set")
 	print("TAMU_STREAM_PROFILE ",JSON.stringify({"slice_peak_usec":game.preview_peak_slice_usec,"stage_peak_usec":game.preview_stage_peaks,"stage_total_usec":game.preview_stage_total,"stage_calls":game.preview_stage_calls,"pump_peak_usec":game.stream_peak_pump_usec,"publish_peak_usec":game.stream_peak_publish_usec,"ecology_peak_usec":game.stream_peak_ecology_usec,"prune_peak_usec":game.stream_peak_prune_usec,"pages":game.stream_prepared_count}))
 	check(game.window_peak_decisions<=4 and game.window_peak_paths<=1 and game.window_peak_poses<=16,"global scheduler budget stays fixed")
 

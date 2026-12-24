@@ -81,8 +81,11 @@ func snapshot(game: Node3D,elapsed_ms: float) -> void:
 	var actors := 0; var trees := 0; var batches := 0; var plants := 0
 	var jobs := 0; var pending := 0; var ai_usec := 0; var pose_usec := 0
 	var nav_last := 0; var nav_index := 0; var page_count := 0
+	var native_stats: Array=[]
 	for target: Variant in pages(game):
 		page_count+=1
+		if is_instance_valid(target.terrain) and target.terrain.has_method("get_statistics"):
+			native_stats.append({"page":str(target.sector),"stats":target.terrain.call("get_statistics")})
 		trees+=int(target.tree_impostor_total); batches+=target.tree_batches.size()
 		if is_instance_valid(target.vegetation): plants+=int(target.vegetation.plant_count)
 		jobs+=target.nav_jobs.size(); pending+=target.nav_pending.size()
@@ -91,7 +94,7 @@ func snapshot(game: Node3D,elapsed_ms: float) -> void:
 		if runtime!=null:
 			var m: Dictionary=runtime.metrics()
 			actors+=int(m["actors"]); ai_usec+=int(m["ai_usec"]); pose_usec+=int(m["pose_usec"])
-	snapshots.append({"elapsed_ms":elapsed_ms,"process_ms":Performance.get_monitor(Performance.TIME_PROCESS)*1000.0,"physics_ms":Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)*1000.0,"draw_calls":monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),"primitives":monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),"objects":monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),"static_bytes":Performance.get_monitor(Performance.MEMORY_STATIC),"video_bytes":monitor(Performance.RENDER_VIDEO_MEM_USED),"texture_bytes":monitor(Performance.RENDER_TEXTURE_MEM_USED),"pages":page_count,"trees":trees,"tree_batches":batches,"plants":plants,"actors":actors,"nav_jobs":jobs,"nav_pending":pending,"nav_last_us":nav_last,"nav_index_us":nav_index,"ai_last_tick_us":ai_usec,"pose_last_frame_us":pose_usec,"paths_this_tick":game.window_paths,"decisions_this_tick":game.window_decisions,"poses_this_frame":game.window_poses,"stream_peak_us":game.stream_peak_pump_usec,"movement_m":game.player.global_position.distance_to(initial_position),"sector":str(game.active_sector),"position":str(game.player.global_position)})
+	snapshots.append({"elapsed_ms":elapsed_ms,"process_ms":Performance.get_monitor(Performance.TIME_PROCESS)*1000.0,"physics_ms":Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)*1000.0,"draw_calls":monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),"primitives":monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),"objects":monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),"static_bytes":Performance.get_monitor(Performance.MEMORY_STATIC),"video_bytes":monitor(Performance.RENDER_VIDEO_MEM_USED),"texture_bytes":monitor(Performance.RENDER_TEXTURE_MEM_USED),"pages":page_count,"trees":trees,"tree_batches":batches,"plants":plants,"actors":actors,"nav_jobs":jobs,"nav_pending":pending,"nav_last_us":nav_last,"nav_index_us":nav_index,"ai_last_tick_us":ai_usec,"pose_last_frame_us":pose_usec,"paths_this_tick":game.window_paths,"decisions_this_tick":game.window_decisions,"poses_this_frame":game.window_poses,"stream_peak_us":game.stream_peak_pump_usec,"stream_cache_hits":game.stream_cache_hits,"stream_cache_misses":game.stream_cache_misses,"warm_pages":game.stream_warm_pages.size(),"stream_cache_evictions":game.stream_cache_evictions,"native_terrain":native_stats,"movement_m":game.player.global_position.distance_to(initial_position),"sector":str(game.active_sector),"position":str(game.player.global_position)})
 func percentile(values: Array[float],fraction: float) -> float:
 	return values[clampi(ceili(float(values.size())*fraction)-1,0,values.size()-1)] if not values.is_empty() else 0.0
 func finish_stage() -> void:
@@ -136,6 +139,8 @@ func stop(game: Node3D,completed: bool=false) -> void:
 	report["completed"]=completed
 	report["stages"]=stages.duplicate(true)
 	report["ended"]=Time.get_datetime_string_from_system()
+	report["stream_events"]=game.stream_events.duplicate(true)
+	report["stream_summary"]={"hits":game.stream_cache_hits,"misses":game.stream_cache_misses,"parks":game.stream_cache_parks,"evictions":game.stream_cache_evictions,"warm_peak":game.stream_cache_peak,"reuse_peak_us":game.stream_cache_peak_reuse_usec,"provider_peak_us":game.stream_ecology_provider_peak.duplicate(),"static_stage_peak_us":game.preview_stage_peaks.duplicate(),"ecology_peak_us":game.stream_peak_ecology_usec,"prune_peak_us":game.stream_peak_prune_usec}
 	write(OUTPUT)
 	if OS.get_name()=="Android":
 		var dir := OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)

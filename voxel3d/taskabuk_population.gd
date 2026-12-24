@@ -33,8 +33,7 @@ func setup(target: World,consumed: Dictionary,protected: Vector2i,seed_value: in
 	if id.is_empty() or removed.has(id) or world.cave: return
 	for radius: int in range(5,S.NAV_HALF*2):
 		for z: int in range(-radius,radius+1):
-			for x: int in range(-radius,radius+1):
-				if maxi(absi(x),absi(z))!=radius: continue
+			for x: int in (range(-radius,radius+1) if absi(z)==radius else [-radius,radius]):
 				var p := protected+Vector2i(x,z)
 				if not world.inside(p) or not flat(p) or not site_ok(p): continue
 				if not C.VISUAL_REVIEW_FREE_SPAWN and not food_at(p): continue

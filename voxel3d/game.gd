@@ -144,6 +144,17 @@ var window_peak_decisions := 0
 var window_peak_paths := 0
 var window_peak_poses := 0
 var stream_pages: Dictionary={}
+# Completed pages leave the visible set but retain their scene and ecology.
+const MAX_WARM_PAGES := 3
+var stream_warm_pages: Dictionary={}
+var stream_cache_hits := 0
+var stream_cache_misses := 0
+var stream_cache_parks := 0
+var stream_cache_evictions := 0
+var stream_cache_peak := 0
+var stream_cache_peak_reuse_usec := 0
+var stream_ecology_provider_peak: Dictionary={}
+var stream_events: Array=[]
 var preview_build_page: World
 var stream_peak_pages := 0
 var preview_sector := Vector2i.ZERO
@@ -281,6 +292,12 @@ func select_stream_preview(page: Vector2i) -> void:
 	sync_stream_neighbors()
 
 func discard_preview(keep: World=null,retain: bool=false,next_page: Vector2i=Vector2i.ZERO,preserve: bool=true) -> void:
+	if not retain:
+		for cached: World in stream_warm_pages.values():
+			if is_instance_valid(cached):
+				if preserve: save_page_ecology(cached)
+				cached.free()
+		stream_warm_pages.clear()
 	if is_instance_valid(world):
 		world.neighbor=null
 		world.neighbor_direction=Vector2i.ZERO
@@ -473,6 +490,10 @@ func switch_region(next: String, spawn: Vector2i,preserve_population: bool=true,
 			var cached: World=stream_pages[key]
 			var rel := key-active_sector
 			cached.position=Vector3(rel.x,0,rel.y)*S.SECTOR_METRES
+		for key: Vector2i in stream_warm_pages:
+			var parked: World=stream_warm_pages[key]
+			var rel := key-active_sector
+			parked.position=Vector3(rel.x,0,rel.y)*S.SECTOR_METRES
 		select_stream_preview(old_page)
 		stream_peak_pages=maxi(stream_peak_pages,stream_pages.size())
 	camera_follow()
@@ -499,7 +520,11 @@ func create_page_prey_groups(target: World,page_record: Dictionary,spawn: Vector
 			provider.name=str(entry["provider_name"]) if index==0 else "%s_%d"%[entry["provider_name"],index]
 			target.add_child(provider)
 			var anchor := spawn if index==0 else spawn+Vector2i(22 if spawn.x<0 else -22,0)
+			var provider_start := Time.get_ticks_usec()
 			provider.setup(target,page_record["removed"],anchor,target.sector_seed+int(entry["seed_offset"])+index*1009,index,saved_actors)
+			var provider_us := Time.get_ticks_usec()-provider_start
+			stream_ecology_provider_peak[species]=maxi(int(stream_ecology_provider_peak.get(species,0)),provider_us)
+			if target!=world and provider_us>=2000: stream_event("ecology_provider",target.sector,provider_us,species)
 			groups.append(provider)
 	return groups
 
@@ -1933,16 +1958,78 @@ func desired_stream_pages() -> Array[Vector2i]:
 		wanted.append(page)
 	return wanted
 
+func stream_event(kind: String,page: Vector2i,cost_us: int=0,detail: String="") -> void:
+	if stream_events.size()>=256: stream_events.pop_front()
+	stream_events.append({"ticks_ms":Time.get_ticks_msec(),"kind":kind,"page":str(page),"us":cost_us,"detail":detail,"visible_pages":stream_pages.size(),"warm_pages":stream_warm_pages.size()})
+
+func evict_oldest_warm_page() -> bool:
+	if stream_warm_pages.is_empty(): return true
+	var key: Vector2i=stream_warm_pages.keys()[0]
+	var target: World=stream_warm_pages[key]
+	if is_instance_valid(target):
+		target.nav_pending.clear()
+		if target.nav_index_job!=null: target.nav_index_job.cancel()
+		for row: Dictionary in target.nav_jobs.values(): row.job.cancel()
+		target.pump_navigation(false)
+		if target.nav_index_job!=null or not target.nav_jobs.is_empty(): return false
+		var began := Time.get_ticks_usec()
+		save_page_ecology(target)
+		target.nav_peers.clear()
+		target.neighbors.clear()
+		target.queue_free()
+		stream_event("evict",key,Time.get_ticks_usec()-began)
+	stream_warm_pages.erase(key)
+	stream_cache_evictions+=1
+	return true
+
+func park_stream_page(page: Vector2i,target: World) -> void:
+	var began := Time.get_ticks_usec()
+	target.hide()
+	target.neighbors.clear()
+	target.neighbor=null
+	stream_warm_pages[page]=target
+	stream_cache_parks+=1
+	stream_cache_peak=maxi(stream_cache_peak,stream_warm_pages.size())
+	stream_event("park",page,Time.get_ticks_usec()-began)
+
+func reuse_stream_page(page: Vector2i) -> bool:
+	if not stream_warm_pages.has(page) or stream_pages.size()>=MAX_STREAM_PREVIEWS: return false
+	var began := Time.get_ticks_usec()
+	var target: World=stream_warm_pages[page]
+	stream_warm_pages.erase(page)
+	if not is_instance_valid(target): return false
+	var rel := page-active_sector
+	target.position=Vector3(rel.x,0,rel.y)*S.SECTOR_METRES
+	target.terrain.max_view_distance=world.terrain.max_view_distance
+	target.show()
+	stream_pages[page]=target
+	stream_cache_hits+=1
+	stream_peak_pages=maxi(stream_peak_pages,stream_pages.size())
+	var cost := Time.get_ticks_usec()-began
+	stream_cache_peak_reuse_usec=maxi(stream_cache_peak_reuse_usec,cost)
+	stream_event("cache_hit",page,cost)
+	return true
+
 func prune_stream_pages(wanted: Array[Vector2i]) -> void:
+	for page: Vector2i in wanted:
+		if not stream_pages.has(page): reuse_stream_page(page)
+	var retired := 0
 	for page: Vector2i in stream_pages.keys():
 		if wanted.has(page): continue
+		if retired>=1: break
 		var target: World=stream_pages[page]
-		if target==preview_build_page: reset_preview_builder()
-		if target==sector_preview: sector_preview=null
-		stream_pages.erase(page)
-		if is_instance_valid(target):
-			save_page_ecology(target)
-			target.free()
+		if is_instance_valid(target) and target.static_ready:
+			if stream_warm_pages.size()>=MAX_WARM_PAGES and not evict_oldest_warm_page(): break
+			stream_pages.erase(page)
+			if target==sector_preview: sector_preview=null
+			park_stream_page(page,target)
+		else:
+			if target==preview_build_page: reset_preview_builder()
+			if target==sector_preview: sector_preview=null
+			stream_pages.erase(page)
+			if is_instance_valid(target): target.queue_free()
+			stream_event("discard_incomplete",page)
+		retired+=1
 	sync_stream_neighbors()
 
 func request_sector_preview(d: Vector2i) -> void:
@@ -1951,7 +2038,12 @@ func request_sector_preview(d: Vector2i) -> void:
 	if stream_pages.has(destination):
 		select_stream_preview(destination)
 		return
+	if reuse_stream_page(destination):
+		select_stream_preview(destination)
+		return
 	if stream_worker!=null or is_instance_valid(preview_build_page) or stream_pages.size()>=MAX_STREAM_PREVIEWS: return
+	stream_cache_misses+=1
+	stream_event("cold_request",destination)
 	var record := page_state(region,destination)
 	var delta: Dictionary=record["edits"].duplicate(true)
 	stream_worker=Thread.new()
@@ -2001,9 +2093,12 @@ func pump_sector_stream() -> void:
 				stream_prepared_count+=1
 				stream_peak_pages=maxi(stream_peak_pages,stream_pages.size())
 				stream_peak_publish_usec=maxi(stream_peak_publish_usec,Time.get_ticks_usec()-publish_start)
+				stream_event("cold_publish",stream_worker_sector,Time.get_ticks_usec()-publish_start)
 	if is_instance_valid(preview_build_page):
 		advance_preview_static()
-		if preview_build_page.static_ready: reset_preview_builder()
+		if preview_build_page.static_ready:
+			stream_event("static_ready",preview_build_page.sector)
+			reset_preview_builder()
 	if not wanted.is_empty():
 		select_stream_preview(wanted[0])
 		for page: Vector2i in wanted:
@@ -2032,11 +2127,12 @@ func update_window_membership() -> void:
 			var dormant: Dictionary=record.get("mob_state",{}).get("actors",{}).duplicate(true)
 			var saved: Variant=dormant if record.has("mob_state") else null
 			target.player_cell=target.cell_at(target.to_local(player.global_position))
+			var began := Time.get_ticks_usec()
 			build_page_ecology(target,record,Vector2i.ZERO,dormant,saved)
+			stream_event("ecology_build",page,Time.get_ticks_usec()-began)
 			changed=true
-		elif distance>MobConfig.SIM_FAR*MobConfig.SIM_FAR and not target.ecology.is_empty() and not changed:
-			suspend_page_ecology(target)
-			changed=true
+		# Keep ecology resident while this page is cached. window_pages()
+		# excludes out-of-radius pages from simulation and animation updates.
 
 func window_pages() -> Array[World]:
 	var pages: Array[World]=[world]
@@ -2052,6 +2148,8 @@ func simulate_window(delta: float) -> void:
 	# Include static/cancelled workers until they actually finish.
 	for target: World in stream_pages.values():
 		if not peers.has(target): peers.append(target)
+	for target: World in stream_warm_pages.values():
+		if is_instance_valid(target) and not peers.has(target): peers.append(target)
 	for target: World in peers:
 		target.nav_peers=peers
 		# Reap completed workers from static pages without launching new jobs.
@@ -2504,6 +2602,7 @@ func capture_mob_state() -> Dictionary:
 func snapshot() -> Dictionary:
 	if not legacy_generation:
 		for target: World in stream_pages.values(): save_page_ecology(target)
+		for target: World in stream_warm_pages.values(): save_page_ecology(target)
 	var result := {"format":"tamu-voxel-v3" if legacy_generation else "tamu-voxel-v4","seed":SEED,"region":region,"cell":[world.player_cell.x,world.player_cell.y],"return":[surface_return.x,surface_return.y],"regions":regions.duplicate(true),"inventory":inventory.snapshot_all(),"quests":quests.snapshot_all(),"clock":clock.to_save(),"needs":needs.to_save(),"hp":hp,"xp":xp,"points":stat_points,"strength":strength,"serial":serial}
 	if not legacy_generation:
 		result["appearance"]=character_appearance.duplicate(true)
