@@ -45,19 +45,28 @@ jobs:
           bash voxel3d/install_voxel.sh
           timeout 100 godot --headless --editor --path . --import 2>&1 | tee "$RUNNER_TEMP/terrain-results/import.log"
           if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed loading resource' "$RUNNER_TEMP/terrain-results/import.log"; then exit 1; fi
+      - name: Pack and verify exact tree meshes before comparison
+        run: |
+          set -euo pipefail
+          timeout 180 godot --headless --path . -s res://voxel3d/tests/bake_tree_source.gd 2>&1 | tee "$RUNNER_TEMP/terrain-results/tree-source-pack.log"
+          grep -F 'TREE_SOURCE_PACK_FAILURES=0' "$RUNNER_TEMP/terrain-results/tree-source-pack.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "$RUNNER_TEMP/terrain-results/tree-source-pack.log"; then exit 1; fi
+          mv voxel3d/baked/tree-source "$RUNNER_TEMP/tree-source"
       - name: Paired 65 second full gameplay combat runs
         env:
           MODES: before after before after
         run: |
           set -euo pipefail
-          export BASELINE_REF=227533b4b373d24352a6ae06e1c51d77d75536ac
-          files=(voxel3d/game.gd voxel3d/world.gd voxel3d/mob_runtime.gd voxel3d/terrain.gdshader voxel3d/vegetation.gdshader voxel3d/tests/mob_runtime_test.gd voxel3d/woodland_deer_population.gd voxel3d/kabuk_sirti_population.gd voxel3d/taskabuk_population.gd voxel3d/yosun_gezgincigi_population.gd voxel3d/tests/stream_cache_test.gd voxel3d/tests/smoke.gd)
+          export BASELINE_REF=c0f7468bcaafd540615c2134db1304f1af02ed31
+          files=(voxel3d/game.gd voxel3d/world.gd voxel3d/mob_runtime.gd voxel3d/terrain.gdshader voxel3d/vegetation.gdshader voxel3d/tests/mob_runtime_test.gd voxel3d/woodland_deer_population.gd voxel3d/kabuk_sirti_population.gd voxel3d/taskabuk_population.gd voxel3d/yosun_gezgincigi_population.gd voxel3d/tests/stream_cache_test.gd voxel3d/tests/smoke.gd voxel3d/hybrid_oak.gd)
           i=0
           for mode in $MODES; do
             i=$((i+1))
             export HISTORY_MODE="$mode"
             if [ "$mode" = before ]; then export HISTORY_REF="$BASELINE_REF"; else export HISTORY_REF="$GITHUB_SHA"; fi
             git checkout "$HISTORY_REF" -- "${files[@]}"
+            rm -rf voxel3d/baked/tree-source
+            if [ "$mode" = after ]; then mkdir -p voxel3d/baked; cp -a "$RUNNER_TEMP/tree-source" voxel3d/baked/; fi
             python .github/performance/stage_history.py
             timeout 100 godot --headless --editor --path . --import 2>&1 | tee "$RUNNER_TEMP/terrain-results/${i}-$mode-import.log"
             if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed loading resource' "$RUNNER_TEMP/terrain-results/${i}-$mode-import.log"; then exit 1; fi

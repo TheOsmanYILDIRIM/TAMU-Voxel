@@ -105,8 +105,41 @@ static func bounds(family: String) -> AABB:
 				box=box.expand(godot_axis(point))
 	return box
 
+const PACKED_TREE_DIR := "res://voxel3d/baked/tree-source/"
+static var packed_source_hits := 0
+static var generated_source_hits := 0
+
+static func packed_parts(family: String) -> Array[ArrayMesh]:
+	var path := PACKED_TREE_DIR+family+".res"
+	if not ResourceLoader.exists(path): return []
+	var library := ResourceLoader.load(path,"MeshLibrary",ResourceLoader.CACHE_MODE_IGNORE) as MeshLibrary
+	if library==null or not library.has_item(0) or not library.has_item(1): return []
+	var wood := library.get_item_mesh(0) as ArrayMesh
+	var foliage := library.get_item_mesh(1) as ArrayMesh
+	if wood==null or foliage==null or wood.get_surface_count()!=1 or foliage.get_surface_count()!=1: return []
+	# Generated files contain geometry only. Always use current source materials.
+	init_materials()
+	var species := "willow" if family.begins_with("willow_") else ("birch" if family.begins_with("birch_") else "")
+	wood.surface_set_material(0,bark_material if species.is_empty() else species_materials[species]["bark"])
+	foliage.surface_set_material(0,(pine_leaf_material if family.begins_with("pine_") else leaf_material) if species.is_empty() else species_materials[species]["leaf"])
+	return [wood,foliage]
+
 static func source(family: String) -> Dictionary:
 	if cache.has(family): return cache[family]
+	var parts := packed_parts(family)
+	if parts.is_empty():
+		parts=generate_parts(family)
+		generated_source_hits+=1
+	else:
+		packed_source_hits+=1
+	var full := ArrayMesh.new()
+	for part: ArrayMesh in parts:
+		full.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,part.surface_get_arrays(0))
+		full.surface_set_material(full.get_surface_count()-1,part.surface_get_material(0))
+	cache[family] = {"wood":parts[0],"foliage":parts[1],"full":full}
+	return cache[family]
+
+static func generate_parts(family: String) -> Array[ArrayMesh]:
 	init_materials()
 	var data := read_source(family)
 	var cells: Dictionary = {}
@@ -135,12 +168,7 @@ static func source(family: String) -> Dictionary:
 			add_quad(leaf_tool, points, u.cross(axis), uv)
 	leaf_tool.index()
 	var foliage := leaf_tool.commit()
-	var full := ArrayMesh.new()
-	for part: ArrayMesh in [wood, foliage]:
-		full.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,part.surface_get_arrays(0))
-		full.surface_set_material(full.get_surface_count()-1,part.surface_get_material(0))
-	cache[family] = {"wood":wood,"foliage":foliage,"full":full}
-	return cache[family]
+	return [wood,foliage]
 
 # Shared mesher: standing and trimmed fallen cells have identical UVs/materials.
 static func build_wood(family: String, cells: Dictionary) -> ArrayMesh:
