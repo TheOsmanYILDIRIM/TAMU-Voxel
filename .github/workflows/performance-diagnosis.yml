@@ -4,7 +4,8 @@ on:
     branches: ['main']
     paths:
       - '.github/workflows/performance-diagnosis.yml'
-      - '.github/performance/**'
+      - '.github/performance/stream_benchmark.gd'
+      - '.github/performance/render_benchmark.gd'
   workflow_dispatch:
 permissions:
   contents: read

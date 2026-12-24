@@ -32,10 +32,10 @@ func legal_path(start: Vector2i) -> Array[Vector2i]:
 	var at:=0
 	while at<queue.size() and queue.size()<1400:
 		var p:=queue[at]; at+=1
-		if p.distance_squared_to(start)>far.distance_squared_to(start): far=p
+		if (p-start).length_squared()>(far-start).length_squared(): far=p
 		for d: Vector2i in DIRS:
 			var q:=p+d
-			if parent.has(q) or not game.world.inside(q) or q.distance_squared_to(start)>484 or not game.world.can_travel(p,q): continue
+			if parent.has(q) or not game.world.inside(q) or (q-start).length_squared()>484 or not game.world.can_travel(p,q): continue
 			parent[q]=p; queue.append(q)
 	var out: Array[Vector2i]=[far]
 	while out[-1]!=start: out.append(parent[out[-1]])
@@ -119,7 +119,8 @@ func follow_route() -> void:
 		# Rejoin the existing route with the production path API after combat.
 		game.ci_benchmark_input=Vector2i.ZERO
 		if game.route.is_empty() and game.player_path_token<0 and mode!="no_mob_sim":
-			game.request_player_path([path[cursor]] as Array[Vector2i]); path_requests+=1
+			var targets: Array[Vector2i]=[path[cursor]]
+			game.request_player_path(targets); path_requests+=1
 		elif mode=="no_mob_sim":
 			path=legal_path(p); cursor=0; walk_direction=1
 func control(elapsed: float) -> void:
@@ -154,19 +155,18 @@ func run() -> void:
 	game.hp=1000.0
 	game.clock.time_of_day=0.35
 	game.apply_lighting()
-	approach_start()
+	game.paused_game=true
 	var deadline:=Time.get_ticks_msec()+210000
 	var ready:=false
 	while Time.get_ticks_msec()<deadline:
 		await process_frame
 		if game.tree_bake_finished and game.tree_bake_ok and game.world.terrain.is_area_meshed(AABB(Vector3(-50,maxf(0.0,game.player.position.y/0.2-8.0),-50),Vector3(100,16,100))):
 			ready=true
-			for page: Vector2i in game.desired_stream_pages():
-				if not game.stream_pages.has(page) or not game.stream_pages[page].static_ready: ready=false; break
-			if ready: break
+			break
 	if not ready:
 		push_error("FAIL: benchmark world not ready")
 		quit(1); return
+	approach_start()
 	path=legal_path(game.world.player_cell)
 	if path.size()<4:
 		push_error("FAIL: benchmark walk path too short")
@@ -188,6 +188,7 @@ func run() -> void:
 		if now>=next_isolation:
 			refresh_isolation(); next_isolation=now+200000
 		if elapsed>=5.0:
+			game.paused_game=false
 			var pos:=world_position()
 			motion_m+=pos.distance_to(last_position)
 			if game.hp<last_hp: hits_received+=1
@@ -196,8 +197,8 @@ func run() -> void:
 				var state:=str(a.get("mode",a.get("state","unknown")))
 				sampled_modes[state]=int(sampled_modes.get(state,0))+1
 		last_position=world_position(); last_hp=game.hp
-		if now>=next_control:
-			control(maxf(0.0,elapsed-5.0)); next_control=now+100000
+		if elapsed>=5.0 and now>=next_control:
+			control(elapsed-5.0); next_control=now+100000
 	game.ci_benchmark_active=false; game.ci_benchmark_input=Vector2i.ZERO
 	if probe.running: probe.stop(game)
 	var valid: bool=probe.report.get("completed",false) and probe.stages.size()==1

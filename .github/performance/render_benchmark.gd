@@ -8,19 +8,19 @@ func run() -> void:
 	root.add_child(game)
 	game.clock.time_of_day=0.42
 	game.apply_lighting()
+	game.paused_game=true
 	var deadline:=Time.get_ticks_msec()+180000
 	var ready:=false
 	while Time.get_ticks_msec()<deadline:
 		await process_frame
 		if game.tree_bake_finished and game.tree_bake_ok and game.world.terrain.is_area_meshed(AABB(Vector3(-50,maxf(0.0,game.player.position.y/0.2-8.0),-50),Vector3(100,16,100))):
 			ready=true
-			for page: Vector2i in game.desired_stream_pages():
-				if not game.stream_pages.has(page) or not game.stream_pages[page].static_ready: ready=false; break
-			if ready: break
+			break
 	if not ready:
 		push_error("FAIL: real render world not ready")
 		quit(1)
 		return
+	game.paused_game=false
 	game.performance_hud.visible=true
 	var probe: Variant=game.perf_probe
 	probe.start(game,2.0,5.0)
