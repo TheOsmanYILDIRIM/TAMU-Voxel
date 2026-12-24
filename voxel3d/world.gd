@@ -117,6 +117,11 @@ func setup(seed_number: int, is_cave: bool, delta: Dictionary, legacy: bool = fa
 	else:
 		generator = Generator.new()
 		generator.configure(seed_number, cave, heights, legacy,page)
+	# Build the same immutable facts for the initial local page as for workers.
+	if not cave and not generator.legacy and heights.is_empty() and ecology_flat_facts.is_empty():
+		var facts:=prepare_ecology_facts(generator)
+		ecology_flat_facts=facts["flat"]
+		ecology_dry_facts=facts["dry"]
 	# All terrain blocks are opaque cubes. Store the stable material ID in COLOR,
 	# so the native C++ mesher can merge equal coplanar faces and build colliders.
 	grass_material = ShaderMaterial.new()
@@ -340,6 +345,8 @@ func voxel_height(p: Vector2i) -> int:
 		var target: Node3D=neighbors.get(direction)
 		if is_instance_valid(target): return int(target.voxel_height(p-direction*S.SECTOR_VOXELS))
 		p=Vector2i(clampi(p.x,-S.VOXEL_HALF,S.VOXEL_HALF-1),clampi(p.y,-S.VOXEL_HALF,S.VOXEL_HALF-1))
+	if not generator.legacy and heights.is_empty() and S.valid_voxel(p):
+		return clampi(int(generator.base_levels[generator.index_of(p)]),1,generator.height_limit())
 	return sample_height(generator,heights,p)
 
 func height_at(p: Vector2i) -> int:
@@ -384,8 +391,8 @@ func id_at(p: Vector2i) -> int:
 	return (p.y+LIMIT)*(LIMIT*2)+p.x+LIMIT
 
 func dry(p: Vector2i) -> bool:
-	if not ecology_setup_active: return uncached_dry(p)
 	if ecology_facts_valid(p): return bool(ecology_dry_facts[ecology_fact_index(p)])
+	if not ecology_setup_active: return uncached_dry(p)
 	if ecology_dry_cache.has(p): return bool(ecology_dry_cache[p])
 	var ok:=uncached_dry(p)
 	ecology_dry_cache[p]=ok
@@ -847,8 +854,8 @@ func remove_object(id: String) -> void:
 	if blocks_navigation: rebuild_navigation()
 
 func flat_patch(p: Vector2i) -> bool:
-	if not ecology_setup_active: return uncached_flat_patch(p)
 	if ecology_facts_valid(p): return bool(ecology_flat_facts[ecology_fact_index(p)])
+	if not ecology_setup_active: return uncached_flat_patch(p)
 	if ecology_flat_cache.has(p): return bool(ecology_flat_cache[p])
 	var ok:=uncached_flat_patch(p)
 	ecology_flat_cache[p]=ok

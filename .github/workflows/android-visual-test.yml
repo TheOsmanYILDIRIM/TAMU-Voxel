@@ -156,6 +156,14 @@ jobs:
           timeout 120 godot --headless --path . -s res://voxel3d/tests/production_performance_parity.gd 2>&1 | tee "$RUNNER_TEMP/production-perf-parity.log"
           grep -F 'TAMU_PRODUCTION_PERF_PARITY' "$RUNNER_TEMP/production-perf-parity.log" | grep -F 'failures=0'
           if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "$RUNNER_TEMP/production-perf-parity.log"; then exit 1; fi
+      - name: Live height and terrain facts parity
+        run: |
+          set -euo pipefail
+          timeout 120 godot --headless --path . -s res://voxel3d/tests/production_height_parity.gd 2>&1 | tee "$RUNNER_TEMP/production-height.log"
+          grep -F 'TAMU_PRODUCTION_HEIGHT_PARITY checked=819200 failures=0' "$RUNNER_TEMP/production-height.log"
+          timeout 120 godot --headless --path . -s res://voxel3d/tests/production_facts_parity.gd 2>&1 | tee "$RUNNER_TEMP/production-facts.log"
+          grep -F 'TAMU_PRODUCTION_FACTS_PARITY checked=76800 failures=0' "$RUNNER_TEMP/production-facts.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "$RUNNER_TEMP"/production-{height,facts}.log; then exit 1; fi
       - name: Performance probe lifecycle smoke
         run: |
           set -euo pipefail
