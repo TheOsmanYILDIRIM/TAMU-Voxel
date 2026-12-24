@@ -11,6 +11,7 @@ uniform sampler2D ore_mask : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D snow_detail : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D ice_detail : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool terrain_v4=false;
+uniform bool diagnostic_simple=false;
 uniform float grass_detail_strength : hint_range(0.0,1.0)=0.0;
 uniform float grass_tile_metres : hint_range(0.5,8.0)=2.0;
 varying vec3 world_pos;
@@ -33,9 +34,12 @@ void vertex() {
 	terrain_id=floor(COLOR.r*255.0+0.5);
 }
 void fragment() {
-	float broad=soft_noise(world_pos.xz*0.64);
-	float grain=soft_noise(world_pos.xz*5.2+world_pos.y*1.9);
-	float variation=0.87+0.16*broad+0.045*(grain-0.5);
+	float variation=1.0;
+	if (!diagnostic_simple) {
+		float broad=soft_noise(world_pos.xz*0.64);
+		float grain=soft_noise(world_pos.xz*5.2+world_pos.y*1.9);
+		variation=0.87+0.16*broad+0.045*(grain-0.5);
+	}
 	float top=clamp(world_normal.y,0.0,1.0);
 	// Voxel palette is authored in sRGB; diffuse output uses the renderer color space.
 	vec3 authored=vec3(105.0,115.0,68.0)/255.0;
@@ -73,10 +77,10 @@ void fragment() {
 	else if(n.z>0.9) uv=world_pos.xy;
 	float detail=128.0/255.0;
 	float strength=0.0;
-	if (grass_detail_strength>0.0 && grass_top) {
+	if (!diagnostic_simple && grass_detail_strength>0.0 && grass_top) {
 		detail=texture(grass_detail,world_pos.xz/grass_tile_metres).r;
 		strength=grass_detail_strength;
-	} else if (terrain_v4) {
+	} else if (!diagnostic_simple && terrain_v4) {
 		if (terrain_id==1.0 || terrain_id==2.0 || terrain_id==6.0 || terrain_id==7.0 || terrain_id==8.0) {
 			detail=texture(soil_detail,uv/1.2).r;
 			strength=0.95;

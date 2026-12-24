@@ -1,5 +1,7 @@
 extends Node3D
 const World = preload("res://voxel3d/world.gd")
+const PerfProbe = preload("res://voxel3d/performance_probe.gd")
+var perf_probe := PerfProbe.new()
 const VoxelTrees = preload("res://voxel3d/voxel_trees.gd")
 const CharacterVisual = preload("res://voxel3d/character.gd")
 const AmbientDirector = preload("res://voxel3d/o01_ambient_director.gd")
@@ -792,6 +794,12 @@ func update_camera(pose: Vector3, delta: float) -> void:
 	camera.position = camera_focus+region_camera_offset()
 
 func render_motion(delta: float, fraction: float) -> void:
+	var started := perf_probe.begin()
+	_render_motion_impl(delta,fraction)
+	perf_probe.end("render_total",started)
+
+func _render_motion_impl(delta: float, fraction: float) -> void:
+	var player_started := perf_probe.begin()
 	var alpha := clampf(fraction,0.0,1.0)
 	var pose := motion_previous.lerp(player.position,alpha)
 	visual_height = smooth_ground_height(visual_height,pose,delta)
@@ -822,6 +830,8 @@ func render_motion(delta: float, fraction: float) -> void:
 		update_ambient_visual(pose,delta,busy,afloat,moving,water)
 	elif is_instance_valid(player_character) and death and not paused_game:
 		update_player_death_visual(delta)
+	perf_probe.end("player_animation",player_started)
+	var mob_started := perf_probe.begin()
 	var render_budget := {"poses":MobConfig.POSES_PER_FRAME}
 	if mob_runtime!=null and not paused_game and not death:
 		mob_runtime.shared_budget=render_budget
@@ -833,7 +843,7 @@ func render_motion(delta: float, fraction: float) -> void:
 		enemy_pose.y = enemy_visual_height
 		enemy_visual.position = enemy_pose-enemy.position
 	if mob_runtime!=null:
-		mob_runtime.render(delta,alpha,paused_game or death)
+		if not perf_probe.is_mode("no_mob_poses"): mob_runtime.render(delta,alpha,paused_game or death)
 		mob_runtime.shared_budget={}
 	if not paused_game and not death:
 		for target: World in window_pages():
@@ -842,21 +852,26 @@ func render_motion(delta: float, fraction: float) -> void:
 			var runtime: MobRuntime=target.ecology["runtime"]
 			runtime.shared_budget=render_budget
 			runtime.begin_render(delta,target.to_local(pose),camera,target.global_position)
-			runtime.render(delta,alpha,false)
+			if not perf_probe.is_mode("no_mob_poses"): runtime.render(delta,alpha,false)
 			runtime.shared_budget={}
 	window_poses=MobConfig.POSES_PER_FRAME-int(render_budget["poses"])
 	window_peak_poses=maxi(window_peak_poses,window_poses)
+	perf_probe.end("mob_render",mob_started)
 	update_camera(pose,delta)
+	var vegetation_started := perf_probe.begin()
 	if is_instance_valid(world.vegetation):
 		var actors: Dictionary=mob_runtime.contact_positions() if mob_runtime!=null else {}
 		actors["player"]=pose
 		world.vegetation.tick(delta,actors,camera)
+	perf_probe.end("vegetation_contacts",vegetation_started)
+	var trees_started := perf_probe.begin()
 	visibility_timer += delta
 	if visibility_timer >= 0.1:
 		visibility_timer = 0.0
 		world.update_tree_visibility(camera.position,pose)
 		for target: World in stream_pages.values():
 			if page_distance_sq(target.sector)<=36.0: target.update_tree_visibility(camera.position,pose)
+	perf_probe.end("tree_visibility",trees_started)
 
 ## Directional, range-limited events from actual hostile movement/windup.
 ## Terrain occlusion is sampled in physics time, not per render frame.
@@ -967,6 +982,11 @@ func _process(delta: float) -> void:
 	if ready_world:
 		render_motion(delta,Engine.get_physics_interpolation_fraction())
 	update_performance()
+	var was_running := perf_probe.running
+	var old_mode := perf_probe.mode
+	perf_probe.tick(self)
+	if perf_probe.running and perf_probe.mode!=old_mode and perf_probe.mode=="walking_baseline": message("Tanı son aşama: şimdi normal şekilde yürü.")
+	if was_running and not perf_probe.running: finish_performance_probe()
 
 func update_performance() -> void:
 	var now := Time.get_ticks_usec()
@@ -998,6 +1018,7 @@ func update_performance() -> void:
 	if mob_runtime!=null:
 		var m := mob_runtime.metrics()
 		performance_hud.text += "\nMob %d/%d | Uzak %d | Nav %d\nAI %d/%d %.2fms | Pose %d/%d %.2fms" % [m["visible"],m["actors"],m["coarse"],m["paths"],m["decisions"],m["ai_quota"],float(m["ai_usec"])/1000.0,m["poses"],m["pose_quota"],float(m["pose_usec"])/1000.0]
+	if perf_probe.running: performance_hud.text += "\nTanı: %s (%d/%d)" % [perf_probe.mode,perf_probe.index+1,PerfProbe.MODES.size()]
 	performance_elapsed = 0.0
 	performance_frames = 0
 	performance_worst = 0.0
@@ -1010,6 +1031,54 @@ func toggle_performance() -> void:
 		performance_elapsed = 0.0
 		performance_frames = 0
 		performance_worst = 0.0
+
+func toggle_performance_probe() -> void:
+	clear_panel()
+	if perf_probe.running:
+		perf_probe.stop(self)
+		finish_performance_probe()
+		return
+	if not ready_world or paused_game or death or not tree_bake_finished:
+		message("Tanı için yüklenmiş ve duraklatılmamış canlı dünya gerekli.")
+		return
+	performance_hud.visible=true
+	perf_probe.start(self)
+	message("Tanı başladı. Son yürüme aşamasına kadar aynı yerde kal.")
+
+func finish_performance_probe() -> void:
+	if not perf_probe.download_path.is_empty():
+		message("Downloads/TAMU-performance.log kaydedildi.")
+	else:
+		message("Tek LOG dosyasını Downloads klasörüne kaydet.")
+		export_performance_probe()
+
+func export_performance_probe() -> void:
+	if perf_probe.running:
+		message("Önce tanıyı tamamla veya durdur.")
+		return
+	if perf_probe.report.is_empty():
+		var file := FileAccess.open(PerfProbe.OUTPUT,FileAccess.READ)
+		if file!=null:
+			var previous: Variant=JSON.parse_string(file.get_as_text())
+			file.close()
+			if previous is Dictionary: perf_probe.report=previous
+	if perf_probe.report.is_empty():
+		message("Henüz tanı raporu yok.")
+		return
+	var dialog := FileDialog.new()
+	dialog.access=FileDialog.ACCESS_FILESYSTEM
+	dialog.file_mode=FileDialog.FILE_MODE_SAVE_FILE
+	dialog.use_native_dialog=true
+	dialog.filters=PackedStringArray(["*.log ; Log ; text/plain"])
+	dialog.current_file=PerfProbe.FILE_NAME
+	var downloads := OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)
+	if not downloads.is_empty() and DirAccess.dir_exists_absolute(downloads): dialog.current_dir=downloads
+	add_child(dialog)
+	dialog.file_selected.connect(func(path: String):
+		message("LOG kaydedildi." if perf_probe.write(path) else "Dışa aktarma hatası; user:// yedeği mevcut.")
+		dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered_ratio(0.85)
 
 func message(value: String) -> void:
 	if is_instance_valid(notice):
@@ -1283,6 +1352,8 @@ func show_settings() -> void:
 	button(box,"Yükle",func(): message("Yükleme: " + error_string(load_game())))
 	button(box,"Duraklat / Sürdür",func(): paused_game = not paused_game; message("Duraklatıldı" if paused_game else "Sürüyor"))
 	button(box,"FPS / performans aç-kapat",toggle_performance)
+	button(box,"Performans tanısı: başlat / durdur",toggle_performance_probe)
+	button(box,"Performans LOG dosyasını kaydet",export_performance_probe)
 	button(box,"Sesi aç / kapat",func(): AudioServer.set_bus_mute(0,not AudioServer.is_bus_mute(0)))
 
 func show_taskabuk_preview() -> void:
@@ -1671,6 +1742,11 @@ func accept_player_path() -> void:
 		message("Bu hedefe yol yok.")
 
 func _physics_process(delta: float) -> void:
+	var started := perf_probe.begin()
+	_physics_process_impl(delta)
+	perf_probe.end("physics_total",started)
+
+func _physics_process_impl(delta: float) -> void:
 	if not ready_world:
 		return
 	if paused_game or death: world.pump_navigation()
@@ -1679,7 +1755,9 @@ func _physics_process(delta: float) -> void:
 		enemy_previous = enemy.position
 	if paused_game or death:
 		return
-	pump_sector_stream()
+	var stream_started := perf_probe.begin()
+	if not perf_probe.is_mode("no_stream_pump"): pump_sector_stream()
+	perf_probe.end("stream_pump",stream_started)
 	var input := Vector2i.ZERO
 	if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP): input.y -= 1
 	if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN): input.y += 1
@@ -1693,8 +1771,10 @@ func _physics_process(delta: float) -> void:
 		route=current_edge
 	if input!=Vector2i.ZERO and queued_cross!=Vector2i.ZERO and seam_direction==Vector2i.ZERO:
 		queued_cross=Vector2i.ZERO; cross_target=Vector2i(999,999)
+	var player_started := perf_probe.begin()
 	accept_player_path()
 	advance_player(delta,input)
+	perf_probe.end("player_physics",player_started)
 	if not harvest.is_empty():
 		if not in_range() or selected != harvest["id"]:
 			harvest.clear()
@@ -1709,7 +1789,10 @@ func _physics_process(delta: float) -> void:
 			var id := str(enemy.get_meta("id"))
 			if not enemy_records.has(id): enemy_records[id]={"body":enemy,"health":enemy_hp}
 			enemy_records[id]["health"]=enemy_hp
-	if mob_runtime!=null: simulate_window(delta)
+	var sim_started := perf_probe.begin()
+	if mob_runtime!=null and not perf_probe.is_mode("no_mob_sim"): simulate_window(delta)
+	perf_probe.end("mob_simulation",sim_started)
+	var calendar_started := perf_probe.begin()
 	clock.tick(delta)
 	if mob_runtime!=null and not legacy_generation:
 		if mob_runtime.life_day!=clock.day or mob_runtime.life_cursor<mob_runtime.life_queue.size():
@@ -1717,13 +1800,16 @@ func _physics_process(delta: float) -> void:
 		elif region=="surface" and population_due(clock.day):
 			tick_population(clock.day)
 		if region=="surface": tick_neighbor_calendar(clock.day)
+	perf_probe.end("calendar",calendar_started)
 	needs.tick(delta)
 	if needs.hunger<=0 or needs.thirst<=0:
 		hp = maxf(0,hp-delta*2.0*(int(needs.hunger<=0)+int(needs.thirst<=0)))
 	lighting_timer += delta
 	if lighting_timer >= 0.5:
 		lighting_timer = 0.0
+		var light_started := perf_probe.begin()
 		apply_lighting()
+		perf_probe.end("lighting_tree_shadows",light_started)
 	crafting.tick(delta)
 	if hp<=0:
 		death = true
@@ -1979,10 +2065,16 @@ func simulate_window(delta: float) -> void:
 		var at := target.to_local(player.global_position)
 		if target!=world:
 			target.player_cell=target.cell_at(at)
-		target.pump_navigation()
+		var nav_started := perf_probe.begin()
+		target.pump_navigation(not perf_probe.is_mode("no_nav_dispatch"))
+		perf_probe.end("navigation_pump",nav_started)
 		runtime.shared_budget=budget
+		var index_started := perf_probe.begin()
 		runtime.begin_step(delta,at)
+		perf_probe.end("mob_index",index_started)
+		var ai_started := perf_probe.begin()
 		hp=runtime.simulate(delta,at,hp)
+		perf_probe.end("mob_tick",ai_started)
 		runtime.shared_budget={}
 	window_cursor=(window_cursor+1)%pages.size()
 	window_decisions=MobConfig.DECISIONS_PER_TICK-int(budget["ai"])

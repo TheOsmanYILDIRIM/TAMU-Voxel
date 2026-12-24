@@ -1,0 +1,30 @@
+extends SceneTree
+const Probe = preload("res://voxel3d/performance_probe.gd")
+var failures := 0
+func check(ok: bool,label: String) -> void:
+	if not ok: failures+=1; push_error("FAIL: "+label)
+func _initialize() -> void: call_deferred("run")
+func run() -> void:
+	var game: Node3D=load("res://voxel3d/main.tscn").instantiate()
+	root.add_child(game)
+	game.set_process(false); game.set_physics_process(false)
+	await process_frame
+	var probe: Probe=game.perf_probe
+	var shadow: bool=game.sun.shadow_enabled
+	probe.start(game,0.0,0.001)
+	probe.set_mode(game,"no_shadows")
+	check(not game.sun.shadow_enabled,"shadow isolation")
+	probe.set_mode(game,"simple_terrain")
+	check(game.sun.shadow_enabled==shadow and bool(game.world.grass_material.get_shader_parameter("diagnostic_simple")),"restore shadow and shader isolation")
+	probe.set_mode(game,"baseline")
+	check(not bool(game.world.grass_material.get_shader_parameter("diagnostic_simple")),"shader restored")
+	probe.rows.append({"frame_ms":16.0,"cpu_us":{"fixture":100}})
+	probe.snapshot(game,16.0)
+	probe.finish_stage()
+	probe.stop(game,true)
+	check(not probe.running and probe.report["stages"].size()==1 and probe.report["stages"][0]["summary"]["p95_ms"]==16.0,"completed stage summary")
+	check(FileAccess.file_exists(Probe.OUTPUT),"single LOG backup")
+	game.queue_free()
+	await process_frame
+	print("PERF_PROBE_FAILURES=",failures)
+	quit(0 if failures==0 else 1)

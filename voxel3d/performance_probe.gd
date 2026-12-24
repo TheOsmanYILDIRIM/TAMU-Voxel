@@ -1,0 +1,153 @@
+extends RefCounted
+# Opt-in, real game A/B diagnosis. Never change default quality settings.
+const MODES := ["baseline","no_shadows","no_trees","no_vegetation","simple_terrain","no_nav_dispatch","no_mob_sim","no_mob_poses","no_stream_pump","baseline_end","walking_baseline"]
+const OUTPUT := "user://TAMU-performance.log"
+const FILE_NAME := "TAMU-performance.log"
+var running := false
+var mode := ""
+var index := 0
+var phase_start := 0
+var last_frame := 0
+var warm_usec := 2500000
+var sample_usec := 8000000
+var buckets: Dictionary = {}
+var rows: Array = []
+var snapshots: Array = []
+var stages: Array = []
+var saved_nodes: Array = []
+var saved_materials: Array = []
+var saved_shadow := true
+var report: Dictionary = {}
+var initial_position := Vector3.ZERO
+var download_path := ""
+var last_snapshot := 0
+
+func is_mode(name: String) -> bool:
+	return running and mode==name
+func begin() -> int:
+	return Time.get_ticks_usec() if running else 0
+func end(name: String,started: int) -> void:
+	if not running or started==0: return
+	buckets[name]=int(buckets.get(name,0))+Time.get_ticks_usec()-started
+func pages(game: Node3D) -> Array:
+	var out: Array=[game.world]
+	for target: Variant in game.stream_pages.values():
+		if is_instance_valid(target) and not out.has(target): out.append(target)
+	return out
+func hide_node(node: Variant) -> void:
+	if not is_instance_valid(node) or not node is Node3D: return
+	saved_nodes.append([weakref(node),node.visible])
+	node.visible=false
+func restore(game: Node3D) -> void:
+	for entry: Array in saved_nodes:
+		var node: Variant=entry[0].get_ref()
+		if is_instance_valid(node): node.visible=bool(entry[1])
+	saved_nodes.clear()
+	for entry: Array in saved_materials:
+		var mat: Variant=entry[0].get_ref()
+		if is_instance_valid(mat): mat.set_shader_parameter("diagnostic_simple",entry[1])
+	saved_materials.clear()
+	game.sun.shadow_enabled=saved_shadow
+func set_mode(game: Node3D,name: String) -> void:
+	restore(game)
+	mode=name
+	if mode=="no_shadows": game.sun.shadow_enabled=false
+	for target: Variant in pages(game):
+		if mode=="no_trees":
+			hide_node(target.tree_batch_root)
+			for canopy: Variant in target.tree_canopies.values():
+				if is_instance_valid(canopy): hide_node(canopy.get_parent())
+		elif mode=="no_vegetation": hide_node(target.vegetation)
+		elif mode=="simple_terrain" and is_instance_valid(target.grass_material):
+			var mat: ShaderMaterial=target.grass_material
+			saved_materials.append([weakref(mat),bool(mat.get_shader_parameter("diagnostic_simple"))])
+			mat.set_shader_parameter("diagnostic_simple",true)
+	phase_start=Time.get_ticks_usec()
+	last_frame=phase_start
+	last_snapshot=0
+	rows.clear(); snapshots.clear(); buckets.clear()
+func start(game: Node3D,warm: float=2.5,duration: float=8.0) -> void:
+	if running: stop(game)
+	saved_shadow=game.sun.shadow_enabled
+	initial_position=game.player.global_position
+	warm_usec=int(warm*1000000.0); sample_usec=int(duration*1000000.0)
+	stages.clear(); index=0; running=true; download_path=""
+	report={"schema":1,"device":OS.get_model_name(),"os":OS.get_name(),"os_version":OS.get_version(),"cpu":OS.get_processor_name(),"gpu":RenderingServer.get_video_adapter_name(),"gpu_api":RenderingServer.get_video_adapter_api_version(),"renderer":RenderingServer.get_current_rendering_method(),"godot":Engine.get_version_info().get("string",""),"started":Time.get_datetime_string_from_system(),"window_px":str(DisplayServer.window_get_size()),"viewport_px":str(game.get_viewport().get_visible_rect().size),"fps_cap":Engine.max_fps,"vsync":int(DisplayServer.window_get_vsync_mode()),"warm_seconds":warm,"sample_seconds":duration,"tree_mode":str(game.tree_bake_ok)}
+	set_mode(game,MODES[0])
+func monitor(id: int) -> Variant:
+	var value: float=Performance.get_monitor(id)
+	return value if value>0.0 else null
+func snapshot(game: Node3D,elapsed_ms: float) -> void:
+	var actors := 0; var trees := 0; var batches := 0; var plants := 0
+	var jobs := 0; var pending := 0; var ai_usec := 0; var pose_usec := 0
+	var nav_last := 0; var nav_index := 0; var page_count := 0
+	for target: Variant in pages(game):
+		page_count+=1
+		trees+=int(target.tree_impostor_total); batches+=target.tree_batches.size()
+		if is_instance_valid(target.vegetation): plants+=int(target.vegetation.plant_count)
+		jobs+=target.nav_jobs.size(); pending+=target.nav_pending.size()
+		nav_last=maxi(nav_last,int(target.nav_last_usec)); nav_index=maxi(nav_index,int(target.nav_index_build_usec))
+		var runtime: Variant=game.mob_runtime if target==game.world else target.ecology.get("runtime")
+		if runtime!=null:
+			var m: Dictionary=runtime.metrics()
+			actors+=int(m["actors"]); ai_usec+=int(m["ai_usec"]); pose_usec+=int(m["pose_usec"])
+	snapshots.append({"elapsed_ms":elapsed_ms,"process_ms":Performance.get_monitor(Performance.TIME_PROCESS)*1000.0,"physics_ms":Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)*1000.0,"draw_calls":monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),"primitives":monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),"objects":monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),"static_bytes":Performance.get_monitor(Performance.MEMORY_STATIC),"video_bytes":monitor(Performance.RENDER_VIDEO_MEM_USED),"texture_bytes":monitor(Performance.RENDER_TEXTURE_MEM_USED),"pages":page_count,"trees":trees,"tree_batches":batches,"plants":plants,"actors":actors,"nav_jobs":jobs,"nav_pending":pending,"nav_last_us":nav_last,"nav_index_us":nav_index,"ai_last_tick_us":ai_usec,"pose_last_frame_us":pose_usec,"paths_this_tick":game.window_paths,"decisions_this_tick":game.window_decisions,"poses_this_frame":game.window_poses,"stream_peak_us":game.stream_peak_pump_usec,"movement_m":game.player.global_position.distance_to(initial_position),"sector":str(game.active_sector),"position":str(game.player.global_position)})
+func percentile(values: Array[float],fraction: float) -> float:
+	return values[clampi(ceili(float(values.size())*fraction)-1,0,values.size()-1)] if not values.is_empty() else 0.0
+func finish_stage() -> void:
+	var times: Array[float]=[]
+	var sum := 0.0
+	var sums: Dictionary={}
+	var peaks: Dictionary={}
+	var slow33 := 0; var slow50 := 0
+	for row: Dictionary in rows:
+		var ms := float(row["frame_ms"])
+		times.append(ms); sum+=ms
+		if ms>33.333: slow33+=1
+		if ms>50.0: slow50+=1
+		for key: String in row["cpu_us"]:
+			var v := float(row["cpu_us"][key])/1000.0
+			sums[key]=float(sums.get(key,0.0))+v
+			peaks[key]=maxf(float(peaks.get(key,0.0)),v)
+	times.sort()
+	for key: String in sums: sums[key]=float(sums[key])/maxi(1,times.size())
+	var summary := {"mode":mode,"frames":times.size(),"fps":1000.0*float(times.size())/maxf(sum,0.001),"p50_ms":percentile(times,0.5),"p95_ms":percentile(times,0.95),"p99_ms":percentile(times,0.99),"max_ms":percentile(times,1.0),"over_33ms":slow33,"over_50ms":slow50,"mean_cpu_ms":sums,"peak_cpu_ms":peaks}
+	stages.append({"summary":summary,"frames":rows.duplicate(true),"snapshots":snapshots.duplicate(true)})
+	print("TAMU_PERF_STAGE ",JSON.stringify(summary))
+func tick(game: Node3D) -> void:
+	if not running: return
+	var now := Time.get_ticks_usec()
+	var elapsed := now-phase_start
+	if elapsed>=warm_usec and last_frame>=phase_start+warm_usec:
+		rows.append({"elapsed_ms":float(elapsed)/1000.0,"frame_ms":float(now-last_frame)/1000.0,"cpu_us":buckets.duplicate()})
+		if last_snapshot==0 or now-last_snapshot>=1000000:
+			snapshot(game,float(elapsed)/1000.0)
+			last_snapshot=now
+	last_frame=now
+	buckets.clear()
+	if elapsed<warm_usec+sample_usec: return
+	finish_stage()
+	index+=1
+	if index>=MODES.size(): stop(game,true)
+	else: set_mode(game,MODES[index])
+func stop(game: Node3D,completed: bool=false) -> void:
+	if not running: return
+	restore(game); running=false; mode=""
+	report["completed"]=completed
+	report["stages"]=stages.duplicate(true)
+	report["ended"]=Time.get_datetime_string_from_system()
+	write(OUTPUT)
+	if OS.get_name()=="Android":
+		var dir := OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)
+		if not dir.is_empty():
+			var path := dir.path_join(FILE_NAME)
+			if write(path): download_path=path
+func write(path: String) -> bool:
+	if report.is_empty(): return false
+	var file := FileAccess.open(path,FileAccess.WRITE)
+	if file==null: return false
+	file.store_string(JSON.stringify(report))
+	file.flush()
+	var ok := file.get_error()==OK
+	file.close()
+	return ok
