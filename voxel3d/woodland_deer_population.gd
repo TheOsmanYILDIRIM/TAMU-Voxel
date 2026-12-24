@@ -462,3 +462,36 @@ func flat(p: Vector2i) -> bool:
 func mob_tick(dt: float,at: Vector3,_health: float,threats: Dictionary,_defend: Callable) -> float:
 	tick(dt,at,threats)
 	return 0.0
+
+# Cooperative initial setup for a non-active streamed page; synchronous setup remains the reference.
+func setup_sliced(target: World,consumed: Dictionary,protected: Vector2i,seed_value: int,group: int=0,saved: Variant=null) -> void:
+	group_index=group
+	if mob_group().is_empty(): return
+	world=target; removed=consumed; rng.seed=seed_value
+	if saved is Dictionary:
+		for id: String in saved.keys():
+			if world.ecology_slice_due():
+				await world.ecology_slice_pause()
+				if world.ecology_slice_cancelled: return
+			if C.instance_group(id)!=mob_group(): continue
+			if restore_live(id,saved[id]): saved.erase(id)
+		return
+	var candidates: Array[Vector2i] = []
+	for radius: int in range(2,13):
+		for z: int in range(-radius,radius+1):
+			for x: int in range(-radius,radius+1):
+				if world.ecology_slice_due():
+					await world.ecology_slice_pause()
+					if world.ecology_slice_cancelled: return
+				if maxi(absi(x),absi(z))!=radius: continue
+				var p := protected+Vector2i(x,z)
+				if site_ok(p) and flat(p) and food_at(p): candidates.append(p)
+		if candidates.size()>=definition.spawn_count*3: break
+	for i: int in range(mini(definition.spawn_count,candidates.size())):
+		if world.ecology_slice_due():
+			await world.ecology_slice_pause()
+			if world.ecology_slice_cancelled: return
+		var id := C.group_member_id(mob_species(),group_index,i)
+		if removed.has(id): continue
+		var p := candidates[i*2] if i*2<candidates.size() else candidates[i]
+		spawn(id,p)

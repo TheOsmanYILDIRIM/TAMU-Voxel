@@ -320,3 +320,9 @@ Original bestiary: small herbivore, moist forest floor. Candidate habitat = dry 
 
 
 C04 size trial: original authored mesh and all eight pose clips stay byte-identical; staged visual instance scale 0.50, rest ~1.09 m long × 0.61 m wide × 0.74 m high including antennae. Pick, actual mouth/attack distances, stride and cruise/acceleration adjusted consistently; fixed navigation footprint retained. This is a user-review proportional size trial, not a smaller authoring lattice or live registry admission. See handoff for exact parameters.
+
+
+### 2026-12-24 — Üretim performansı doğrulaması ve ikinci aşama
+- İlk paket `7ce1b9752b64409cb5254762e4c64c6505a66285`; tam regresyon [51644536642](https://github.com/TheOsmanYILDIRIM/TAMU-Voxel/actions/runs/51644536642) başarılı, Android [51644536688](https://github.com/TheOsmanYILDIRIM/TAMU-Voxel/actions/runs/51644536688) başarılı; imzalı artifact 17793165060. Gerçek cihaz testi yok.
+- Dört eşleştirilmiş 65 sn llvmpipe ölçümü [51644620343](https://github.com/TheOsmanYILDIRIM/TAMU-Voxel/actions/runs/51644620343): 8.360/8.382 → 9.240/9.454 FPS (+11.7% ortalama), P95 162.890 → 143.114 ms; P99 226.318 → 197.573 ms. Tek en kötü kare iyileşmedi; sektör/ekoloji spike'ları kaldı.
+- İkinci aşama: komşu sayfanın ekoloji kurulumu için ana thread'de elle ilerletilen 3 ms dilimler; aynı aday sırası, RNG ve kayıt kimlikleri. Tamamlanmadan simülasyon penceresine yayınlanmaz; prune sırasında pin, doğrudan geçişte tamamla, sayfa iptalinde kayıt yazmadan sonlandır. Senkron ilk aktif dünya referans olarak kalır. Yeni regresyon/karşılaştırma henüz doğrulanmadı.

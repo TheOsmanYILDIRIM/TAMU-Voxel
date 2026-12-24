@@ -864,3 +864,9 @@ SOHBET-19 | TAMU Godot Üretim ve Yerleştirme Aktarımı — **tamamlandı / do
 - **Gerçek Godot görüntüleri:** GUI visual job başarılı; artifact [`TAMU-GUI-visual-02b9963...` / 14614234013](https://github.com/TheOsmanYILDIRIM/TAMU-Voxel/actions/runs/44705585958/artifacts/14614234013), digest `sha256:7095a260ab71f300fe4bb7213720990115e8b479f56e608dd13f81d01f93dd13`. `crafting-book.png` ve `placement-preview.png` açılıp görsel muayene edildi; üretim kitabı, tarif kartları ve dokunmatik yerleştirme önizlemesi/rotasyon/iptal kontrolleri görünür ve kırpılmadan çalışır durumda.
 - **Sıradaki doğrulanmış kaynak adayları:** üretim kitabındaki Balta şema taslağı/malzeme-maskesi ekranı (`_axe_prototype`) ve kaynak Godot’ta gerçekten bağlı olduğu ölçüde daha geniş şema keşif ekranları. Kalıcı yapı yerleştirme ise kayıt şeması migration onayı alınmadan genişletilmeyecek.
 
+
+
+### 2026-12-24 — Üretim performansı doğrulaması ve ikinci aşama
+- İlk paket `7ce1b9752b64409cb5254762e4c64c6505a66285`; tam regresyon [51644536642](https://github.com/TheOsmanYILDIRIM/TAMU-Voxel/actions/runs/51644536642) başarılı, Android [51644536688](https://github.com/TheOsmanYILDIRIM/TAMU-Voxel/actions/runs/51644536688) başarılı; imzalı artifact 17793165060. Gerçek cihaz testi yok.
+- Dört eşleştirilmiş 65 sn llvmpipe ölçümü [51644620343](https://github.com/TheOsmanYILDIRIM/TAMU-Voxel/actions/runs/51644620343): 8.360/8.382 → 9.240/9.454 FPS (+11.7% ortalama), P95 162.890 → 143.114 ms; P99 226.318 → 197.573 ms. Tek en kötü kare iyileşmedi; sektör/ekoloji spike'ları kaldı.
+- İkinci aşama: komşu sayfanın ekoloji kurulumu için ana thread'de elle ilerletilen 3 ms dilimler; aynı aday sırası, RNG ve kayıt kimlikleri. Tamamlanmadan simülasyon penceresine yayınlanmaz; prune sırasında pin, doğrudan geçişte tamamla, sayfa iptalinde kayıt yazmadan sonlandır. Senkron ilk aktif dünya referans olarak kalır. Yeni regresyon/karşılaştırma henüz doğrulanmadı.

@@ -624,3 +624,77 @@ func flat(p: Vector2i) -> bool:
 
 func mob_tick(dt: float,at: Vector3,_health: float,threats: Dictionary,defend: Callable) -> float:
 	return tick(dt,at,threats,defend)
+
+# Cooperative initial setup for a non-active streamed page; synchronous setup remains the reference.
+func setup_sliced(target: World,consumed: Dictionary,protected: Vector2i,seed_value: int,group: int=0,saved: Variant=null) -> void:
+	group_index=group
+	if mob_group().is_empty(): return
+	world=target; removed=consumed; rng.seed=seed_value
+	if saved is Dictionary:
+		for id: String in saved.keys():
+			if world.ecology_slice_due():
+				await world.ecology_slice_pause()
+				if world.ecology_slice_cancelled: return
+			if C.instance_group(id)!=mob_group(): continue
+			if not has_herd_home:
+				herd_home=C.cell_value(saved[id]["home"]); has_herd_home=true
+			if restore_live(id,saved[id]): saved.erase(id)
+		return
+	var id := C.group_member_id(mob_species(),group_index,0)
+	initial_site_cache.clear()
+	initial_site_search=world.ecology_setup_active
+	var best := Vector2i(999,999); var best_score := -INF
+	# Prefer nearby vegetation and water, but don't put the two-metre body
+	# on a steep ledge, in water, or through an existing object.
+	for radius: int in range(4,30):
+		for z: int in range(-radius,radius+1):
+			for x: int in (range(-radius,radius+1) if absi(z)==radius else [-radius,radius]):
+				if world.ecology_slice_due():
+					await world.ecology_slice_pause()
+					if world.ecology_slice_cancelled: return
+				var p := protected+Vector2i(x,z)
+				if not site_ok(p,id): continue
+				var exits := 0
+				for direction: Vector2i in DIRECTIONS:
+					var q := p+direction
+					if site_ok(q,id) and travel(p,q) and world.height_at(q)==world.height_at(p): exits+=1
+				if exits==0: continue
+				var score := float(exits)*0.4 + -float(radius)*0.25 + (2.0 if food_at(p) else 0.0) + (3.0 if water_near(p) else 0.0)
+				if score>best_score: best=p; best_score=score
+		if best!=Vector2i(999,999) and radius>=12: break
+	if best==Vector2i(999,999):
+		initial_site_search=false; initial_site_cache.clear()
+		return
+	herd_home=best
+	has_herd_home=true
+	# Choose every slot before applying removed IDs: killing slot 0 must
+	# not renumber or relocate the surviving members on the next load.
+	var slots: Array[Vector2i]=[best]
+	for radius: int in range(3,15):
+		for z: int in range(-radius,radius+1):
+			for x: int in range(-radius,radius+1):
+				if world.ecology_slice_due():
+					await world.ecology_slice_pause()
+					if world.ecology_slice_cancelled: return
+				if slots.size()>=HERD_SIZE: break
+				if maxi(absi(x),absi(z))!=radius: continue
+				var q := best+Vector2i(x,z)
+				if not site_ok(q,id): continue
+				var spaced := true
+				for previous: Vector2i in slots:
+					if maxi(absi(previous.x-q.x),absi(previous.y-q.y))<3: spaced=false; break
+				if not spaced: continue
+				var has_exit := false
+				for d: Vector2i in DIRECTIONS:
+					if site_ok(q+d,id) and travel(q,q+d) and world.height_at(q)==world.height_at(q+d):
+						has_exit=true; break
+				if has_exit: slots.append(q)
+			if slots.size()>=HERD_SIZE: break
+		if slots.size()>=HERD_SIZE: break
+	initial_site_search=false; initial_site_cache.clear()
+	for i: int in range(slots.size()):
+		if world.ecology_slice_due():
+			await world.ecology_slice_pause()
+			if world.ecology_slice_cancelled: return
+		var member_id := C.group_member_id(mob_species(),group_index,i)
+		if not removed.has(member_id): spawn(member_id,slots[i])

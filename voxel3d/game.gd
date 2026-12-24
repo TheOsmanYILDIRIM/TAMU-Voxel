@@ -186,6 +186,11 @@ var stream_last_frame := -1
 var stream_peak_pump_usec := 0
 var stream_peak_publish_usec := 0
 var stream_peak_ecology_usec := 0
+var stream_ecology_target: World
+const STREAM_ECOLOGY_SLICE_USEC := 3000
+var stream_ecology_slice_peak_usec := 0
+var stream_ecology_slices := 0
+var stream_ecology_started_usec := 0
 var stream_peak_prune_usec := 0
 const STATIC_SLICE_USEC := 2000
 var seam_direction := Vector2i.ZERO
@@ -292,6 +297,9 @@ func select_stream_preview(page: Vector2i) -> void:
 	sync_stream_neighbors()
 
 func discard_preview(keep: World=null,retain: bool=false,next_page: Vector2i=Vector2i.ZERO,preserve: bool=true) -> void:
+	if is_instance_valid(stream_ecology_target):
+		if stream_ecology_target==keep: finish_stream_ecology()
+		elif not retain: cancel_stream_ecology()
 	if not retain:
 		for cached: World in stream_warm_pages.values():
 			if is_instance_valid(cached):
@@ -557,6 +565,9 @@ func build_page_ecology(target: World,page_record: Dictionary,anchor: Vector2i,d
 				if hunter.restore_live(id,saved[id]): dormant.erase(id)
 	for id: String in hunter.carcasses:
 		if MobConfig.is_birth_id(id) and MobConfig.instance_species(id,region) in MobConfig.hunter_species(region): hunter.spawn_catalog(MobConfig.instance_species(id,region),page_record["removed"],anchor,0,{},id)
+	publish_page_ecology(target,groups,hunter,dormant)
+
+func publish_page_ecology(target: World,groups: Array[Node],hunter: Hunting,dormant: Dictionary) -> void:
 	var runtime := MobRuntime.new()
 	runtime.windowed=true
 	hunter.runtime=runtime
@@ -570,6 +581,93 @@ func build_page_ecology(target: World,page_record: Dictionary,anchor: Vector2i,d
 	runtime.begin_step(0.0,target.to_local(player.global_position))
 	if target!=world: target.set_pick_enabled(false)
 	target.end_ecology_setup()
+
+func create_page_prey_groups_sliced(target: World,page_record: Dictionary,spawn: Vector2i,saved_actors: Variant) -> Array[Node]:
+	var groups: Array[Node]=[]
+	var counts: Dictionary=page_record.get("mob_counts",{})
+	var species_ids := MobConfig.prey_species(region)
+	var maximum := 0
+	for species: String in species_ids:
+		maximum=maxi(maximum,MobConfig.configured_groups(species,counts))
+	for index: int in range(maximum):
+		for species: String in species_ids:
+			if index>=MobConfig.configured_groups(species,counts): continue
+			if target.ecology_slice_due():
+				await target.ecology_slice_pause()
+				if target.ecology_slice_cancelled: return []
+			var entry: Dictionary=MobConfig.SPECIES[species]
+			var script := load(str(entry["provider_script"])) as Script
+			if script==null:
+				push_error("Missing mob provider: "+species)
+				continue
+			var provider: Node=script.new()
+			provider.name=str(entry["provider_name"]) if index==0 else "%s_%d"%[entry["provider_name"],index]
+			target.add_child(provider)
+			var anchor := spawn if index==0 else spawn+Vector2i(22 if spawn.x<0 else -22,0)
+			var provider_start := Time.get_ticks_usec()
+			await provider.setup_sliced(target,page_record["removed"],anchor,target.sector_seed+int(entry["seed_offset"])+index*1009,index,saved_actors)
+			if target.ecology_slice_cancelled: return []
+			var provider_us := Time.get_ticks_usec()-provider_start
+			stream_ecology_provider_peak[species]=maxi(int(stream_ecology_provider_peak.get(species,0)),provider_us)
+			if target!=world and provider_us>=2000: stream_event("ecology_provider",target.sector,provider_us,species)
+			groups.append(provider)
+	return groups
+
+func build_page_ecology_sliced(target: World,page_record: Dictionary,anchor: Vector2i,dormant: Dictionary,saved: Variant) -> void:
+	target.begin_ecology_setup()
+	var groups: Array[Node] = await create_page_prey_groups_sliced(target,page_record,anchor,saved)
+	if target.ecology_slice_cancelled:
+		target.end_ecology_setup()
+		return
+	if target.ecology_slice_due():
+		await target.ecology_slice_pause()
+		if target.ecology_slice_cancelled:
+			target.end_ecology_setup()
+			return
+	var hunter := Hunting.new()
+	hunter.name="Hunting"; target.add_child(hunter)
+	if not page_record.has("carcasses"): page_record["carcasses"]={}
+	var ordered: Array[Node]=groups.duplicate()
+	ordered.sort_custom(func(a: Node,b: Node) -> bool:
+		var left := int(a.group_index)*100+int(MobConfig.SPECIES[a.mob_species()].get("hunt_priority",99))
+		var right := int(b.group_index)*100+int(MobConfig.SPECIES[b.mob_species()].get("hunt_priority",99))
+		return left<right)
+	hunter.setup(target,ordered,page_record["carcasses"])
+	hunter.c05_removed=page_record["removed"]
+	for species: String in MobConfig.hunter_species(region):
+		for slot: int in range(MobConfig.configured_slots(species,page_record.get("mob_counts",{}))):
+			if target.ecology_slice_due():
+				await target.ecology_slice_pause()
+				if target.ecology_slice_cancelled:
+					target.end_ecology_setup()
+					return
+			var id := MobConfig.instance_id(species,slot,region)
+			if saved is Dictionary:
+				if not saved.has(id) and not hunter.carcasses.has(id): continue
+				if hunter.spawn_catalog(species,page_record["removed"],anchor,slot,saved.get(id,{})): dormant.erase(id)
+			else: hunter.spawn_catalog(species,page_record["removed"],anchor,slot)
+	if saved is Dictionary:
+		for id: String in saved.keys():
+			if target.ecology_slice_due():
+				await target.ecology_slice_pause()
+				if target.ecology_slice_cancelled:
+					target.end_ecology_setup()
+					return
+			if MobConfig.is_birth_id(id) and MobConfig.instance_species(id,region) in MobConfig.hunter_species(region):
+				if hunter.restore_live(id,saved[id]): dormant.erase(id)
+	for id: String in hunter.carcasses:
+		if target.ecology_slice_due():
+			await target.ecology_slice_pause()
+			if target.ecology_slice_cancelled:
+				target.end_ecology_setup()
+				return
+		if MobConfig.is_birth_id(id) and MobConfig.instance_species(id,region) in MobConfig.hunter_species(region): hunter.spawn_catalog(MobConfig.instance_species(id,region),page_record["removed"],anchor,0,{},id)
+	if target.ecology_slice_due():
+		await target.ecology_slice_pause()
+		if target.ecology_slice_cancelled:
+			target.end_ecology_setup()
+			return
+	publish_page_ecology(target,groups,hunter,dormant)
 
 func bind_page_ecology(target: World) -> void:
 	prey_groups.assign(target.ecology["groups"])
@@ -2041,6 +2139,8 @@ func prune_stream_pages(wanted: Array[Vector2i]) -> void:
 		if wanted.has(page): continue
 		if retired>=1: break
 		var target: World=stream_pages[page]
+		# A live setup owns this page until publication or explicit cancellation.
+		if target==stream_ecology_target: continue
 		if is_instance_valid(target) and target.static_ready:
 			if stream_warm_pages.size()>=MAX_WARM_PAGES and not evict_oldest_warm_page(): break
 			stream_pages.erase(page)
@@ -2140,22 +2240,68 @@ func pump_sector_stream() -> void:
 # page per tick; far page data and visual resources never run AI.
 func update_window_membership() -> void:
 	if legacy_generation or region!="surface": return
-	var changed := false
+	if is_instance_valid(stream_ecology_target):
+		advance_stream_ecology()
+		return
 	for page: Vector2i in stream_pages:
 		var target: World=stream_pages[page]
 		if not target.static_ready: continue
-		var distance := page_distance_sq(page)
-		if distance<=MobConfig.SIM_FAR*MobConfig.SIM_FAR and target.ecology.is_empty() and not changed:
-			var record := page_state(region,page,true)
-			var dormant: Dictionary=record.get("mob_state",{}).get("actors",{}).duplicate(true)
-			var saved: Variant=dormant if record.has("mob_state") else null
-			target.player_cell=target.cell_at(target.to_local(player.global_position))
-			var began := Time.get_ticks_usec()
-			build_page_ecology(target,record,Vector2i.ZERO,dormant,saved)
-			stream_event("ecology_build",page,Time.get_ticks_usec()-began)
-			changed=true
-		# Keep ecology resident while this page is cached. window_pages()
-		# excludes out-of-radius pages from simulation and animation updates.
+		if page_distance_sq(page)<=MobConfig.SIM_FAR*MobConfig.SIM_FAR and target.ecology.is_empty():
+			start_stream_ecology(target,page_state(region,page,true))
+			return
+	# Published ecology remains resident until its cached page is evicted.
+
+func start_stream_ecology(target: World,record: Dictionary,budget_usec: int=STREAM_ECOLOGY_SLICE_USEC) -> void:
+	assert(not is_instance_valid(stream_ecology_target))
+	stream_ecology_target=target
+	stream_ecology_started_usec=Time.get_ticks_usec()
+	target.ecology_slice_cancelled=false
+	target.ecology_slice_deadline=stream_ecology_started_usec+maxi(1,budget_usec)
+	var dormant: Dictionary=record.get("mob_state",{}).get("actors",{}).duplicate(true)
+	var saved: Variant=dormant if record.has("mob_state") else null
+	target.player_cell=target.cell_at(target.to_local(player.global_position))
+	# Starts synchronously, then suspends only on the explicitly driven signal.
+	run_stream_ecology(target,record,dormant,saved)
+	stream_ecology_slices+=1
+	stream_ecology_slice_peak_usec=maxi(stream_ecology_slice_peak_usec,Time.get_ticks_usec()-stream_ecology_started_usec)
+
+func run_stream_ecology(target: World,record: Dictionary,dormant: Dictionary,saved: Variant) -> void:
+	await build_page_ecology_sliced(target,record,Vector2i.ZERO,dormant,saved)
+	target.ecology_slice_deadline=0
+	if not target.ecology_slice_cancelled:
+		stream_event("ecology_build",target.sector,Time.get_ticks_usec()-stream_ecology_started_usec)
+	else:
+		stream_event("ecology_cancel",target.sector)
+	stream_ecology_target=null
+
+func advance_stream_ecology(budget_usec: int=STREAM_ECOLOGY_SLICE_USEC) -> void:
+	var target := stream_ecology_target
+	if not is_instance_valid(target): return
+	var started := Time.get_ticks_usec()
+	target.ecology_slice_deadline=started+maxi(1,budget_usec)
+	target.ecology_slice_resume.emit()
+	stream_ecology_slices+=1
+	stream_ecology_slice_peak_usec=maxi(stream_ecology_slice_peak_usec,Time.get_ticks_usec()-started)
+
+func finish_stream_ecology() -> void:
+	# A direct promotion may reach the boundary before a cold page finishes.
+	# Finish exactly once before binding it as the active page.
+	var target := stream_ecology_target
+	if not is_instance_valid(target): return
+	target.ecology_slice_deadline=0
+	target.ecology_slice_resume.emit()
+	assert(stream_ecology_target==null and not target.ecology.is_empty())
+
+func cancel_stream_ecology() -> void:
+	# Only used immediately before the whole unfinished page is discarded.
+	# No partial actor set is published or written into save state.
+	var target := stream_ecology_target
+	if not is_instance_valid(target): return
+	target.ecology_slice_cancelled=true
+	target.ecology_slice_deadline=0
+	target.ecology_slice_resume.emit()
+	assert(stream_ecology_target==null and target.ecology.is_empty())
+
 
 func window_pages() -> Array[World]:
 	var pages: Array[World]=[world]
@@ -2432,6 +2578,7 @@ func advance_seam(delta: float) -> void:
 	if S.valid_nav(after) and after!=destination: request_player_path([after])
 
 func _exit_tree() -> void:
+	if is_instance_valid(stream_ecology_target): cancel_stream_ecology()
 	if stream_worker!=null:
 		stream_worker.wait_to_finish()
 		stream_worker=null

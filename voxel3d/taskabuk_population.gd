@@ -248,3 +248,26 @@ func mob_tick(dt: float,at: Vector3,_health: float,threats: Dictionary,defend: C
 		elif threats.has(key) and defend.is_valid() and attack_aligned(a,threats[key]):
 			defend.call(key,C.C03_STRIKE,a["body"].position)
 	return player_damage
+
+# Cooperative initial setup for a non-active streamed page; synchronous setup remains the reference.
+func setup_sliced(target: World,consumed: Dictionary,protected: Vector2i,seed_value: int,group: int=0,saved: Variant=null) -> void:
+	if saved is Dictionary:
+		await super.setup_sliced(target,consumed,protected,seed_value,group,saved)
+		return
+	group_index=group; world=target; removed=consumed; rng.seed=seed_value
+	var id := C.group_member_id(mob_species(),group,0)
+	if id.is_empty() or removed.has(id) or world.cave: return
+	for radius: int in range(5,S.NAV_HALF*2):
+		for z: int in range(-radius,radius+1):
+			for x: int in (range(-radius,radius+1) if absi(z)==radius else [-radius,radius]):
+				if world.ecology_slice_due():
+					await world.ecology_slice_pause()
+					if world.ecology_slice_cancelled: return
+				var p := protected+Vector2i(x,z)
+				if not world.inside(p) or not flat(p) or not site_ok(p): continue
+				if not C.VISUAL_REVIEW_FREE_SPAWN and not food_at(p): continue
+				spawn(id,p)
+				if animals.has(id):
+					print("C03_INITIAL_SPAWN ",p)
+					return
+	print("C03_INITIAL_SPAWN_NO_LEGAL_SITE ",target.sector)

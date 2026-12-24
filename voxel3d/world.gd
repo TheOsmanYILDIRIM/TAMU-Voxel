@@ -62,6 +62,18 @@ var ecology_dry_cache: Dictionary={}
 var ecology_flat_facts:=PackedByteArray()
 var ecology_dry_facts:=PackedByteArray()
 
+signal ecology_slice_resume
+var ecology_slice_deadline: int=0
+var ecology_slice_cancelled := false
+
+func ecology_slice_due() -> bool:
+	return ecology_slice_deadline>0 and Time.get_ticks_usec()>=ecology_slice_deadline
+
+func ecology_slice_pause() -> void:
+	# Newly constructed bodies must not become pickable on an inactive page.
+	set_pick_enabled(false)
+	await ecology_slice_resume
+
 func begin_ecology_setup() -> void:
 	ecology_flat_cache.clear()
 	ecology_dry_cache.clear()
