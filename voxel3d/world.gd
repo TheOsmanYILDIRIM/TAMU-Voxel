@@ -76,7 +76,7 @@ func ecology_fact_index(p: Vector2i) -> int:
 	return (p.y+S.NAV_HALF)*S.SECTOR_WIDTH+p.x+S.NAV_HALF
 
 func ecology_facts_valid(p: Vector2i) -> bool:
-	return not cave and not generator.legacy and heights.is_empty() and S.valid_nav(p) and ecology_flat_facts.size()==S.SECTOR_WIDTH*S.SECTOR_WIDTH and ecology_dry_facts.size()==ecology_flat_facts.size()
+	return ecology_flat_facts.size()==S.SECTOR_WIDTH*S.SECTOR_WIDTH and ecology_dry_facts.size()==ecology_flat_facts.size() and generator!=null and not cave and not generator.legacy and heights.is_empty() and S.valid_nav(p)
 var nav_peers: Array[Node]=[]
 var prepared_branches: Array=[]
 var pick_enabled := true
