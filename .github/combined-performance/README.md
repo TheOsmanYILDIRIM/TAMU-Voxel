@@ -1,0 +1,1 @@
+Same-runner 65 s full game baseline / safe_combined / render_combined / baseline. Safe candidate: exact fast unedited voxel columns, synchronous ecology caches and worker facts. Render additionally trilinear filtering and one directional shadow projection; visual quality not assumed. No generated-block cache or shortened preload. No production changes.
