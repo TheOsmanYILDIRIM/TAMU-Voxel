@@ -1,0 +1,74 @@
+name: TAMU - runtime terrain facts and species CPU profile
+on:
+  push:
+    branches: ['main']
+    paths:
+      - '.github/workflows/runtime-facts.yml'
+      - '.github/runtime-facts/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install verified common engine and bake dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install numpy scipy numba Pillow opencv-python-headless
+          archive=Godot_v4.7.2-stable_linux.x86_64.zip
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          echo "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  $RUNNER_TEMP/$archive" | sha512sum -c
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot-bin"
+          mv "$RUNNER_TEMP/godot-bin/Godot_v4.7.2-stable_linux.x86_64" "$RUNNER_TEMP/godot-bin/godot"
+          chmod +x "$RUNNER_TEMP/godot-bin/godot"
+          echo "$RUNNER_TEMP/godot-bin" >> "$GITHUB_PATH"
+      - name: Prepare full game and instrumentation
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/terrain-results"
+          python .github/runtime-facts/stage.py
+          cp .github/runtime-facts/benchmark.gd voxel3d/tests/ci_runtime_facts.gd
+          cp .github/runtime-facts/parity.gd voxel3d/tests/ci_runtime_facts_parity.gd
+          python tools/assemble_taskabuk_mesh.py
+          python tools/bake_o01.py
+          python tools/bake_defense.py --check
+          python tools/bake_ambient.py
+          python tools/bake_kabuk_sirti.py
+          python tools/bake_iz_avcisi.py
+          python tools/bake_fisilti_tavsani.py
+          node tools/kirikdis/bake_v6.js tools/kirikdis/approved_v6_512.glb "$RUNNER_TEMP/kirikdis.zip"
+          cmp "$RUNNER_TEMP/kirikdis.zip" voxel3d/data/kirikdis_v6.zip
+          bash voxel3d/install_voxel.sh
+          timeout 100 godot --headless --editor --path . --import 2>&1 | tee "$RUNNER_TEMP/terrain-results/import.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed loading resource' "$RUNNER_TEMP/terrain-results/import.log"; then exit 1; fi
+      - name: Exact height and fluid parity including edited sectors
+        run: |
+          set -euo pipefail
+          timeout 120 godot --headless --path . -s res://voxel3d/tests/ci_runtime_facts_parity.gd 2>&1 | tee "$RUNNER_TEMP/terrain-results/parity.log"
+          grep -F 'TAMU_RUNTIME_FACTS_PARITY checked=76800 failures=0' "$RUNNER_TEMP/terrain-results/parity.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "$RUNNER_TEMP/terrain-results/parity.log"; then exit 1; fi
+      - name: Paired 65 second full gameplay combat runs
+        env:
+          MODES: baseline runtime_facts baseline
+        run: |
+          set -euo pipefail
+          export HISTORY_REF="$GITHUB_SHA"
+          i=0
+          for mode in $MODES; do
+            i=$((i+1))
+            export HISTORY_MODE="$mode"
+            export HISTORY_OUTPUT="$RUNNER_TEMP/terrain-results/${i}-$mode.log"
+            timeout 420 xvfb-run -a -s "-screen 0 540x960x24" godot --path . --resolution 540x960 --windowed --rendering-method gl_compatibility --audio-driver Dummy --disable-vsync -s res://voxel3d/tests/ci_runtime_facts.gd 2>&1 | tee "$HISTORY_OUTPUT.run.log"
+            grep -F 'TAMU_RUNTIME_FACTS_OK=1' "$HISTORY_OUTPUT.run.log"
+            if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|FAIL:' "$HISTORY_OUTPUT.run.log"; then exit 1; fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: runtime-facts
+          path: ${{ runner.temp }}/terrain-results/
