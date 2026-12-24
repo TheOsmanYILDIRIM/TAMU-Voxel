@@ -1,0 +1,1 @@
+CI-only single hostile existence scan, replaces two allocating spatial category scans in coarse-motion eligibility. Identical bucket membership, live positions, health, distance and category predicates. No simulation radius, actor count, time-step or quality changes. Same runner 65-second paired full gameplay; exact parity still required before production.
