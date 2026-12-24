@@ -532,6 +532,7 @@ func create_page_prey_groups(target: World,page_record: Dictionary,spawn: Vector
 # A crossing rebinds the active interaction aliases, never recreates a herd
 # that is already inside the player-centered simulation window.
 func build_page_ecology(target: World,page_record: Dictionary,anchor: Vector2i,dormant: Dictionary,saved: Variant) -> void:
+	target.begin_ecology_setup()
 	var groups := create_page_prey_groups(target,page_record,anchor,saved)
 	var hunter := Hunting.new()
 	hunter.name="Hunting"; target.add_child(hunter)
@@ -568,6 +569,7 @@ func build_page_ecology(target: World,page_record: Dictionary,anchor: Vector2i,d
 	target.ecology={"groups":groups,"hunting":hunter,"runtime":runtime,"dormant":dormant,"population":{}}
 	runtime.begin_step(0.0,target.to_local(player.global_position))
 	if target!=world: target.set_pick_enabled(false)
+	target.end_ecology_setup()
 
 func bind_page_ecology(target: World) -> void:
 	prey_groups.assign(target.ecology["groups"])

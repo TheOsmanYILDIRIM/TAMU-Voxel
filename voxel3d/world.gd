@@ -56,6 +56,27 @@ var neighbor_direction := Vector2i.ZERO
 var static_ready := false
 # Page-local storage, simulation membership decided by the player window.
 var ecology: Dictionary={}
+var ecology_setup_active := false
+var ecology_flat_cache: Dictionary={}
+var ecology_dry_cache: Dictionary={}
+var ecology_flat_facts:=PackedByteArray()
+var ecology_dry_facts:=PackedByteArray()
+
+func begin_ecology_setup() -> void:
+	ecology_flat_cache.clear()
+	ecology_dry_cache.clear()
+	ecology_setup_active=true
+
+func end_ecology_setup() -> void:
+	ecology_setup_active=false
+	ecology_flat_cache.clear()
+	ecology_dry_cache.clear()
+
+func ecology_fact_index(p: Vector2i) -> int:
+	return (p.y+S.NAV_HALF)*S.SECTOR_WIDTH+p.x+S.NAV_HALF
+
+func ecology_facts_valid(p: Vector2i) -> bool:
+	return not cave and not generator.legacy and heights.is_empty() and S.valid_nav(p) and ecology_flat_facts.size()==S.SECTOR_WIDTH*S.SECTOR_WIDTH and ecology_dry_facts.size()==ecology_flat_facts.size()
 var nav_peers: Array[Node]=[]
 var prepared_branches: Array=[]
 var pick_enabled := true
@@ -89,6 +110,9 @@ func setup(seed_number: int, is_cave: bool, delta: Dictionary, legacy: bool = fa
 	sector_seed=S.sector_seed(seed_number,page)
 	cave = is_cave
 	heights = delta.duplicate(true)
+	if prepared.has("ecology_facts"):
+		ecology_flat_facts=prepared["ecology_facts"]["flat"]
+		ecology_dry_facts=prepared["ecology_facts"]["dry"]
 	if prepared.has("generator"): generator=prepared["generator"]
 	else:
 		generator = Generator.new()
@@ -177,7 +201,33 @@ func set_pick_enabled(enabled: bool) -> void:
 static func prepare_sector(seed_number: int,is_cave: bool,delta: Dictionary,page: Vector2i) -> Dictionary:
 	var gen := Generator.new()
 	gen.configure_uncached(seed_number,is_cave,delta,page)
-	return {"generator":gen,"water":water_data(gen,delta)}
+	var result: Dictionary={"generator":gen,"water":water_data(gen,delta)}
+	if not is_cave and delta.is_empty():
+		result["ecology_facts"]=prepare_ecology_facts(gen)
+	return result
+
+# Pure worker data: no scene objects or player state. Each aligned nav cell
+# consists of 4x4 local voxel columns. Edits use the live predicate instead.
+static func prepare_ecology_facts(gen: Generator) -> Dictionary:
+	var flat:=PackedByteArray(); var dry_flags:=PackedByteArray()
+	flat.resize(S.SECTOR_WIDTH*S.SECTOR_WIDTH); dry_flags.resize(flat.size())
+	var limit:=gen.height_limit()
+	var base:=gen.base_levels
+	for z: int in range(S.SECTOR_WIDTH):
+		for x: int in range(S.SECTOR_WIDTH):
+			var i:=z*S.SECTOR_WIDTH+x
+			var v:=Vector2i(x*S.NAV_VOXELS,z*S.NAV_VOXELS)
+			var sample:=v+Vector2i(S.NAV_VOXELS/2,S.NAV_VOXELS/2)
+			var h:=clampi(int(base[sample.y*S.SECTOR_VOXELS+sample.x]),1,limit)
+			var ok:=true
+			for dz: int in range(S.NAV_VOXELS):
+				for dx: int in range(S.NAV_VOXELS):
+					if clampi(int(base[(v.y+dz)*S.SECTOR_VOXELS+v.x+dx]),1,limit)!=h:
+						ok=false; break
+				if not ok: break
+			flat[i]=int(ok)
+			dry_flags[i]=int(gen.fluid_at(sample-Vector2i(S.VOXEL_HALF,S.VOXEL_HALF),h)==Rules.NO_FLUID)
+	return {"flat":flat,"dry":dry_flags}
 
 var wet_columns: int = 0
 var water_quads: int = 0
@@ -334,6 +384,14 @@ func id_at(p: Vector2i) -> int:
 	return (p.y+LIMIT)*(LIMIT*2)+p.x+LIMIT
 
 func dry(p: Vector2i) -> bool:
+	if not ecology_setup_active: return uncached_dry(p)
+	if ecology_facts_valid(p): return bool(ecology_dry_facts[ecology_fact_index(p)])
+	if ecology_dry_cache.has(p): return bool(ecology_dry_cache[p])
+	var ok:=uncached_dry(p)
+	ecology_dry_cache[p]=ok
+	return ok
+
+func uncached_dry(p: Vector2i) -> bool:
 	return not wet_voxel(S.nav_sample(p))
 
 func passable(p: Vector2i) -> bool:
@@ -789,6 +847,14 @@ func remove_object(id: String) -> void:
 	if blocks_navigation: rebuild_navigation()
 
 func flat_patch(p: Vector2i) -> bool:
+	if not ecology_setup_active: return uncached_flat_patch(p)
+	if ecology_facts_valid(p): return bool(ecology_flat_facts[ecology_fact_index(p)])
+	if ecology_flat_cache.has(p): return bool(ecology_flat_cache[p])
+	var ok:=uncached_flat_patch(p)
+	ecology_flat_cache[p]=ok
+	return ok
+
+func uncached_flat_patch(p: Vector2i) -> bool:
 	var h := height_at(p)
 	var v := p*S.NAV_VOXELS
 	for z: int in range(v.y,v.y+S.NAV_VOXELS):

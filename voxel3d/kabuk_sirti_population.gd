@@ -5,6 +5,8 @@ const C = preload("res://voxel3d/mob_config.gd")
 const Runtime = preload("res://voxel3d/mob_runtime.gd")
 var runtime: Runtime
 var group_index := 0
+var initial_site_cache: Dictionary={}
+var initial_site_search:=false
 const Visual = preload("res://voxel3d/kabuk_sirti.gd")
 const S = preload("res://voxel3d/scale.gd")
 const DIRECTIONS = C.DIRECTIONS
@@ -60,13 +62,14 @@ func setup(target: World,consumed: Dictionary,protected: Vector2i,seed_value: in
 			if restore_live(id,saved[id]): saved.erase(id)
 		return
 	var id := C.group_member_id(mob_species(),group_index,0)
+	initial_site_cache.clear()
+	initial_site_search=world.ecology_setup_active
 	var best := Vector2i(999,999); var best_score := -INF
 	# Prefer nearby vegetation and water, but don't put the two-metre body
 	# on a steep ledge, in water, or through an existing object.
 	for radius: int in range(4,30):
 		for z: int in range(-radius,radius+1):
-			for x: int in range(-radius,radius+1):
-				if maxi(absi(x),absi(z))!=radius: continue
+			for x: int in (range(-radius,radius+1) if absi(z)==radius else [-radius,radius]):
 				var p := protected+Vector2i(x,z)
 				if not site_ok(p,id): continue
 				var exits := 0
@@ -77,7 +80,9 @@ func setup(target: World,consumed: Dictionary,protected: Vector2i,seed_value: in
 				var score := float(exits)*0.4 + -float(radius)*0.25 + (2.0 if food_at(p) else 0.0) + (3.0 if water_near(p) else 0.0)
 				if score>best_score: best=p; best_score=score
 		if best!=Vector2i(999,999) and radius>=12: break
-	if best==Vector2i(999,999): return
+	if best==Vector2i(999,999):
+		initial_site_search=false; initial_site_cache.clear()
+		return
 	herd_home=best
 	has_herd_home=true
 	# Choose every slot before applying removed IDs: killing slot 0 must
@@ -101,11 +106,21 @@ func setup(target: World,consumed: Dictionary,protected: Vector2i,seed_value: in
 				if has_exit: slots.append(q)
 			if slots.size()>=HERD_SIZE: break
 		if slots.size()>=HERD_SIZE: break
+	initial_site_search=false; initial_site_cache.clear()
 	for i: int in range(slots.size()):
 		var member_id := C.group_member_id(mob_species(),group_index,i)
 		if not removed.has(member_id): spawn(member_id,slots[i])
 
 func site_ok(p: Vector2i,except: String) -> bool:
+	# Initial slots are selected before any bodies are added; the exception
+	# ID, player cell and occupancy stay constant during this atomic search.
+	if not initial_site_search: return uncached_site_ok(p,except)
+	if initial_site_cache.has(p): return bool(initial_site_cache[p])
+	var ok:=uncached_site_ok(p,except)
+	initial_site_cache[p]=ok
+	return ok
+
+func uncached_site_ok(p: Vector2i,except: String) -> bool:
 	if not Runtime.terrain_site(world,p,mob_species(),runtime if runtime!=null and runtime.initialized else null): return false
 	if runtime!=null and runtime.initialized: return not runtime.mob_occupied(world,p,mob_species(),except)
 	if not world.inside(p): return false

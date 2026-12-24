@@ -150,6 +150,12 @@ jobs:
           timeout 120 godot --headless --path . -s res://voxel3d/tests/kirikdis_gameplay_test.gd 2>&1 | tee "$RUNNER_TEMP/fast-kirikdis.log"
           grep -F 'KIRIKDIS_GAMEPLAY_FAILURES=0' "$RUNNER_TEMP/fast-kirikdis.log"
           if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "$RUNNER_TEMP"/fast-{mobs,kirikdis}.log; then exit 1; fi
+      - name: Production native and ecology parity
+        run: |
+          set -euo pipefail
+          timeout 120 godot --headless --path . -s res://voxel3d/tests/production_performance_parity.gd 2>&1 | tee "$RUNNER_TEMP/production-perf-parity.log"
+          grep -F 'TAMU_PRODUCTION_PERF_PARITY' "$RUNNER_TEMP/production-perf-parity.log" | grep -F 'failures=0'
+          if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "$RUNNER_TEMP/production-perf-parity.log"; then exit 1; fi
       - name: Performance probe lifecycle smoke
         run: |
           set -euo pipefail

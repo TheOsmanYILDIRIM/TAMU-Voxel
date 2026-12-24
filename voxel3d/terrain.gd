@@ -145,11 +145,15 @@ func _get_used_channels_mask() -> int:
 func _generate_block(buffer: VoxelBuffer,origin: Vector3i,lod: int) -> void:
 	var size := buffer.get_size()
 	if lod!=0 or origin.y>=height_limit() or origin.y+size.y<=0: return
+	var fast_columns := not legacy and edits.is_empty()
 	for z: int in range(size.z):
 		for x: int in range(size.x):
 			var p := Vector2i(origin.x+x,origin.z+z)
 			if not inside(p): continue
-			var h := height_at(p)
+			var h := clampi(int(base_levels[index_of(p)]),1,height_limit()) if fast_columns else height_at(p)
+			if not legacy and fast_columns:
+				fill_v4_column(buffer,origin,size,x,z,p,h)
+				continue
 			var top := surface_type(p,h)
 			if not legacy:
 				fill_v4_column(buffer,origin,size,x,z,p,h)
