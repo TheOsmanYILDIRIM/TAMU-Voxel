@@ -25,6 +25,19 @@ func run() -> void:
 	probe.stop(game,true)
 	check(not probe.running and probe.report["stages"].size()==1 and probe.report["stages"][0]["summary"]["p95_ms"]==16.0,"completed stage summary")
 	check(FileAccess.file_exists(Probe.OUTPUT),"single LOG backup")
+	var shadow_mode: int=game.sun.directional_shadow_mode
+	probe.start(game,0.0,65.0,true)
+	check(probe.active_modes.size()==3 and probe.mode=="live_baseline" and probe.sample_usec==65000000,"65 second live test configuration")
+	probe.set_mode(game,"live_single_shadow")
+	check(game.sun.directional_shadow_mode==DirectionalLight3D.SHADOW_ORTHOGONAL,"temporary single shadow projection")
+	probe.set_mode(game,"live_baseline_end")
+	check(game.sun.directional_shadow_mode==shadow_mode,"live baseline restores original projection")
+	probe.rows.append({"frame_ms":65000.0,"cpu_us":{}})
+	probe.stage_motion=5.0; probe.stage_attacks=2
+	probe.finish_stage()
+	check(probe.stages[0]["summary"]["valid_live_sample"]==true,"valid moving combat sample")
+	probe.stop(game)
+	check(game.sun.directional_shadow_mode==shadow_mode and not probe.running,"live stop restores original projection")
 	game.queue_free()
 	await process_frame
 	print("PERF_PROBE_FAILURES=",failures)

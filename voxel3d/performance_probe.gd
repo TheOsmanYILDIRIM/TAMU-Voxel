@@ -1,6 +1,7 @@
 extends RefCounted
 # Opt-in, real game A/B diagnosis. Never change default quality settings.
 const MODES := ["baseline","no_shadows","no_trees","no_vegetation","simple_terrain","no_nav_dispatch","no_mob_sim","no_mob_poses","no_stream_pump","baseline_end","walking_baseline"]
+const PLAY_MODES := ["live_baseline","live_single_shadow","live_baseline_end"]
 const OUTPUT := "user://TAMU-performance.log"
 const FILE_NAME := "TAMU-performance.log"
 var running := false
@@ -17,6 +18,20 @@ var stages: Array = []
 var saved_nodes: Array = []
 var saved_materials: Array = []
 var saved_shadow := true
+var saved_shadow_mode:=1
+var active_modes: Array=[]
+var live_play:=false
+var stage_motion:=0.0
+var stage_attacks:=0
+var stage_damage_events:=0
+var stage_seam_changes:=0
+var last_position:=Vector3.ZERO
+var last_region:=""
+var last_sector:=Vector2i.ZERO
+var last_hp:=0.0
+var last_attack_cooldown:=0.0
+var stage_paused_us:=0
+var sampled_us:=0
 var report: Dictionary = {}
 var initial_position := Vector3.ZERO
 var download_path := ""
@@ -48,10 +63,12 @@ func restore(game: Node3D) -> void:
 		if is_instance_valid(mat): mat.set_shader_parameter("diagnostic_simple",entry[1])
 	saved_materials.clear()
 	game.sun.shadow_enabled=saved_shadow
+	game.sun.directional_shadow_mode=saved_shadow_mode
 func set_mode(game: Node3D,name: String) -> void:
 	restore(game)
 	mode=name
 	if mode=="no_shadows": game.sun.shadow_enabled=false
+	if mode=="live_single_shadow": game.sun.directional_shadow_mode=DirectionalLight3D.SHADOW_ORTHOGONAL
 	for target: Variant in pages(game):
 		if mode=="no_trees":
 			hide_node(target.tree_batch_root)
@@ -66,14 +83,23 @@ func set_mode(game: Node3D,name: String) -> void:
 	last_frame=phase_start
 	last_snapshot=0
 	rows.clear(); snapshots.clear(); buckets.clear()
-func start(game: Node3D,warm: float=2.5,duration: float=8.0) -> void:
+	stage_motion=0.0; stage_attacks=0; stage_damage_events=0; stage_seam_changes=0; stage_paused_us=0; sampled_us=0
+	last_position=game.player.global_position; last_hp=game.hp; last_attack_cooldown=game.attack_cooldown
+	last_sector=game.active_sector; last_region=game.region
+func start(game: Node3D,warm: float=2.5,duration: float=8.0,live: bool=false) -> void:
 	if running: stop(game)
 	saved_shadow=game.sun.shadow_enabled
+	saved_shadow_mode=game.sun.directional_shadow_mode
+	live_play=live
+	active_modes=PLAY_MODES.duplicate() if live else MODES.duplicate()
 	initial_position=game.player.global_position
 	warm_usec=int(warm*1000000.0); sample_usec=int(duration*1000000.0)
 	stages.clear(); index=0; running=true; download_path=""
 	report={"schema":1,"device":OS.get_model_name(),"os":OS.get_name(),"os_version":OS.get_version(),"cpu":OS.get_processor_name(),"gpu":RenderingServer.get_video_adapter_name(),"gpu_api":RenderingServer.get_video_adapter_api_version(),"renderer":RenderingServer.get_current_rendering_method(),"godot":Engine.get_version_info().get("string",""),"started":Time.get_datetime_string_from_system(),"window_px":str(DisplayServer.window_get_size()),"viewport_px":str(game.get_viewport().get_visible_rect().size),"fps_cap":Engine.max_fps,"vsync":int(DisplayServer.window_get_vsync_mode()),"warm_seconds":warm,"sample_seconds":duration,"tree_mode":str(game.tree_bake_ok)}
-	set_mode(game,MODES[0])
+	report["schema"]=2
+	report["profile"]="live_play_65s" if live_play else "short_diagnostic"
+	report["default_shadow_mode"]=saved_shadow_mode
+	set_mode(game,active_modes[0])
 func monitor(id: int) -> Variant:
 	var value: float=Performance.get_monitor(id)
 	return value if value>0.0 else null
@@ -115,24 +141,50 @@ func finish_stage() -> void:
 	times.sort()
 	for key: String in sums: sums[key]=float(sums[key])/maxi(1,times.size())
 	var summary := {"mode":mode,"frames":times.size(),"fps":1000.0*float(times.size())/maxf(sum,0.001),"p50_ms":percentile(times,0.5),"p95_ms":percentile(times,0.95),"p99_ms":percentile(times,0.99),"max_ms":percentile(times,1.0),"over_33ms":slow33,"over_50ms":slow50,"mean_cpu_ms":sums,"peak_cpu_ms":peaks}
+	summary["movement_m"]=stage_motion
+	summary["attacks"]=stage_attacks
+	summary["damage_events"]=stage_damage_events
+	summary["sector_or_region_changes"]=stage_seam_changes
+	summary["paused_seconds"]=float(stage_paused_us)/1000000.0
+	summary["sampled_seconds"]=sum/1000.0
+	summary["valid_live_sample"]=live_play and sum>=sample_usec/1000.0 and stage_motion>=3.0 and stage_attacks>0
 	stages.append({"summary":summary,"frames":rows.duplicate(true),"snapshots":snapshots.duplicate(true)})
 	print("TAMU_PERF_STAGE ",JSON.stringify(summary))
 func tick(game: Node3D) -> void:
 	if not running: return
 	var now := Time.get_ticks_usec()
+	if live_play and (game.paused_game or game.death or not game.ready_world):
+		if game.death:
+			stop(game)
+			return
+		var gap:=maxi(0,now-last_frame)
+		phase_start+=gap; stage_paused_us+=gap; last_frame=now
+		last_position=game.player.global_position; last_hp=game.hp; last_attack_cooldown=game.attack_cooldown
+		last_sector=game.active_sector; last_region=game.region
+		buckets.clear()
+		return
 	var elapsed := now-phase_start
 	if elapsed>=warm_usec and last_frame>=phase_start+warm_usec:
+		var at: Vector3=game.player.global_position
+		if game.active_sector==last_sector and game.region==last_region:
+			stage_motion+=at.distance_to(last_position)
+		else: stage_seam_changes+=1
+		if game.attack_cooldown>last_attack_cooldown+0.05: stage_attacks+=1
+		if game.hp<last_hp: stage_damage_events+=1
+		sampled_us+=now-last_frame
 		rows.append({"elapsed_ms":float(elapsed)/1000.0,"frame_ms":float(now-last_frame)/1000.0,"cpu_us":buckets.duplicate()})
 		if last_snapshot==0 or now-last_snapshot>=1000000:
 			snapshot(game,float(elapsed)/1000.0)
 			last_snapshot=now
+	last_position=game.player.global_position; last_hp=game.hp; last_attack_cooldown=game.attack_cooldown
+	last_sector=game.active_sector; last_region=game.region
 	last_frame=now
 	buckets.clear()
-	if elapsed<warm_usec+sample_usec: return
+	if sampled_us<sample_usec: return
 	finish_stage()
 	index+=1
-	if index>=MODES.size(): stop(game,true)
-	else: set_mode(game,MODES[index])
+	if index>=active_modes.size(): stop(game,true)
+	else: set_mode(game,active_modes[index])
 func stop(game: Node3D,completed: bool=false) -> void:
 	if not running: return
 	restore(game); running=false; mode=""

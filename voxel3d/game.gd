@@ -1012,7 +1012,9 @@ func _process(delta: float) -> void:
 	var was_running := perf_probe.running
 	var old_mode := perf_probe.mode
 	perf_probe.tick(self)
-	if perf_probe.running and perf_probe.mode!=old_mode and perf_probe.mode=="walking_baseline": message("Tanı son aşama: şimdi normal şekilde yürü.")
+	if perf_probe.running and perf_probe.mode!=old_mode:
+		if perf_probe.live_play: message("Canlı test: "+perf_probe.mode+" — yürümeye ve savaşmaya devam et.")
+		elif perf_probe.mode=="walking_baseline": message("Tanı son aşama: şimdi normal şekilde yürü.")
 	if was_running and not perf_probe.running: finish_performance_probe()
 
 func update_performance() -> void:
@@ -1045,7 +1047,7 @@ func update_performance() -> void:
 	if mob_runtime!=null:
 		var m := mob_runtime.metrics()
 		performance_hud.text += "\nMob %d/%d | Uzak %d | Nav %d\nAI %d/%d %.2fms | Pose %d/%d %.2fms" % [m["visible"],m["actors"],m["coarse"],m["paths"],m["decisions"],m["ai_quota"],float(m["ai_usec"])/1000.0,m["poses"],m["pose_quota"],float(m["pose_usec"])/1000.0]
-	if perf_probe.running: performance_hud.text += "\nTanı: %s (%d/%d)" % [perf_probe.mode,perf_probe.index+1,PerfProbe.MODES.size()]
+	if perf_probe.running: performance_hud.text += "\nTanı: %s (%d/%d)" % [perf_probe.mode,perf_probe.index+1,perf_probe.active_modes.size()]
 	performance_elapsed = 0.0
 	performance_frames = 0
 	performance_worst = 0.0
@@ -1071,6 +1073,19 @@ func toggle_performance_probe() -> void:
 	performance_hud.visible=true
 	perf_probe.start(self)
 	message("Tanı başladı. Son yürüme aşamasına kadar aynı yerde kal.")
+
+func toggle_live_performance_probe() -> void:
+	clear_panel()
+	if perf_probe.running:
+		perf_probe.stop(self)
+		finish_performance_probe()
+		return
+	if not ready_world or paused_game or death or not tree_bake_finished:
+		message("Ölçüm için yüklenmiş ve duraklatılmamış canlı dünya gerekli.")
+		return
+	performance_hud.visible=true
+	perf_probe.start(self,5.0,65.0,true)
+	message("3 × 65 sn: her aşamada benzer şekilde yürü ve savaş. Gölge ayarı geçici.")
 
 func finish_performance_probe() -> void:
 	if not perf_probe.download_path.is_empty():
@@ -1380,6 +1395,7 @@ func show_settings() -> void:
 	button(box,"Duraklat / Sürdür",func(): paused_game = not paused_game; message("Duraklatıldı" if paused_game else "Sürüyor"))
 	button(box,"FPS / performans aç-kapat",toggle_performance)
 	button(box,"Performans tanısı: başlat / durdur",toggle_performance_probe)
+	button(box,"65 sn canlı oyun testi: başlat / durdur",toggle_live_performance_probe)
 	button(box,"Performans LOG dosyasını kaydet",export_performance_probe)
 	button(box,"Sesi aç / kapat",func(): AudioServer.set_bus_mute(0,not AudioServer.is_bus_mute(0)))
 
