@@ -1,0 +1,94 @@
+name: TAMU - adjacent historical FPS regression localization
+on:
+  push:
+    branches: ['main']
+    paths:
+      - '.github/workflows/fps-regression-bisect.yml'
+      - '.github/fps-regression-bisect/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  paired:
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        include:
+          - label: 01-first-stream
+            ref: d3ec900645d51a280c520d731e582ae5ce589300
+            next: b44fd4130ab1f54ea855cc1849dfa75b0c1536ca
+          - label: 02-seam-preload
+            ref: b44fd4130ab1f54ea855cc1849dfa75b0c1536ca
+            next: 40267eb5e8523878c353d15f4ba3dda0b7618be1
+          - label: 03-corner-pages
+            ref: 40267eb5e8523878c353d15f4ba3dda0b7618be1
+            next: 7e7a640c716e196369255c726f7731bd6a243b8f
+          - label: 04-live-window
+            ref: 7e7a640c716e196369255c726f7731bd6a243b8f
+            next: af2e48a2af491d29255e541d7c4ce74b0ffaeff7
+          - label: 05-stream-slicing
+            ref: af2e48a2af491d29255e541d7c4ce74b0ffaeff7
+            next: cf8fce0dc28703ba1e066c371d923ddadd125a40
+          - label: 06-december-mobs
+            ref: cf8fce0dc28703ba1e066c371d923ddadd125a40
+            next: 2d2f1a9c211d982c2de77f95bf477a521dc97d11
+          - label: 07-new-mobs
+            ref: 2d2f1a9c211d982c2de77f95bf477a521dc97d11
+            next: 6ac8a576cc20366407aa549b0d45d6869e621d3f
+          - label: 08-current
+            ref: 6ac8a576cc20366407aa549b0d45d6869e621d3f
+            next: 1e82c3ebb2b219d478a1ccc5aad6ba851ae451a3
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Stage common test harness
+        run: |
+          mkdir -p "$RUNNER_TEMP/history-harness" "$RUNNER_TEMP/history-results"
+          cp .github/fps-regression-bisect/{history_benchmark.gd,stage_history.py,run_history.sh} "$RUNNER_TEMP/history-harness/"
+          echo "BENCH_DIR=$RUNNER_TEMP/history-harness" >> "$GITHUB_ENV"
+      - name: Install verified common engine and bake dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install numpy scipy numba Pillow opencv-python-headless
+          archive=Godot_v4.7.2-stable_linux.x86_64.zip
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          echo "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  $RUNNER_TEMP/$archive" | sha512sum -c
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot-bin"
+          mv "$RUNNER_TEMP/godot-bin/Godot_v4.7.2-stable_linux.x86_64" "$RUNNER_TEMP/godot-bin/godot"
+          chmod +x "$RUNNER_TEMP/godot-bin/godot"
+          echo "$RUNNER_TEMP/godot-bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ matrix.ref }}
+          path: candidate
+          persist-credentials: false
+      - name: Candidate 65 second gameplay with shadows enabled
+        working-directory: candidate
+        env:
+          HISTORY_REF: ${{ matrix.ref }}
+          HISTORY_MODE: baseline
+          HISTORY_OUTPUT: ${{ runner.temp }}/history-results/candidate.log
+        run: bash "$BENCH_DIR/run_history.sh"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: always()
+        with:
+          ref: ${{ matrix.next }}
+          path: current
+          persist-credentials: false
+      - name: Immediately later revision on the same runner
+        if: always()
+        working-directory: current
+        env:
+          HISTORY_REF: ${{ matrix.next }}
+          HISTORY_MODE: baseline
+          HISTORY_OUTPUT: ${{ runner.temp }}/history-results/current.log
+        run: bash "$BENCH_DIR/run_history.sh"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fps-regression-pair-${{ matrix.label }}
+          path: ${{ runner.temp }}/history-results/
