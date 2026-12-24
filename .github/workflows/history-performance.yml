@@ -1,0 +1,87 @@
+name: TAMU - historical performance regression
+on:
+  push:
+    branches: ['main']
+    paths:
+      - '.github/workflows/history-performance.yml'
+      - '.github/performance/history_benchmark.gd'
+      - '.github/performance/stage_history.py'
+      - '.github/performance/run_history.sh'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  paired:
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - label: pre-stream
+            ref: d3ec900645d51a280c520d731e582ae5ce589300
+            mode: baseline
+          - label: post-stream
+            ref: cf8fce0dc28703ba1e066c371d923ddadd125a40
+            mode: baseline
+          - label: pre-new-mobs
+            ref: 2d2f1a9c211d982c2de77f95bf477a521dc97d11
+            mode: baseline
+          - label: single-page
+            ref: f0a0399204389c93b62db726e90a02d915f8b518
+            mode: single_page
+          - label: no-neighbor-ecology
+            ref: f0a0399204389c93b62db726e90a02d915f8b518
+            mode: no_neighbor_ecology
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Stage common test harness
+        run: |
+          mkdir -p "$RUNNER_TEMP/history-harness" "$RUNNER_TEMP/history-results"
+          cp .github/performance/{history_benchmark.gd,stage_history.py,run_history.sh} "$RUNNER_TEMP/history-harness/"
+          echo "BENCH_DIR=$RUNNER_TEMP/history-harness" >> "$GITHUB_ENV"
+      - name: Install verified common engine and bake dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install numpy scipy numba Pillow opencv-python-headless
+          archive=Godot_v4.7.2-stable_linux.x86_64.zip
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          echo "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  $RUNNER_TEMP/$archive" | sha512sum -c
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot-bin"
+          mv "$RUNNER_TEMP/godot-bin/Godot_v4.7.2-stable_linux.x86_64" "$RUNNER_TEMP/godot-bin/godot"
+          chmod +x "$RUNNER_TEMP/godot-bin/godot"
+          echo "$RUNNER_TEMP/godot-bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ matrix.ref }}
+          path: candidate
+          persist-credentials: false
+      - name: Candidate 65 second gameplay with shadows enabled
+        working-directory: candidate
+        env:
+          HISTORY_REF: ${{ matrix.ref }}
+          HISTORY_MODE: ${{ matrix.mode }}
+          HISTORY_OUTPUT: ${{ runner.temp }}/history-results/candidate.log
+        run: bash "$BENCH_DIR/run_history.sh"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: always()
+        with:
+          ref: f0a0399204389c93b62db726e90a02d915f8b518
+          path: current
+          persist-credentials: false
+      - name: Current reference on the same runner
+        if: always()
+        working-directory: current
+        env:
+          HISTORY_REF: f0a0399204389c93b62db726e90a02d915f8b518
+          HISTORY_MODE: baseline
+          HISTORY_OUTPUT: ${{ runner.temp }}/history-results/current.log
+        run: bash "$BENCH_DIR/run_history.sh"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: historical-pair-${{ matrix.label }}
+          path: ${{ runner.temp }}/history-results/
