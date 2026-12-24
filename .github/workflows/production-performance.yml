@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/production-performance.yml'
       - '.github/production-performance/**'
+      - 'voxel3d/hybrid_oak.gd'
+      - 'voxel3d/tests/bake_tree_source.gd'
   workflow_dispatch:
 permissions:
   contents: read

@@ -113,7 +113,9 @@ static func packed_parts(family: String) -> Array[ArrayMesh]:
 	var path := PACKED_TREE_DIR+family+".res"
 	if not ResourceLoader.exists(path): return []
 	var library := ResourceLoader.load(path,"MeshLibrary",ResourceLoader.CACHE_MODE_IGNORE) as MeshLibrary
-	if library==null or not library.has_item(0) or not library.has_item(1): return []
+	if library==null: return []
+	var items := library.get_item_list()
+	if not items.has(0) or not items.has(1): return []
 	var wood := library.get_item_mesh(0) as ArrayMesh
 	var foliage := library.get_item_mesh(1) as ArrayMesh
 	if wood==null or foliage==null or wood.get_surface_count()!=1 or foliage.get_surface_count()!=1: return []
