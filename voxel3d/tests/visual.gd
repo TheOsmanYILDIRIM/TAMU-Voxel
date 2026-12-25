@@ -243,6 +243,18 @@ func capture() -> void:
 			# Art-review capture only. The ordinary gameplay screenshot above retains real occlusion.
 			game.set_process(false)
 			var plants: Variant=game.world.vegetation
+			var contact_fixture: Node3D=null
+			if is_instance_valid(plants) and not plants.render_cards:
+				if plants.get_child_count()!=0 or plants.pool!=null:
+					push_error("CAPTURE_FAILED production vegetation still renders")
+					quit(1)
+					return
+				# Keep the old contact visual regression independent of production.
+				contact_fixture=preload("res://voxel3d/vegetation.gd").new()
+				game.world.add_child(contact_fixture)
+				contact_fixture.set("render_cards",true)
+				contact_fixture.call("build",game.world)
+				plants=contact_fixture
 			if is_instance_valid(plants):
 				var contacted: int=0
 				for family: int in range(3):
@@ -273,6 +285,7 @@ func capture() -> void:
 					return
 				print("TAMU_VEGETATION_CONTACT_CAPTURE_OK ",plants.active_keys.size()," families=",contacted)
 				for key: Vector2i in plants.active_keys.duplicate(): plants.release(key)
+			if is_instance_valid(contact_fixture): contact_fixture.free()
 			for body: Node3D in game.world.objects.values():
 				if body.has_meta("voxel_tree_v2"): Trees.set_occluded(body,false)
 			game.world.sync_tree_batches()
