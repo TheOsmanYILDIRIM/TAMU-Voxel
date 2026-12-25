@@ -602,6 +602,8 @@ func configure_variant(name: String,zoom: float) -> void:
 	camera_at(0.0)
 
 func run() -> void:
+	# Diagnostic compares legacy groups with the isolated independently grouped candidate.
+	OS.set_environment("TAMU_TREE_LEGACY_BATCH","1")
 	Engine.max_fps=0
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	game=load("res://voxel3d/main.tscn").instantiate()

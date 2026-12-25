@@ -1142,9 +1142,10 @@ func rebuild_tree_batches() -> void:
 		var card := body.get_node("VoxelImpostor") as MeshInstance3D
 		var shadow := body.get_node("VoxelShadow") as MeshInstance3D
 		var sector := Vector2i(floori(body.position.x/TREE_BATCH_METRES),floori(body.position.z/TREE_BATCH_METRES))
-		var key := str(body.get_meta("voxel_tree_v2"))+":"+str(sector)
+		var family:=str(body.get_meta("voxel_tree_v2"))
+		var key:=VoxelTrees.batch_key(family,sector)
 		if not tree_batches.has(key):
-			tree_batches[key] = {"members":[],"color_mesh":card.mesh,"shadow_mesh":shadow.mesh}
+			tree_batches[key]={"members":[],"color_mesh":VoxelTrees.batch_mesh(family,"color"),"shadow_mesh":VoxelTrees.batch_mesh(family,"shadow"),"array":VoxelTrees.has_array_pair(family)}
 		tree_batches[key]["members"].append(body)
 		tree_impostor_total += 1
 		body.set_meta("voxel_batched",true)
@@ -1154,6 +1155,7 @@ func rebuild_tree_batches() -> void:
 			var node := MultiMeshInstance3D.new()
 			var mm := MultiMesh.new()
 			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.use_custom_data=bool(group["array"])
 			mm.mesh = group[kind+"_mesh"]
 			mm.instance_count = group["members"].size()
 			mm.visible_instance_count = 0
@@ -1179,10 +1181,21 @@ func sync_tree_batches(shadow_only: bool = false) -> void:
 			var shadow_transform := shadow.global_transform
 			if tree_light_initialized:
 				shadow_transform.basis = tree_light_basis
-			shadow_node.multimesh.set_instance_transform(count,inverse*shadow_transform)
+			var family:=str(body.get_meta("voxel_tree_v2"))
+			var tr:=inverse*shadow_transform
+			if group["array"]:
+				var quad: QuadMesh=shadow.mesh
+				tr.basis=Basis(tr.basis.x*quad.size.x,tr.basis.y*quad.size.y,tr.basis.z)
+				shadow_node.multimesh.set_instance_custom_data(count,Color(float(VoxelTrees.baked[family]["shadow"]["array_layer"])/255.0,0.0,0.0,1.0))
+			shadow_node.multimesh.set_instance_transform(count,tr)
 			if not shadow_only:
 				var card := body.get_node("VoxelImpostor") as MeshInstance3D
-				color_node.multimesh.set_instance_transform(count,inverse*card.global_transform)
+				tr=inverse*card.global_transform
+				if group["array"]:
+					var quad: QuadMesh=card.mesh
+					tr.basis=Basis(tr.basis.x*quad.size.x,tr.basis.y*quad.size.y,tr.basis.z)
+					color_node.multimesh.set_instance_custom_data(count,Color(float(VoxelTrees.baked[family]["color"]["array_layer"])/255.0,0.0,0.0,1.0))
+				color_node.multimesh.set_instance_transform(count,tr)
 			count += 1
 		shadow_node.multimesh.visible_instance_count = count
 		if not shadow_only:

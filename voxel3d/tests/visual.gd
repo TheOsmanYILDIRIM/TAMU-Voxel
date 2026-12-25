@@ -79,7 +79,7 @@ func capture() -> void:
 				else:
 					age_variants[visual_id]=true
 				var sector := Vector2i(floori(body.position.x/TreeWorld.TREE_BATCH_METRES),floori(body.position.z/TreeWorld.TREE_BATCH_METRES))
-				expected_batches[visual_id+":"+str(sector)]=true
+				expected_batches[Trees.batch_key(visual_id,sector)]=true
 				installed += 1
 				if not bool(body.get_meta("voxel_canopy_hidden",false)):
 					active += 1
@@ -95,6 +95,19 @@ func capture() -> void:
 					push_error("CAPTURE_FAILED shadow batch mismatch")
 					quit(1)
 					return
+				if group["array"]:
+					var cursor_i:=0
+					for body: Node3D in group["members"]:
+						if not is_instance_valid(body) or bool(body.get_meta("voxel_canopy_hidden",false)): continue
+						var family:=str(body.get_meta("voxel_tree_v2"))
+						for kind: String in ["color","shadow"]:
+							var mm: MultiMesh=group[kind].multimesh
+							var layer:=roundi(mm.get_instance_custom_data(cursor_i).r*255.0)
+							var data: Dictionary=Trees.baked[family][kind]
+							var expected_tex: Texture2DArray=Trees.array_batch_meshes[data["array_key"]].material.get_shader_parameter("tree_images")
+							if layer!=int(data["array_layer"]) or mm.mesh.material.get_shader_parameter("tree_images")!=expected_tex:
+								push_error("CAPTURE_FAILED array layer mapping"); quit(1); return
+						cursor_i+=1
 				actual += color_node.multimesh.visible_instance_count
 			if families.size() != Trees.ACTIVE_FAMILIES.size() or installed!=game.world.tree_impostor_total or active!=actual or active!=game.world.tree_impostor_count or game.world.tree_batches.size()!=expected_batches.size():
 
@@ -106,6 +119,12 @@ func capture() -> void:
 				for kind: String in ["color","shadow"]:
 					var pixels: Image = Trees.baked[family][kind]["image"]
 					var expected := Trees.bake_size(family,kind)
+					var data: Dictionary=Trees.baked[family][kind]
+					if data.has("array_key"):
+						var tex: Texture2DArray=Trees.array_batch_meshes[data["array_key"]].material.get_shader_parameter("tree_images")
+						var uploaded:=tex.get_layer_data(int(data["array_layer"]))
+						if uploaded==null or uploaded.get_data()!=pixels.get_data():
+							push_error("CAPTURE_FAILED array source texel/mip parity "+family+" "+kind); quit(1); return
 					if pixels.get_size()!=Vector2i(expected,expected) or not pixels.has_mipmaps():
 						push_error("CAPTURE_FAILED impostor size/mips "+family+" "+kind)
 						quit(1)
@@ -114,6 +133,8 @@ func capture() -> void:
 					push_error("CAPTURE_FAILED tree image")
 					quit(1)
 					return
+			if OS.get_environment("TAMU_TREE_LEGACY_BATCH")!="1" and Trees.array_batch_meshes.is_empty():
+				push_error("CAPTURE_FAILED no tree texture arrays"); quit(1); return
 			print("TAMU_TREE_TEXTURE_QUALITY_OK 80 color/shadow pairs")
 			# Shared physical camera/scale: no per-sapling zoom or recentering.
 			if OS.get_environment("TAMU_REQUIRE_PACKAGED")!="1":

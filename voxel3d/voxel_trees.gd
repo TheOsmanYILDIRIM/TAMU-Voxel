@@ -22,6 +22,8 @@ static func bake_size(family: String, kind: String = "color") -> int:
 static var sources: Dictionary = {}
 static var baked: Dictionary = {}
 static var bake_origin := "none"
+static var array_batch_meshes: Dictionary={}
+static var last_light_factor: float=-1.0
 
 static func source(family: String) -> Dictionary:
 	assert(family in BAKE_FAMILIES)
@@ -331,43 +333,124 @@ static func capture(host: Node, mesh: Mesh, direction: Vector3, light_basis: Bas
 # The existing visual CI job produces these textures from the approved source
 # meshes. Export uses the exact same resources, so mobile need not read back a
 # framebuffer or render tens of thousands of source triangles to create cards.
+# Group by resolution: no padding, resampling, or duplicate GPU copies.
+# A batch quad is unit-sized; per-family individual quads retain their size.
+static func array_group(kind: String,resolution: int) -> String:
+	return kind+":"+str(resolution)
+
+static func make_array_group(key: String,images: Array[Image]) -> Texture2DArray:
+	if OS.get_environment("TAMU_TREE_LEGACY_BATCH")=="1": return null
+	var tex:=Texture2DArray.new()
+	if tex.create_from_images(images)!=OK: return null
+	var mat:=ShaderMaterial.new()
+	mat.shader=preload("res://voxel3d/voxel_tree_array.gdshader")
+	mat.set_shader_parameter("tree_images",tex)
+	mat.set_shader_parameter("use_instance_layer",true)
+	var quad:=QuadMesh.new()
+	quad.size=Vector2.ONE
+	quad.material=mat
+	array_batch_meshes[key]=quad
+	print("TAMU_TREE_ARRAY_PACKED ",key," layers=",images.size())
+	return tex
+
+static func individual_material(img: Image,tex: Texture2DArray,layer: int) -> ShaderMaterial:
+	var mat:=ShaderMaterial.new()
+	if tex!=null:
+		mat.shader=preload("res://voxel3d/voxel_tree_array.gdshader")
+		mat.set_shader_parameter("tree_images",tex)
+		mat.set_shader_parameter("individual_layer",float(layer))
+	else:
+		mat.shader=preload("res://voxel3d/voxel_tree_impostor.gdshader")
+		mat.set_shader_parameter("tree_image",ImageTexture.create_from_image(img))
+	return mat
+
 static func load_packaged() -> bool:
-	var loaded: Dictionary = {}
-	var light_basis := Basis.from_euler(BAKE_LIGHT * PI / 180.0)
+	var loaded: Dictionary={}
+	var groups: Dictionary={}
+	var bounds_by_family: Dictionary={}
+	var light_basis:=Basis.from_euler(BAKE_LIGHT*PI/180.0)
+	array_batch_meshes.clear()
+	last_light_factor=-1.0
 	for family: String in BAKE_FAMILIES:
-		var bounds: AABB = source(family)["full"].get_aabb() if family in Hybrid.VARIANTS else Hybrid.bounds(family)
-		var pair: Dictionary = {}
+		bounds_by_family[family]=source(family)["full"].get_aabb() if family in Hybrid.VARIANTS else Hybrid.bounds(family)
+		loaded[family]={}
 		for kind: String in ["color","shadow"]:
-			var resolution := bake_size(family,kind)
-			var path := "res://voxel3d/baked/"+family+"-"+kind+".res"
-			if not ResourceLoader.exists(path):
-				return false
-			# Load CPU-side baked pixels directly; avoid GPU readback on mobile.
-			var img := ResourceLoader.load(path,"Image",ResourceLoader.CACHE_MODE_IGNORE) as Image
-			if img == null or img.is_empty() or img.get_width()!=resolution or img.get_height()!=resolution:
-				return false
-			var tex := ImageTexture.create_from_image(img)
-			var used := img.get_used_rect()
-			var minimum := 6 if resolution==AGE_SIZE else 20
+			var key:=array_group(kind,bake_size(family,kind))
+			if not groups.has(key): groups[key]=[]
+			groups[key].append([family,kind])
+	# Only one resolution group of CPU images is needed at a time on Android.
+	for key: String in groups:
+		var images: Array[Image]=[]
+		var entries: Array=groups[key]
+		for entry: Array in entries:
+			var family: String=entry[0]; var kind: String=entry[1]
+			var resolution:=bake_size(family,kind)
+			var path:="res://voxel3d/baked/"+family+"-"+kind+".res"
+			if not ResourceLoader.exists(path): array_batch_meshes.clear(); return false
+			var img:=ResourceLoader.load(path,"Image",ResourceLoader.CACHE_MODE_IGNORE) as Image
+			if img==null or img.is_empty() or img.get_size()!=Vector2i(resolution,resolution) or not img.has_mipmaps():
+				array_batch_meshes.clear(); return false
+			var used:=img.get_used_rect()
+			var minimum:=6 if resolution==AGE_SIZE else 20
 			if used.size.x<minimum or used.size.y<minimum or used.position.x<=0 or used.position.y<=0 or used.end.x>=resolution or used.end.y>=resolution:
-				return false
-			var fit := frame_bounds(bounds, VIEW_DIR if kind=="color" else light_basis.z)
-			var material := ShaderMaterial.new()
-			material.shader = preload("res://voxel3d/voxel_tree_impostor.gdshader")
-			material.set_shader_parameter("tree_image",tex)
-			var quad := QuadMesh.new()
-			quad.size = Vector2.ONE*float(fit["span"])
-			quad.material = material
-			fit["mesh"] = quad
-			# The Android renderer only needs the uploaded texture, not a second
-			# full CPU pixel copy of all 160 baked images.
-			if not OS.has_feature("android"): fit["image"] = img
-			pair[kind] = fit
-		loaded[family] = pair
-	baked = loaded
-	bake_origin = "packaged"
+				array_batch_meshes.clear(); return false
+			images.append(img)
+		var tex:=make_array_group(key,images)
+		for layer: int in range(entries.size()):
+			var family: String=entries[layer][0]; var kind: String=entries[layer][1]
+			var fit:=frame_bounds(bounds_by_family[family],VIEW_DIR if kind=="color" else light_basis.z)
+			var quad:=QuadMesh.new()
+			quad.size=Vector2.ONE*float(fit["span"])
+			quad.material=individual_material(images[layer],tex,layer)
+			fit["mesh"]=quad
+			if tex!=null:
+				fit["array_key"]=key
+				fit["array_layer"]=layer
+			if not OS.has_feature("android"): fit["image"]=images[layer]
+			loaded[family][kind]=fit
+	baked=loaded
+	bake_origin="packaged"
 	print("TAMU_TREE_PACKAGED_OK")
 	return true
+
+# Runtime bake fallback uses the original individual textures until all
+# captures complete. Swap to the same arrays, then release old materials.
+static func group_runtime_bakes() -> void:
+	var groups: Dictionary={}
+	array_batch_meshes.clear()
+	last_light_factor=-1.0
+	for family: String in baked:
+		for kind: String in ["color","shadow"]:
+			var key:=array_group(kind,bake_size(family,kind))
+			if not groups.has(key): groups[key]=[]
+			groups[key].append([family,kind])
+	for key: String in groups:
+		var entries: Array=groups[key]
+		var images: Array[Image]=[]
+		for entry: Array in entries: images.append(baked[entry[0]][entry[1]]["image"])
+		var tex:=make_array_group(key,images)
+		if tex==null: continue
+		for layer: int in range(entries.size()):
+			var fit: Dictionary=baked[entries[layer][0]][entries[layer][1]]
+			var quad: QuadMesh=fit["mesh"]
+			quad.material=individual_material(images[layer],tex,layer)
+			fit["array_key"]=key
+			fit["array_layer"]=layer
+	if OS.has_feature("android"):
+		for pair: Dictionary in baked.values():
+			for kind: String in ["color","shadow"]: pair[kind].erase("image")
+
+static func has_array_pair(family: String) -> bool:
+	return baked.has(family) and baked[family]["color"].has("array_key") and baked[family]["shadow"].has("array_key")
+
+static func batch_key(family: String,sector: Vector2i) -> String:
+	if has_array_pair(family):
+		return str(baked[family]["color"]["array_key"])+":"+str(baked[family]["shadow"]["array_key"])+":"+str(sector)
+	return family+":"+str(sector)
+
+static func batch_mesh(family: String,kind: String) -> Mesh:
+	if has_array_pair(family): return array_batch_meshes[baked[family][kind]["array_key"]]
+	return baked[family][kind]["mesh"]
 
 ## Called once from the persistent game node; headless tests use source meshes.
 static func prepare(host: Node) -> bool:
@@ -386,11 +469,9 @@ static func prepare(host: Node) -> bool:
 			baked.clear()
 			push_warning("TAMU_TREE_BAKE_FAILED " + family + "; using actual voxel mesh")
 			return false
-		if OS.has_feature("android"):
-			color.erase("image")
-			shadow.erase("image")
 		baked[family] = {"color": color, "shadow": shadow}
 		print("TAMU_TREE_BAKE_OK ", family)
+	group_runtime_bakes()
 	bake_origin = "runtime"
 	return true
 
@@ -428,7 +509,14 @@ static func set_occluded(root: Node3D, hidden: bool) -> void:
 ## Fixed-view baked lighting is approximated with a shared day/night tint.
 ## The light-facing shadow silhouette rotates with the sun; its baked shape is fixed.
 static func set_lighting(daylight: float) -> void:
+	var factor:=clampf(0.40 + daylight * 0.60, 0.40, 1.0)
+	if factor==last_light_factor: return
+	last_light_factor=factor
+	for key: String in array_batch_meshes:
+		if key.begins_with("color:"):
+			var shared_quad: QuadMesh=array_batch_meshes[key]
+			shared_quad.material.set_shader_parameter("light_factor",factor)
 	for data: Dictionary in baked.values():
 		var quad: QuadMesh = data["color"]["mesh"]
 		var material := quad.material as ShaderMaterial
-		material.set_shader_parameter("light_factor", clampf(0.40 + daylight * 0.60, 0.40, 1.0))
+		material.set_shader_parameter("light_factor",factor)
