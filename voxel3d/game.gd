@@ -41,6 +41,11 @@ var prey_groups: Array[Node] = []
 var dormant_mobs: Dictionary = {}
 var population_day := -1
 var population_cursor := 0
+var population_hunter_cursor := 0
+var population_search: Dictionary={}
+const POPULATION_SLICE_ATTEMPTS := 6
+const POPULATION_SLICE_USEC := 2000
+const POPULATION_PENDING := "__pending"
 var population_live: Dictionary={}
 var population_adults: Dictionary={}
 var population_occupied: Dictionary={}
@@ -375,7 +380,7 @@ func switch_region(next: String, spawn: Vector2i,preserve_population: bool=true,
 	wildlife = null
 	armored_wildlife = null
 	prey_groups.clear()
-	population_day=-1; population_cursor=0
+	population_day=-1; population_cursor=0; population_hunter_cursor=0; population_search={}
 	hunting = null
 	mob_runtime = null
 	enemy_records.clear()
@@ -682,10 +687,11 @@ func bind_page_ecology(target: World) -> void:
 	restore_population_context(target.ecology.get("population",{}))
 
 func capture_population_context() -> Dictionary:
-	return {"day":population_day,"cursor":population_cursor,"live":population_live,"adults":population_adults,"occupied":population_occupied,"prey":population_prey}
+	return {"day":population_day,"cursor":population_cursor,"hunter_cursor":population_hunter_cursor,"search":population_search,"live":population_live,"adults":population_adults,"occupied":population_occupied,"prey":population_prey}
 
 func restore_population_context(value: Dictionary) -> void:
 	population_day=int(value.get("day",-1)); population_cursor=int(value.get("cursor",0))
+	population_hunter_cursor=int(value.get("hunter_cursor",0)); population_search=value.get("search",{})
 	population_live=value.get("live",{}); population_adults=value.get("adults",{})
 	population_occupied=value.get("occupied",{}); population_prey=int(value.get("prey",0))
 
@@ -2676,7 +2682,7 @@ func census_member(id: String,a: Dictionary,dormant: bool=false) -> void:
 func tick_population(day: int) -> void:
 	if not ready_world or legacy_generation or region!="surface" or day!=clock.day: return
 	if population_day!=day:
-		population_day=day; population_cursor=0; population_passes+=1
+		population_day=day; population_cursor=0; population_hunter_cursor=0; population_search={}; population_passes+=1
 		if is_instance_valid(hunting): hunting.decay_carcasses(day)
 		var removed: Dictionary=state()["removed"]
 		var corpses: Dictionary=state().get("carcasses",{})
@@ -2694,9 +2700,15 @@ func tick_population(day: int) -> void:
 	if population_cursor>=total: return
 	if population_cursor<prey_groups.size():
 		var provider: Node=prey_groups[population_cursor]
-		try_population(provider.mob_species(),int(provider.group_index),provider,day)
+		if try_population(provider.mob_species(),int(provider.group_index),provider,day,true)==POPULATION_PENDING: return
+		population_search={}
 	else:
-		for species: String in MobConfig.hunter_species(region): try_population(species,0,hunting,day)
+		var species_list := MobConfig.hunter_species(region)
+		if population_hunter_cursor<species_list.size():
+			if try_population(species_list[population_hunter_cursor],0,hunting,day,true)==POPULATION_PENDING: return
+			population_search={}
+			population_hunter_cursor+=1
+			if population_hunter_cursor<species_list.size(): return
 	population_cursor+=1
 
 func birth_outcome(species: String,reason: String) -> String:
@@ -2716,7 +2728,7 @@ func population_hidden(p: Vector3) -> bool:
 			if camera.is_position_in_frustum(p+Vector3(x,1,z)): return false
 	return true
 
-func try_population(species: String,group: int,provider: Node,day: int) -> String:
+func try_population(species: String,group: int,provider: Node,day: int,sliced: bool=false) -> String:
 	var entry: Dictionary=MobConfig.SPECIES[species]
 	var predator: bool=entry["category"]=="hunter"
 	var key := species if predator else MobConfig.group_id(species,group,region)
@@ -2743,7 +2755,17 @@ func try_population(species: String,group: int,provider: Node,day: int) -> Strin
 	# Keep the shared armored home exactly as stored, including dormant saves.
 	var rng := RandomNumberGenerator.new()
 	rng.seed=hash(id)+world.sector_seed
-	for attempt: int in range(MobConfig.POPULATION_SITE_BUDGET):
+	var first := 0
+	if sliced and population_search.get("id","")==id:
+		first=int(population_search["attempt"])
+		rng.state=int(population_search["rng"])
+		anchor=population_search["anchor"]
+		has_anchor=bool(population_search["has_anchor"])
+	var began := Time.get_ticks_usec()
+	for attempt: int in range(first,MobConfig.POPULATION_SITE_BUDGET):
+		if sliced and attempt>first and (attempt-first>=POPULATION_SLICE_ATTEMPTS or Time.get_ticks_usec()-began>=POPULATION_SLICE_USEC):
+			population_search={"id":id,"attempt":attempt,"rng":rng.state,"anchor":anchor,"has_anchor":has_anchor}
+			return POPULATION_PENDING
 		var p := Vector2i.ZERO
 		if has_anchor and attempt<MobConfig.POPULATION_LOCAL_SAMPLES:
 			p=anchor+Vector2i(rng.randi_range(-9,9),rng.randi_range(-9,9))

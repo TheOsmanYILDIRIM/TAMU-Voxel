@@ -44,6 +44,7 @@ var render_focus := Vector3.ZERO
 var edge_cache: Dictionary = {}
 var flat_cache: Dictionary = {}
 var terrain_site_cache: Dictionary = {}
+var species_edge_cache: Dictionary = {}
 var ledge_cache: Dictionary = {}
 var stride_cache: Dictionary = {}
 var traversal_cache: Dictionary = {}
@@ -349,7 +350,7 @@ func sync_revision(world: Node) -> void:
 	if cache_revision!=int(world.nav_revision) or cache_object_revision!=int(world.object_revision):
 		cache_revision=int(world.nav_revision); cache_object_revision=int(world.object_revision)
 		edge_cache.clear(); flat_cache.clear()
-		terrain_site_cache.clear(); ledge_cache.clear(); stride_cache.clear(); traversal_cache.clear()
+		terrain_site_cache.clear(); species_edge_cache.clear(); ledge_cache.clear(); stride_cache.clear(); traversal_cache.clear()
 
 func travel(world: Node,a: Vector2i,b: Vector2i) -> bool:
 	sync_revision(world)
@@ -676,6 +677,18 @@ static func probe_terrain_site(world: Node,p: Vector2i,profile: Dictionary,runti
 	return true
 
 static func terrain_edge(world: Node,a: Vector2i,b: Vector2i,species: String,runtime: RefCounted=null) -> bool:
+	if runtime==null: return terrain_edge_uncached(world,a,b,species,null)
+	runtime.sync_revision(world)
+	if not runtime.species_edge_cache.has(species): runtime.species_edge_cache[species]={}
+	var cache: Dictionary=runtime.species_edge_cache[species]
+	var key := Vector4i(a.x,a.y,b.x,b.y)
+	if cache.has(key): return bool(cache[key])
+	var ok := terrain_edge_uncached(world,a,b,species,runtime)
+	if cache.size()>=C.EDGE_CACHE_LIMIT: cache.clear()
+	cache[key]=ok
+	return ok
+
+static func terrain_edge_uncached(world: Node,a: Vector2i,b: Vector2i,species: String,runtime: RefCounted=null) -> bool:
 	var profile := C.movement_profile(species)
 	var delta := b-a
 	if a==b or maxi(absi(delta.x),absi(delta.y))!=1: return false

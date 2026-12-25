@@ -471,6 +471,10 @@ func run() -> void:
 	check(not R.terrain_edge(terrain,origin,diagonal,"core:iz_avcisi",terrain_runtime),"HPA diagonal cannot cut a wet corner")
 	terrain.wet.clear(); terrain.nav_revision+=1
 	check(R.terrain_edge(terrain,origin,diagonal,"core:iz_avcisi",terrain_runtime),"legal dry diagonal restored")
+	for from: Vector2i in [origin,east,diagonal]:
+		for to: Vector2i in [origin,east,diagonal]:
+			for species: String in ["core:woodland_deer","core:kabuk_sirti","core:iz_avcisi"]:
+				check(R.terrain_edge(terrain,from,to,species,terrain_runtime)==R.terrain_edge_uncached(terrain,from,to,species,terrain_runtime),"cached full species edge parity")
 	terrain.heights[east]=1; terrain.heights[Vector2i(2,0)]=1; terrain.nav_revision+=1
 	var span := terrain_runtime.ledge_span(terrain,origin,east,"core:woodland_deer")
 	check(not span.is_empty() and span.get("rise")==1 and span.get("start")==Vector2i.LEFT and span.get("end")==Vector2i(2,0),"single riser has safe level approach and exit")
@@ -708,8 +712,11 @@ func run() -> void:
 	var before_passes: int=game.population_passes
 	var before_checks: int=game.population_site_checks
 	game.mob_runtime.begin_step(0.0,game.player.position)
-	for step: int in range(game.prey_groups.size()+1):
-		if game.population_due(3): game.tick_population(3)
+	for step: int in range((game.prey_groups.size()+C.hunter_species("surface").size()+1)*(C.POPULATION_SITE_BUDGET+1)):
+		if not game.population_due(3): break
+		var checks_before_slice: int=game.population_site_checks
+		game.tick_population(3)
+		check(game.population_site_checks-checks_before_slice<=game.POPULATION_SLICE_ATTEMPTS,"daily search per-slice candidate limit")
 	check(not game.population_due(3) and game.population_passes==before_passes+1 and game.population_site_checks-before_checks<=(game.prey_groups.size()+C.hunter_species("surface").size())*C.POPULATION_SITE_BUDGET,"one bounded daily census and site budget")
 	var prior_checks: int=game.population_site_checks
 	for step: int in range(20): game.tick_population(3)
@@ -726,8 +733,9 @@ func run() -> void:
 	if game.hunting.hunters.has(first_kirikdis): game.hunting.hurt(first_kirikdis,1000.0,game.player.position)
 	game.clock.day=4
 	game.mob_runtime.begin_step(0.0,game.player.position)
-	for step: int in range(game.prey_groups.size()+1):
-		if game.population_due(4): game.tick_population(4)
+	for step: int in range((game.prey_groups.size()+C.hunter_species("surface").size()+1)*(C.POPULATION_SITE_BUDGET+1)):
+		if not game.population_due(4): break
+		game.tick_population(4)
 	var kirikdis_migrant := C.migration_id("core:kirikdis",0,4)
 	check(game.hunting.hunters.has(kirikdis_migrant) and game.state()["removed"].has(first_kirikdis),"Kirikdis replacement uses a new adult ID")
 	var migrant_id := C.migration_id("core:iz_avcisi",0,4)
@@ -753,8 +761,9 @@ func run() -> void:
 		else: print("MIGRATION_RESTORED live=",game.hunting.hunters.has(migrant_id)," dormant=",game.dormant_mobs.get(migrant_id,{}))
 		check(restored==OK and game.hunting.hunters.has(migrant_id) and game.hunting.hunters[migrant_id]["age"]=="adult","migration identity survives real JSON save/load")
 		check(restored==OK and game.hunting.hunters.has(kirikdis_migrant) and game.hunting.hunters[kirikdis_migrant]["age"]=="adult","Kirikdis migrant survives real JSON save/load")
-		for step: int in range(game.prey_groups.size()+1):
-			if game.population_due(4): game.tick_population(4)
+		for step: int in range((game.prey_groups.size()+C.hunter_species("surface").size()+1)*(C.POPULATION_SITE_BUDGET+1)):
+			if not game.population_due(4): break
+			game.tick_population(4)
 		check(game.hunting.hunters.has(migrant_id) and not game.hunting.hunters.has(C.birth_id("core:iz_avcisi",0,4)),"same-day reload cannot duplicate arrivals")
 	# Real native life advancement: initialize, mature a wounded juvenile,
 	# expire once with the same persistent corpse path, no artificial damage.
