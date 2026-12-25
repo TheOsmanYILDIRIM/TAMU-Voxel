@@ -10,6 +10,7 @@ replace("extends Node3D\n", """extends Node3D
 var history_enabled := false
 var history_input := Vector2i.ZERO
 var history_costs: Dictionary={}
+var history_physics_ticks:=0
 func history_add(key: String, start: int) -> void:
 	if history_enabled: history_costs[key]=int(history_costs.get(key,0))+Time.get_ticks_usec()-start
 """)
@@ -24,6 +25,7 @@ def wrap(name, signature, call):
 	history_add("{name}",history_start)
 func _history_{name}({signature}) -> void:""")
 wrap("_physics_process","delta: float","delta")
+replace("func _physics_process(delta: float) -> void:\n\tvar history_start", "func _physics_process(delta: float) -> void:\n\tif history_enabled: history_physics_ticks+=1\n\tvar history_start")
 wrap("render_motion","delta: float, fraction: float","delta,fraction")
 wrap("apply_lighting","","")
 wrap("pump_sector_stream","","")

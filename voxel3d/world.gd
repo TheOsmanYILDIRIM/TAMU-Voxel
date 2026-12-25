@@ -590,6 +590,9 @@ func pump_navigation(dispatch: bool=true) -> void:
 			nav_last_mode=job.mode
 			nav_results[channel]={"token":record.token,"path":job.result,"revision":job.revision,"from":record.from}
 	if not dispatch: return
+	# No new jobs or hierarchy to start: completed workers were already reaped.
+	# Skip peer worker scans and channel list allocation during idle ticks.
+	if nav_pending.is_empty() and (nav_index_job!=null or nav_index_attempted==nav_revision): return
 	# Keep player dispatch independent of the shared mob worker cap. At
 	# most two non-player search threads are alive, including cancelled ones.
 	var running_mobs := nav_jobs.size()-(1 if nav_jobs.has("player") else 0)

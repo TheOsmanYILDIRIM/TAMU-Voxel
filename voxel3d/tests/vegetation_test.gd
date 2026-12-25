@@ -28,6 +28,7 @@ func run() -> void:
 	for node: Node in plants.get_children():
 		nonphysics=nonphysics and node is MultiMeshInstance3D and node.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	check(nonphysics,"only batches; no plant physics or dynamic shadow casting")
+	check(not plants.contacts_due(Plants.TICK*0.5) and plants.contacts_due(Plants.TICK),"actor snapshot needed only at original contact tick")
 	var key: Vector2i=plants.records.keys()[0]
 	var record: Dictionary=plants.records[key]
 	var tr: Transform3D=record.transform

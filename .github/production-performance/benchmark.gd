@@ -172,7 +172,7 @@ func run() -> void:
 	var total:=0.0
 	var next_snapshot:=start
 	var duration:=maxi(65,int(OS.get_environment("HISTORY_SECONDS")))
-	while Time.get_ticks_usec()-start<duration*1000000:
+	while last-start<duration*1000000:
 		await process_frame
 		var now:=Time.get_ticks_usec()
 		var ms:=float(now-last)/1000.0
@@ -181,7 +181,8 @@ func run() -> void:
 		motion_m+=pos.distance_to(last_position); last_position=pos
 		if game.hp<last_hp: hits_received+=1
 		last_hp=game.hp
-		rows.append({"elapsed_ms":float(now-start)/1000.0,"frame_ms":ms,"cpu_us":game.history_costs.duplicate()})
+		rows.append({"elapsed_ms":float(now-start)/1000.0,"frame_ms":ms,"physics_ticks":game.history_physics_ticks,"cpu_us":game.history_costs.duplicate()})
+		game.history_physics_ticks=0
 		game.history_costs.clear()
 		if now>=next_snapshot:
 			var snap:=sample_scene()
@@ -194,11 +195,18 @@ func run() -> void:
 	var capture_end:=root.get_texture().get_image().save_png(capture_path+".end.png")
 	times.sort()
 	var sums: Dictionary={}; var peaks: Dictionary={}
+	var total_ticks:=0; var catchup_frames:=0; var max_ticks:=0
+	var tick_sums: Dictionary={}
 	for row: Dictionary in rows:
+		var ticks:=int(row["physics_ticks"])
+		total_ticks+=ticks; max_ticks=maxi(max_ticks,ticks)
+		if ticks>1: catchup_frames+=1
 		for key: String in row["cpu_us"]:
 			var ms:=float(row["cpu_us"][key])/1000.0
 			sums[key]=float(sums.get(key,0.0))+ms
 			peaks[key]=maxf(float(peaks.get(key,0.0)),ms)
+			if ticks>0 and key in ["_physics_process","simulate_window","pump_sector_stream","update_window_membership"]: tick_sums[key]=float(tick_sums.get(key,0.0))+ms
+	for key: String in tick_sums: tick_sums[key]=float(tick_sums[key])/maxi(1,total_ticks)
 	for key: String in sums: sums[key]=float(sums[key])/maxi(1,rows.size())
 	var counters: Dictionary={}
 	for key: String in ["pages","trees","tree_batches","plants","actors","objects_in_pages","draw_calls","primitives","render_objects","memory_bytes","process_ms","physics_ms"]:
@@ -206,7 +214,7 @@ func run() -> void:
 		for snap: Dictionary in snapshots:
 			var v:=float(snap[key]); sum+=v; peak=maxf(peak,v)
 		counters[key]={"mean":sum/maxi(1,snapshots.size()),"peak":peak}
-	var summary: Dictionary={"revision":OS.get_environment("HISTORY_REF"),"mode":mode,"seconds":total/1000.0,"fps":1000.0*times.size()/maxf(total,0.001),"p50_ms":quantile(times,0.5),"p95_ms":quantile(times,0.95),"p99_ms":quantile(times,0.99),"max_ms":quantile(times,1.0),"movement_m":motion_m,"attacks":attacks,"damage_received_events":hits_received,"path_requests":path_requests,"route_cells":path.size(),"shadow_enabled":game.sun.shadow_enabled,"shadow_distance":game.sun.directional_shadow_max_distance,"gpu":RenderingServer.get_video_adapter_name(),"cpu":OS.get_processor_name(),"tree_origin":Trees.bake_origin,"plant_shader":game.world.vegetation.static_mesh.surface_get_material(0).shader.resource_path,"cpu_mean_ms":sums,"cpu_peak_ms":peaks,"counters":counters}
+	var summary: Dictionary={"revision":OS.get_environment("HISTORY_REF"),"mode":mode,"seconds":total/1000.0,"fps":1000.0*times.size()/maxf(total,0.001),"p50_ms":quantile(times,0.5),"p95_ms":quantile(times,0.95),"p99_ms":quantile(times,0.99),"max_ms":quantile(times,1.0),"movement_m":motion_m,"attacks":attacks,"damage_received_events":hits_received,"path_requests":path_requests,"route_cells":path.size(),"shadow_enabled":game.sun.shadow_enabled,"shadow_distance":game.sun.directional_shadow_max_distance,"gpu":RenderingServer.get_video_adapter_name(),"cpu":OS.get_processor_name(),"tree_origin":Trees.bake_origin,"plant_shader":game.world.vegetation.static_mesh.surface_get_material(0).shader.resource_path,"cpu_mean_ms":sums,"cpu_peak_ms":peaks,"physics_ticks_total":total_ticks,"physics_ticks_per_frame":float(total_ticks)/maxi(1,rows.size()),"physics_ticks_peak":max_ticks,"catchup_frames":catchup_frames,"cpu_mean_ms_per_physics_tick":tick_sums,"counters":counters}
 	var valid: bool=total>=duration*1000.0 and motion_m>=3.0 and attacks>0 and not game.death and game.sun.shadow_enabled
 	valid=valid and capture_start==OK and capture_end==OK
 	var out:=FileAccess.open(OS.get_environment("HISTORY_OUTPUT"),FileAccess.WRITE)

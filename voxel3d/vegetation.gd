@@ -303,6 +303,9 @@ func regrow_grass() -> void:
 			shadows.set_instance_transform(slot,entry["shadow"])
 		grazed.erase(key)
 
+func contacts_due(delta: float) -> bool:
+	return tick_accum+delta>=TICK
+
 func tick(delta: float, actors: Dictionary, camera: Camera3D) -> void:
 	elapsed+=delta
 	tick_accum+=delta

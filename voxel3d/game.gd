@@ -991,8 +991,11 @@ func _render_motion_impl(delta: float, fraction: float) -> void:
 	update_camera(pose,delta)
 	var vegetation_started := perf_probe.begin()
 	if is_instance_valid(world.vegetation):
-		var actors: Dictionary=mob_runtime.contact_positions() if mob_runtime!=null else {}
-		actors["player"]=pose
+		var actors: Dictionary={}
+		# The vegetation consumes this snapshot only at its original 12 Hz tick.
+		if world.vegetation.contacts_due(delta):
+			actors=mob_runtime.contact_positions() if mob_runtime!=null else {}
+			actors["player"]=pose
 		world.vegetation.tick(delta,actors,camera)
 	perf_probe.end("vegetation_contacts",vegetation_started)
 	var trees_started := perf_probe.begin()

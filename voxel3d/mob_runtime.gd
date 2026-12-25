@@ -370,6 +370,7 @@ func take_path() -> bool:
 # bucket lookup; padding covers one bounded movement edge during this step.
 # Boolean queries need neither two bucket traversals nor result arrays.
 func nearby_hostile(at: Vector3,radius: float) -> bool:
+	if hostile_buckets.is_empty(): return false
 	var lo := spatial_key(at-Vector3.ONE*(radius+0.8))
 	var hi := spatial_key(at+Vector3.ONE*(radius+0.8))
 	var r2 := radius*radius
