@@ -19,6 +19,7 @@ var saved_nodes: Array = []
 var saved_materials: Array = []
 var saved_shadow := true
 var saved_shadow_mode:=1
+var saved_scale:=1.0
 var active_modes: Array=[]
 var live_play:=false
 var stage_motion:=0.0
@@ -92,6 +93,8 @@ func start(game: Node3D,warm: float=2.5,duration: float=8.0,live: bool=false) ->
 	if running: stop(game)
 	saved_shadow=game.sun.shadow_enabled
 	saved_shadow_mode=game.sun.directional_shadow_mode
+	saved_scale=game.get_viewport().scaling_3d_scale
+	game.get_viewport().scaling_3d_scale=1.0
 	live_play=live
 	active_modes=PLAY_MODES.duplicate() if live else MODES.duplicate()
 	initial_position=game.player.global_position
@@ -99,6 +102,7 @@ func start(game: Node3D,warm: float=2.5,duration: float=8.0,live: bool=false) ->
 	stages.clear(); index=0; running=true; download_path=""; backup_saved=false
 	report={"schema":1,"device":OS.get_model_name(),"os":OS.get_name(),"os_version":OS.get_version(),"cpu":OS.get_processor_name(),"gpu":RenderingServer.get_video_adapter_name(),"gpu_api":RenderingServer.get_video_adapter_api_version(),"renderer":RenderingServer.get_current_rendering_method(),"godot":Engine.get_version_info().get("string",""),"started":Time.get_datetime_string_from_system(),"window_px":str(DisplayServer.window_get_size()),"viewport_px":str(game.get_viewport().get_visible_rect().size),"fps_cap":Engine.max_fps,"vsync":int(DisplayServer.window_get_vsync_mode()),"warm_seconds":warm,"sample_seconds":duration,"tree_mode":str(game.tree_bake_ok)}
 	report["schema"]=2
+	report["render_scale"]=game.get_viewport().scaling_3d_scale
 	report["profile"]="live_play_65s" if live_play else "short_diagnostic"
 	report["default_shadow_mode"]=saved_shadow_mode
 	set_mode(game,active_modes[0])
@@ -198,7 +202,7 @@ func stop(game: Node3D,completed: bool=false) -> void:
 	# Preserve useful frame data on manual stop/death, not just completed phases.
 	if not completed and not rows.is_empty():
 		finish_stage()
-	restore(game); running=false; mode=""
+	restore(game); game.get_viewport().scaling_3d_scale=saved_scale; running=false; mode=""
 	report["completed"]=completed
 	report["stages"]=stages.duplicate(true)
 	report["ended"]=Time.get_datetime_string_from_system()

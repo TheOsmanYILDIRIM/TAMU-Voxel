@@ -68,7 +68,7 @@ jobs:
           HISTORY_SECONDS: 195
         run: |
           set -euo pipefail
-          export BASELINE_REF=81fc76c0c0f15ae147c7e0d7ec119c72da792718
+          export BASELINE_REF=7da30df2ba2dbc0aa8f4b6a9f546cb378192310a
           files=(voxel3d/game.gd voxel3d/world.gd voxel3d/mob_runtime.gd voxel3d/terrain.gdshader voxel3d/vegetation.gdshader voxel3d/tests/mob_runtime_test.gd voxel3d/woodland_deer_population.gd voxel3d/kabuk_sirti_population.gd voxel3d/taskabuk_population.gd voxel3d/yosun_gezgincigi_population.gd voxel3d/tests/stream_cache_test.gd voxel3d/tests/smoke.gd voxel3d/hybrid_oak.gd voxel3d/voxel_trees.gd voxel3d/performance_probe.gd)
           i=0
           for mode in $MODES; do

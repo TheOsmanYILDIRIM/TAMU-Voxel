@@ -2,6 +2,18 @@ extends Node3D
 const World = preload("res://voxel3d/world.gd")
 const PerfProbe = preload("res://voxel3d/performance_probe.gd")
 var perf_probe := PerfProbe.new()
+# Adaptive 3D-only resolution: preserve full-resolution UI, models and shadows.
+# Use real elapsed frame time, not clamped simulation delta.
+const RENDER_SCALES := [1.0,0.875,0.75,0.625]
+const GRAPHICS_SETTINGS := "user://tamu_graphics.cfg"
+var graphics_auto := true
+var graphics_level := 0
+var graphics_frame_us := 0
+var graphics_elapsed := 0.0
+var graphics_frames := 0
+var graphics_slow := 0
+var graphics_fast := 0
+var graphics_cooldown := 0.0
 const VoxelTrees = preload("res://voxel3d/voxel_trees.gd")
 const CharacterVisual = preload("res://voxel3d/character.gd")
 const AmbientDirector = preload("res://voxel3d/o01_ambient_director.gd")
@@ -247,6 +259,7 @@ func _ready() -> void:
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.size = 20.0
 	camera.current = true
+	load_graphics_settings()
 	make_ui()
 	switch_region("surface", Vector2i.ZERO)
 	call_deferred("_prepare_tree_impostors")
@@ -1109,7 +1122,67 @@ func update_player_action_visual(pose: Vector3, delta: float) -> void:
 	if not player_character.action_player.apply_stationary(clip,progress*length,weight,float(world.surface_y_at(pose))-pose.y):
 		player_character.action_player.clear_props()
 
+func reset_graphics_sample() -> void:
+	graphics_frame_us=0; graphics_elapsed=0.0; graphics_frames=0
+	graphics_slow=0; graphics_fast=0
+
+func apply_graphics_level(level: int) -> void:
+	graphics_level=clampi(level,0,RENDER_SCALES.size()-1)
+	get_viewport().scaling_3d_scale=RENDER_SCALES[graphics_level]
+
+func load_graphics_settings() -> void:
+	var cfg:=ConfigFile.new()
+	if cfg.load(GRAPHICS_SETTINGS)==OK:
+		graphics_auto=bool(cfg.get_value("render","auto",true))
+	apply_graphics_level(0)
+	reset_graphics_sample()
+
+func toggle_graphics_auto() -> void:
+	if perf_probe.running:
+		message("Tanı sırasında grafik ölçeği sabit.")
+		return
+	graphics_auto=not graphics_auto
+	apply_graphics_level(0)
+	reset_graphics_sample()
+	var cfg:=ConfigFile.new()
+	cfg.set_value("render","auto",graphics_auto)
+	var err:=cfg.save(GRAPHICS_SETTINGS)
+	message(("Uyarlanabilir 3D çözünürlük" if graphics_auto else "Tam 3D çözünürlük") + (" · ayar kaydedilemedi" if err!=OK else ""))
+	show_settings()
+
+# Separate policy from real clock to allow deterministic regression fixtures.
+# Downshift after two slow one-second windows; upgrade only after eight fast
+# windows and a cooldown. One-off stream spikes cannot cause a downshift.
+func graphics_sample(seconds: float) -> void:
+	graphics_cooldown=maxf(0.0,graphics_cooldown-seconds)
+	graphics_elapsed+=seconds; graphics_frames+=1
+	if graphics_elapsed<1.0: return
+	var fps:=float(graphics_frames)/graphics_elapsed
+	graphics_elapsed=0.0; graphics_frames=0
+	graphics_slow=graphics_slow+1 if fps<29.0 else 0
+	graphics_fast=graphics_fast+1 if fps>46.0 else 0
+	if graphics_cooldown>0.0: return
+	if graphics_slow>=2 and graphics_level<RENDER_SCALES.size()-1:
+		apply_graphics_level(graphics_level+1)
+		graphics_cooldown=3.0; graphics_slow=0; graphics_fast=0
+	elif graphics_fast>=8 and graphics_level>0:
+		apply_graphics_level(graphics_level-1)
+		graphics_cooldown=5.0; graphics_slow=0; graphics_fast=0
+
+func tick_graphics() -> void:
+	if not graphics_auto or not ready_world or not tree_bake_finished or paused_game or death or perf_probe.running or DisplayServer.get_name()=="headless":
+		reset_graphics_sample()
+		return
+	var now:=Time.get_ticks_usec()
+	if graphics_frame_us!=0:
+		var seconds:=float(now-graphics_frame_us)/1000000.0
+		if seconds>0.5:
+			reset_graphics_sample()
+		elif seconds>0.0: graphics_sample(seconds)
+	graphics_frame_us=now
+
 func _process(delta: float) -> void:
+	tick_graphics()
 	if ready_world:
 		render_motion(delta,Engine.get_physics_interpolation_fraction())
 	update_performance()
@@ -1151,6 +1224,7 @@ func update_performance() -> void:
 	if mob_runtime!=null:
 		var m := mob_runtime.metrics()
 		performance_hud.text += "\nMob %d/%d | Uzak %d | Nav %d\nAI %d/%d %.2fms | Pose %d/%d %.2fms" % [m["visible"],m["actors"],m["coarse"],m["paths"],m["decisions"],m["ai_quota"],float(m["ai_usec"])/1000.0,m["poses"],m["pose_quota"],float(m["pose_usec"])/1000.0]
+	performance_hud.text += "\n3D %d%% · %s" % [roundi(get_viewport().scaling_3d_scale*100.0),"Auto" if graphics_auto else "Tam"]
 	if perf_probe.running: performance_hud.text += "\nTanı: %s (%d/%d)" % [perf_probe.mode,perf_probe.index+1,perf_probe.active_modes.size()]
 	performance_elapsed = 0.0
 	performance_frames = 0
@@ -1502,6 +1576,7 @@ func show_settings() -> void:
 	button(box,"Kaydet",func(): message("Kayıt: " + error_string(save_game())))
 	button(box,"Yükle",func(): message("Yükleme: " + error_string(load_game())))
 	button(box,"Duraklat / Sürdür",func(): paused_game = not paused_game; message("Duraklatıldı" if paused_game else "Sürüyor"))
+	button(box,"3D çözünürlük: "+("Otomatik" if graphics_auto else "Tam (%100)"),toggle_graphics_auto)
 	button(box,"FPS / performans aç-kapat",toggle_performance)
 	button(box,"Performans tanısı: başlat / durdur",toggle_performance_probe)
 	button(box,"65 sn canlı oyun testi: başlat / durdur",toggle_live_performance_probe)
