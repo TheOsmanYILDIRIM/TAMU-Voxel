@@ -197,6 +197,7 @@ func camera_at(elapsed: float) -> void:
 	for target: Variant in [game.world]+game.stream_pages.values():
 		if is_instance_valid(target.tree_batch_root) and target.tree_batch_root.visible:
 			target.update_tree_visibility(game.camera.global_position,game.player.global_position)
+			if tree_array_active and tree_array_groups.has(target): sync_tree_array(target)
 
 func counters_now() -> Dictionary:
 	return {"draw_calls":Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),"primitives":Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),"render_objects":Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),"memory_bytes":Performance.get_monitor(Performance.MEMORY_STATIC),"process_ms":Performance.get_monitor(Performance.TIME_PROCESS)*1000.0,"physics_ms":Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)*1000.0}
@@ -207,6 +208,13 @@ func measure(name: String,moving: bool) -> bool:
 	if moving: camera_at(0.0)
 	while Time.get_ticks_usec()<warm: await process_frame
 	var capture_ok:=root.get_texture().get_image().save_png(capture_path+".png")==OK
+	if moving:
+		camera_at(route_length/2.8)
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+		capture_ok=capture_ok and root.get_texture().get_image().save_png(capture_path+"_mid.png")==OK
+		camera_at(0.0)
+		await RenderingServer.frame_post_draw
 	var times: Array[float]=[]
 	var snapshots: Array=[]
 	var start:=Time.get_ticks_usec(); var last:=start; var next_snapshot:=start
@@ -262,6 +270,12 @@ var grouped_batches: Dictionary={}
 var grouped_originals: Dictionary={}
 var terrain_materials: Dictionary={}
 var terrain_vertex_shader: Shader
+var tree_array_active:=false
+var tree_array_shadow:=false
+var tree_array_groups: Dictionary={}
+var tree_array_materials: Dictionary={}
+var tree_array_layers: Dictionary={}
+var tree_array_originals: Dictionary={}
 func combined_cards(veg: Node3D, original: MultiMeshInstance3D, mat: ShaderMaterial, trimmed: bool, use_hull: bool=false) -> MeshInstance3D:
 	var mm:=original.multimesh
 	var st:=SurfaceTool.new()
@@ -435,8 +449,118 @@ func group_plants(veg: Node3D,span: int) -> Array[MultiMeshInstance3D]:
 			result.append(node)
 	return result
 
+# Preserve every source texel, mip level, quad size, transform and cutout.
+# Only families of equal texture resolution share an array. Keep the existing
+# spatial sectors; compare color-only and color+shadow grouping independently.
+func prepare_tree_arrays(targets: Array) -> bool:
+	var images_by_size: Dictionary={}
+	for target: Variant in targets:
+		for group: Dictionary in target.tree_batches.values():
+			var family:=str(group["members"][0].get_meta("voxel_tree_v2"))
+			for kind: String in ["color","shadow"]:
+				var token:=family+":"+kind
+				if tree_array_layers.has(token): continue
+				var img: Image=Trees.baked[family][kind].get("image")
+				if img==null or img.is_empty() or not img.has_mipmaps(): return false
+				var size_key:=kind+":"+str(img.get_width())
+				if not images_by_size.has(size_key): images_by_size[size_key]=[]
+				tree_array_layers[token]=[size_key,images_by_size[size_key].size()]
+				images_by_size[size_key].append(img)
+	var shader: Shader=load("res://voxel3d/ci_tree_array.gdshader")
+	for key: String in images_by_size:
+		var images: Array[Image]=[]
+		images.assign(images_by_size[key])
+		if images.size()>255: return false
+		var tex:=Texture2DArray.new()
+		if tex.create_from_images(images)!=OK: return false
+		var mat:=ShaderMaterial.new()
+		mat.shader=shader
+		mat.set_shader_parameter("tree_images",tex)
+		tree_array_materials[key]=mat
+		print("TAMU_TREE_ARRAY ",JSON.stringify({"group":key,"layers":images.size(),"width":tex.get_width(),"height":tex.get_height()}))
+	for target: Variant in targets:
+		var groups: Dictionary={}
+		for key: String in target.tree_batches:
+			var original: Dictionary=target.tree_batches[key]
+			var family:=str(original["members"][0].get_meta("voxel_tree_v2"))
+			var sector:=key.trim_prefix(family+":")
+			for kind: String in ["color","shadow"]:
+				var node: MultiMeshInstance3D=original[kind]
+				var mesh: QuadMesh=node.multimesh.mesh
+				var layer: Array=tree_array_layers[family+":"+kind]
+				var array_key: String=layer[0]
+				var batch_key:=sector+":"+array_key
+				tree_array_originals[node]={"visible":node.visible,"kind":kind}
+				var mat: ShaderMaterial=tree_array_materials[array_key]
+				mat.set_shader_parameter("light_factor",mesh.material.get_shader_parameter("light_factor"))
+				if not groups.has(batch_key): groups[batch_key]={"kind":kind,"mat":mat,"entries":[],"capacity":0,"signature":[]}
+				var dst: Dictionary=groups[batch_key]
+				dst["entries"].append({"node":node,"members":original["members"],"size":mesh.size,"layer":int(layer[1])})
+				dst["capacity"]+=node.multimesh.instance_count
+		for group: Dictionary in groups.values():
+			var quad:=QuadMesh.new()
+			quad.size=Vector2.ONE
+			quad.material=group["mat"]
+			var mm:=MultiMesh.new()
+			mm.transform_format=MultiMesh.TRANSFORM_3D
+			mm.use_custom_data=true
+			mm.mesh=quad
+			mm.instance_count=int(group["capacity"])
+			mm.visible_instance_count=0
+			var node:=MultiMeshInstance3D.new()
+			node.multimesh=mm
+			node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if group["kind"]=="color" else GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			target.tree_batch_root.add_child(node)
+			node.visible=false
+			group["node"]=node
+		tree_array_groups[target]=groups
+		sync_tree_array(target)
+	return not tree_array_groups.is_empty()
+
+func sync_tree_array(target: Node3D) -> void:
+	for group: Dictionary in tree_array_groups[target].values():
+		if tree_array_active and group["kind"]=="shadow" and not tree_array_shadow: continue
+		var signature: Array[bool]=[]
+		for entry: Dictionary in group["entries"]:
+			for body: Node3D in entry["members"]:
+				signature.append(is_instance_valid(body) and not bool(body.get_meta("voxel_canopy_hidden",false)))
+		if signature==group["signature"]: continue
+		group["signature"]=signature
+		var node: MultiMeshInstance3D=group["node"]
+		var mm:=node.multimesh
+		var cursor_i:=0
+		var bounds:=AABB()
+		var has_bounds:=false
+		for entry: Dictionary in group["entries"]:
+			var src_node: MultiMeshInstance3D=entry["node"]
+			var src:=src_node.multimesh
+			var count:=src.visible_instance_count if src.visible_instance_count>=0 else src.instance_count
+			var size: Vector2=entry["size"]
+			var box:=src_node.transform*src.get_aabb()
+			bounds=bounds.merge(box) if has_bounds else box
+			has_bounds=true
+			for i: int in range(count):
+				var tr:=src_node.transform*src.get_instance_transform(i)
+				tr.basis=Basis(tr.basis.x*size.x,tr.basis.y*size.y,tr.basis.z)
+				mm.set_instance_transform(cursor_i,tr)
+				mm.set_instance_custom_data(cursor_i,Color(float(entry["layer"])/255.0,0.0,0.0,1.0))
+				cursor_i+=1
+		mm.visible_instance_count=cursor_i
+		if has_bounds: mm.custom_aabb=bounds
+		var expected:=0
+		for visible: bool in signature:
+			if visible: expected+=1
+		assert(cursor_i==expected,"tree array must preserve visible member count")
+
 func configure_variant(name: String,zoom: float) -> void:
 	game.camera.size=zoom
+	tree_array_active=name in ["tree_array_color","tree_array_all"]
+	tree_array_shadow=name=="tree_array_all"
+	for node: MultiMeshInstance3D in tree_array_originals:
+		var data: Dictionary=tree_array_originals[node]
+		node.visible=bool(data["visible"]) and not (tree_array_active and (data["kind"]=="color" or tree_array_shadow))
+	for groups: Dictionary in tree_array_groups.values():
+		for group: Dictionary in groups.values(): group["node"].visible=tree_array_active and (group["kind"]=="color" or tree_array_shadow)
 	RenderingServer.directional_shadow_atlas_set_size(2048 if name=="shadow2048" else (512 if name=="shadow512" else 1024),true)
 	root.scaling_3d_scale=0.75 if name=="scale75" or name=="scale75_crop" else (0.625 if name=="scale625" else original_scale)
 	game.sun.shadow_enabled=name!="no_sun_shadow" and original_shadow
@@ -519,9 +643,11 @@ func run() -> void:
 		grass_shaders[name]=load("res://voxel3d/ci_grass_"+name+".gdshader")
 	silhouettes=JSON.parse_string(FileAccess.get_file_as_string("res://voxel3d/ci_grass_rects.json"))
 	hulls=JSON.parse_string(FileAccess.get_file_as_string("res://voxel3d/ci_grass_hulls.json"))
+	var array_targets: Array=[]
 	for target: Variant in [game.world]+game.stream_pages.values():
 		if not target.static_ready and target!=game.world: continue
 		page_count+=1
+		if is_instance_valid(target.tree_batch_root) and not target.tree_batches.is_empty(): array_targets.append(target)
 		classify_page(target)
 		terrain_visibility[target.terrain]=target.terrain.visible
 		terrain_cast[target.terrain]=target.terrain.cast_shadow
@@ -570,13 +696,15 @@ func run() -> void:
 			billboard_nodes[alternate]=original.visible
 			alternate.visible=false
 			shadow_nodes[batch["shadows"]]=batch["shadows"].visible
+	if not prepare_tree_arrays(array_targets):
+		push_error("FAIL: tree texture array setup"); quit(1); return
 	if page_count<3 or grass_meshes.is_empty():
 		push_error("FAIL: insufficient real loaded sectors"); quit(1); return
 	print("TAMU_GRAPHICS_SETUP ",JSON.stringify({"pages":page_count,"grass_batches":grass_meshes.size(),"plants":sample_scene()["plants"],"route_m":route_length,"proxy_triangles":shadow_proxy_triangles,"proxy_chunks":shadow_proxies.size()}))
-	for name: String in ["baseline","batch2","batch3","batch5","terrain_vertex","baseline_end"]:
+	for name: String in ["baseline","tree_array_color","tree_array_all","baseline_end"]:
 		configure_variant(name,24.0)
 		if not await measure("wide_"+name,true): quit(1); return
-	for name: String in ["baseline","batch2","batch3","batch5","terrain_vertex","baseline_end"]:
+	for name: String in ["baseline","tree_array_color","tree_array_all","baseline_end"]:
 		configure_variant(name,14.0)
 		if not await measure("near_"+name,true): quit(1); return
 	print("TAMU_GRAPHICS_OK=1")

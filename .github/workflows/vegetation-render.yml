@@ -67,7 +67,8 @@ jobs:
           for zoom in ("wide","near"):
               baseline=np.asarray(Image.open(root/f"graphics.{zoom}_baseline.png").convert("RGB"),dtype=np.float32)
               for path in sorted(root.glob(f"graphics.{zoom}_*.png")):
-                  diff=np.abs(np.asarray(Image.open(path).convert("RGB"),dtype=np.float32)-baseline)
+                  reference=np.asarray(Image.open(root/f"graphics.{zoom}_baseline_mid.png").convert("RGB"),dtype=np.float32) if path.stem.endswith("_mid") else baseline
+                  diff=np.abs(np.asarray(Image.open(path).convert("RGB"),dtype=np.float32)-reference)
                   row={"mode":path.stem,"mean_abs":float(diff.mean()),"pixels_gt8":float((diff.max(axis=2)>8).mean())}
                   print("TAMU_GRAPHICS_VISUAL",json.dumps(row)); out.append(row)
           (root/"visual-diff.json").write_text(json.dumps(out))

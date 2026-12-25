@@ -162,3 +162,19 @@ if "varying flat vec3 vertex_authored;" not in t:
     t=t.replace("terrain_id=floor(COLOR.r*255.0+0.5);","terrain_id=floor(COLOR.r*255.0+0.5);\n\tvertex_authored=palette_color(terrain_id);\n\tvertex_matte=OUTPUT_IS_SRGB ? vertex_authored : pow(vertex_authored,vec3(2.2));")
     t=t.replace("vec3 matte=OUTPUT_IS_SRGB ? authored : pow(authored,vec3(2.2));","vec3 matte=vertex_matte;\n\tif (terrain_id>=17.0 && terrain_id<=21.0) matte=OUTPUT_IS_SRGB ? authored : pow(authored,vec3(2.2));")
 Path("voxel3d/ci_terrain_vertex.gdshader").write_text(t)
+
+# Original tree RGBA, alpha scissor, mip filtering and baked tint, with a
+# flat per-instance array layer instead of a separate material per family.
+Path("voxel3d/ci_tree_array.gdshader").write_text("""shader_type spatial;
+render_mode unshaded, cull_disabled, depth_draw_opaque, shadows_disabled;
+uniform sampler2DArray tree_images : source_color, filter_linear_mipmap, repeat_disable;
+uniform float light_factor : hint_range(0.2, 1.2) = 1.0;
+varying flat float tree_layer;
+void vertex() { tree_layer=floor(INSTANCE_CUSTOM.r*255.0+0.5); }
+void fragment() {
+    vec4 tex=texture(tree_images,vec3(UV,tree_layer));
+    ALBEDO=tex.rgb*light_factor;
+    ALPHA=tex.a;
+    ALPHA_SCISSOR_THRESHOLD=0.45;
+}
+""")
