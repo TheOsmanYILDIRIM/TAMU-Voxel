@@ -204,6 +204,15 @@ jobs:
               cp "voxel-captures/baked/$family-$kind.res" voxel3d/baked/
             done
           done
+      - name: Verify reduced packaged tree textures in real game
+        run: |
+          set -euo pipefail
+          TAMU_REQUIRE_TREE_SOURCE=1 TAMU_REQUIRE_PACKAGED=1 timeout 480 xvfb-run -a -s "-screen 0 540x960x24" godot --path . --resolution 540x960 --windowed --audio-driver Dummy -s res://voxel3d/tests/visual.gd 2>&1 | tee "$RUNNER_TEMP/low-packaged-visual.log"
+          grep -F 'TAMU_TREE_PACKAGED_OK' "$RUNNER_TEMP/low-packaged-visual.log"
+          grep -F 'TAMU_TREE_TEXTURE_QUALITY_OK 80 color/shadow pairs' "$RUNNER_TEMP/low-packaged-visual.log"
+          grep -F 'CAPTURE_OK surface' "$RUNNER_TEMP/low-packaged-visual.log"
+          grep -F 'CAPTURE_OK cave' "$RUNNER_TEMP/low-packaged-visual.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|CAPTURE_FAILED|CAPTURE_TERRAIN_NOT_READY' "$RUNNER_TEMP/low-packaged-visual.log"; then exit 1; fi
       - name: Export and verify Android debug APK
         run: |
           set -euo pipefail

@@ -265,13 +265,24 @@ static func frame_bounds(bounds: AABB, direction: Vector3) -> Dictionary:
 		half = maxf(half, maxf(absf(p.x), absf(p.y)))
 	return {"center": center, "basis": basis, "span": half * 2.24}
 
+# Validate in relative pixel units: the old 20px threshold assumed a 512px
+# render. Tiny runtime assets still need a nonempty, unclipped silhouette.
+static func valid_bake_rect(img: Image, size: int) -> bool:
+	if img==null or img.is_empty() or img.get_size()!=Vector2i(size,size): return false
+	var used:=img.get_used_rect()
+	var minimum:=maxi(2,ceili(float(size)*6.0/256.0)) if size<=256 else 20
+	return used.size.x>=minimum and used.size.y>=minimum and used.position.x>0 and used.position.y>0 and used.end.x<size and used.end.y<size
+
 static func capture(host: Node, mesh: Mesh, direction: Vector3, light_basis: Basis, is_shadow: bool, resolution: int = SIZE, pose: Transform3D = Transform3D.IDENTITY, fixed_frame: Dictionary = {}) -> Dictionary:
 	var fit := frame_bounds(pose*mesh.get_aabb(), direction)
 	if not fixed_frame.is_empty():
 		fit["span"]=float(fixed_frame["span"])
 		fit["center"]=fixed_frame["center"]
+	# Supersample tiny cards at the established bake resolution, then take an
+	# exact power-of-two mip level. This preserves alpha coverage without ringing.
+	var bake_resolution:=maxi(resolution,256)
 	var vp := SubViewport.new()
-	vp.size = Vector2i(resolution, resolution)
+	vp.size = Vector2i(bake_resolution, bake_resolution)
 	vp.own_world_3d = true
 	vp.transparent_bg = true
 	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
@@ -311,12 +322,35 @@ static func capture(host: Node, mesh: Mesh, direction: Vector3, light_basis: Bas
 	if img == null or img.is_empty():
 		return {}
 	img.convert(Image.FORMAT_RGBA8)
-	var used := img.get_used_rect()
-	var minimum := 6 if resolution==AGE_SIZE else 20
-	if used.size.x < minimum or used.size.y < minimum or used.position.x <= 0 or used.position.y <= 0 or used.end.x >= resolution or used.end.y >= resolution:
+	if not valid_bake_rect(img,bake_resolution):
+		push_warning("TAMU_TREE_SOURCE_RECT_INVALID "+str(bake_resolution)+" "+str(img.get_used_rect()))
 		return {}
 	img.fix_alpha_edges()
 	img.generate_mipmaps()
+	if bake_resolution!=resolution:
+		var mip:=0
+		var dim:=bake_resolution
+		while dim>resolution:
+			dim=dim>>1
+			mip+=1
+		if dim!=resolution: return {}
+		var offset:=img.get_mipmap_offset(mip)
+		var rgba:=img.get_data().slice(offset,offset+resolution*resolution*4)
+		img=Image.create_from_data(resolution,resolution,false,Image.FORMAT_RGBA8,rgba)
+		if not valid_bake_rect(img,resolution):
+			push_warning("TAMU_TREE_REDUCED_RECT_INVALID "+str(resolution)+" "+str(img.get_used_rect()))
+			return {}
+		# Alpha-tested color cards must not disappear on reduction.
+		var solid:=false
+		for y: int in range(resolution):
+			for x: int in range(resolution):
+				if img.get_pixel(x,y).a>=0.45: solid=true; break
+			if solid: break
+		if not solid:
+			push_warning("TAMU_TREE_REDUCED_ALPHA_EMPTY "+str(resolution))
+			return {}
+		img.fix_alpha_edges()
+		img.generate_mipmaps()
 	var material := ShaderMaterial.new()
 	material.shader = preload("res://voxel3d/voxel_tree_impostor.gdshader")
 	material.set_shader_parameter("tree_image", ImageTexture.create_from_image(img))
@@ -346,9 +380,7 @@ static func load_packaged() -> bool:
 			if img == null or img.is_empty() or img.get_width()!=resolution or img.get_height()!=resolution:
 				return false
 			var tex := ImageTexture.create_from_image(img)
-			var used := img.get_used_rect()
-			var minimum := 6 if resolution==AGE_SIZE else 20
-			if used.size.x<minimum or used.size.y<minimum or used.position.x<=0 or used.position.y<=0 or used.end.x>=resolution or used.end.y>=resolution:
+			if not valid_bake_rect(img,resolution) or not img.has_mipmaps():
 				return false
 			var fit := frame_bounds(bounds, VIEW_DIR if kind=="color" else light_basis.z)
 			var material := ShaderMaterial.new()
