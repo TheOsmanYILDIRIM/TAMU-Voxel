@@ -358,14 +358,17 @@ func eat(id: String,corpse: String) -> bool:
 	if float(a["health"])<=0.0 or not is_instance_valid(a["body"]) or float(a["sated_until"])>elapsed or a["body"].position.distance_to(corpse_at(corpse))>REACH: return false
 	if hunters.has(corpse):
 		var remains: Dictionary=hunters[corpse]
-		if float(remains["health"])>0.0: return false
+		if float(remains["health"])>0.0 or not is_instance_valid(remains.get("body")): return false
 		if carcasses.has(corpse):
 			if not C.take_corpse_portion(carcasses,corpse): return false
 			remains["portions"]=int(carcasses[corpse]["portions"]) if carcasses.has(corpse) else 0
 		else: remains["portions"]=int(remains["portions"])-1
 		if int(remains["portions"])==0:
-			var body: Node3D=remains["body"]
+			var body: Variant=remains["body"]
 			if is_instance_valid(body): body.queue_free()
+			# Consumed remains are no longer a render/AI source. Keep the
+			# removed ID and any permanent save records intact.
+			# The caller iterates a stable due list; do not mutate hunters here.
 		feed_reserve(a)
 		stop(a,"sated")
 		return true
@@ -843,10 +846,9 @@ func render_catalog(dt: float,alpha: float,paused: bool) -> void:
 			if draw.is_valid(): draw.call(id,a,dt,alpha)
 
 func render_c05_instance(id: String,a: Dictionary,dt: float,alpha: float) -> void:
+	if not is_instance_valid(a.get("body")) or not is_instance_valid(a.get("visual")): return
 	var body: Node3D=a["body"]
-	if not is_instance_valid(body): return
 	var v: C05Visual=a["visual"]
-	if not is_instance_valid(v): return
 	var at: Vector3=a["previous"].lerp(body.position,alpha)
 	var yaw := lerp_angle(float(a["previous_yaw"]),float(a["yaw"]),alpha)
 	v.position=at-body.position
@@ -891,9 +893,10 @@ func mob_tick(dt: float,at: Vector3,health: float,_threats: Dictionary,_defend: 
 # Flat-ground candidate: same shared decision/event authority, independent skin.
 # No quadruped IK, no step traversal until two-foot terrain contact is accepted.
 func render_kirikdis_instance(id: String,a: Dictionary,dt: float,alpha: float) -> void:
+	if not is_instance_valid(a.get("body")) or not is_instance_valid(a.get("visual")): return
 	var body: Node3D=a["body"]
 	var v := a["visual"] as KirikdisVisual
-	if not is_instance_valid(body) or not is_instance_valid(v) or v.model==null: return
+	if v==null or v.model==null: return
 	var at: Vector3=a["previous"].lerp(body.position,alpha)
 	var yaw := lerp_angle(float(a["previous_yaw"]),float(a["yaw"]),alpha)
 	v.position=at-body.position

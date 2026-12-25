@@ -37,6 +37,12 @@ func run() -> void:
 		game._physics_process(1.0/60.0); game.render_motion(1.0/60.0,1.0)
 	check(hunt.carcasses.has(Hunting.KIRIKDIS_ID) and v.clip=="death","own corpse and death clip")
 	check(hunt.hunters.has(Hunting.C05_ID),"C05 preserved")
+	# A consumed corpse can remain in the provider dictionary after its
+	# scene nodes are freed. The render callbacks must safely skip it.
+	body.free()
+	await process_frame
+	hunt.render_catalog(1.0/60.0,1.0,false)
+	check(not is_instance_valid(a.get("body")),"freed remains fixture")
 	print("KIRIKDIS_GAMEPLAY_FAILURES=",failures)
 	game.queue_free(); await process_frame
 	quit(0 if failures==0 else 1)
