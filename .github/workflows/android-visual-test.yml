@@ -1,7 +1,7 @@
 name: TAMU Android - fast visual test APK
 on:
   push:
-    branches: ['main', 'experiment/voxel-3d', 'asset/kirikdis-v6-integration']
+    branches: ['experiment/tamu-low-texture-playable']
     paths:
       - 'voxel3d/**'
       - 'project.godot'
@@ -138,6 +138,8 @@ jobs:
           cmp "$RUNNER_TEMP/kirikdis-v6-check.zip" voxel3d/data/kirikdis_v6.zip
           python tools/bake_fisilti_tavsani.py
           test -s voxel3d/data/fisilti_tavsani_animation.zip
+      - name: Stage reduced runtime textures without modifying authored sources
+        run: python .github/vegetation-render/low_texture.py
       - name: Import and verify real mob spawn and gameplay
         run: |
           set -euo pipefail
@@ -254,10 +256,19 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" | tee "$RUNNER_TEMP/tamu-apksigner.log"
           sha256sum "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" | tee "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk.sha256"
 
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TAMU-Low-Texture-screenshots
+          path: |
+            voxel-captures/surface.png
+            voxel-captures/cave.png
+            voxel-captures/surface-all-canopies.png
+          if-no-files-found: warn
       - name: Publish Android debug APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: TAMU-Voxel-Android-visual-test-${{ github.sha }}
+          name: TAMU-Low-Texture-playable-${{ github.sha }}
           path: |
             ${{ runner.temp }}/tamu-apk/TAMU-Voxel-debug.apk
             ${{ runner.temp }}/tamu-apk/TAMU-Voxel-debug.apk.sha256

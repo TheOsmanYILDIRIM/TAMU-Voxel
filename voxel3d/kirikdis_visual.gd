@@ -92,6 +92,7 @@ static func load_source() -> bool:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
 	var material := StandardMaterial3D.new()
 	image.generate_mipmaps()
+	image.resize(128,128,Image.INTERPOLATE_LANCZOS)
 	material.albedo_texture=ImageTexture.create_from_image(image)
 	material.roughness=0.94
 	material.normal_enabled=false

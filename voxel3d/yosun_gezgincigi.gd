@@ -138,6 +138,7 @@ static func load_source() -> bool:
 	arrays[Mesh.ARRAY_BONES] = joints
 	arrays[Mesh.ARRAY_WEIGHTS] = weights
 	var material := StandardMaterial3D.new()
+	image.resize(64,64,Image.INTERPOLATE_LANCZOS)
 	material.albedo_texture = ImageTexture.create_from_image(image)
 	material.roughness = 1.0
 	material.normal_enabled = false

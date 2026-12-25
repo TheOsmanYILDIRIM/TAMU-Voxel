@@ -16,9 +16,8 @@ const AGE_SIZE := 256
 # Preserve the new high-resolution willow/birch foliage in visible impostors.
 # Keep shadow maps at the previous budget; other tree species are unchanged.
 static func bake_size(family: String, kind: String = "color") -> int:
-	if kind=="color" and (family.begins_with("willow_") or family.begins_with("birch_")):
-		return 1024 if family.ends_with("_age2") or family.ends_with("_age3") else 512
-	return AGE_SIZE if family in Hybrid.AGE_VARIANTS else SIZE
+	if kind=="shadow": return 32
+	return 64 if family.ends_with("_age0") else 128
 static var sources: Dictionary = {}
 static var baked: Dictionary = {}
 static var bake_origin := "none"

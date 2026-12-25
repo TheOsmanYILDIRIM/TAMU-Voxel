@@ -73,6 +73,7 @@ static func load_source() -> bool:
 	shared_skin=Skin.new()
 	for i: int in range(count): shared_skin.add_bind(i,Transform3D.IDENTITY)
 	shared_material=ShaderMaterial.new(); shared_material.shader=SHADER
+	img.resize(64,64,Image.INTERPOLATE_LANCZOS)
 	shared_material.set_shader_parameter("skin_atlas",ImageTexture.create_from_image(img))
 	shared_material.set_shader_parameter("blink_atlas",ImageTexture.create_from_image(blink_img))
 	shared_mesh=mesh

@@ -186,6 +186,7 @@ static func default_material() -> StandardMaterial3D:
 				rect_band(img,r,0.82,0.93,boot)
 				rect_band(img,r,0.93,1.0,Color("#4d3b2b"))
 	cached_material = StandardMaterial3D.new()
+	img.resize(128,128,Image.INTERPOLATE_LANCZOS)
 	cached_material.albedo_texture = ImageTexture.create_from_image(img)
 	cached_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	cached_material.roughness = 1.0

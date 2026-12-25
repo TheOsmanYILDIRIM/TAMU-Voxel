@@ -53,6 +53,7 @@ static func load_source() -> bool:
 	zip.close()
 	if err!=OK or skin.get_size()!=Vector2i(256,256): return false
 	pose_texture=ImageTexture.create_from_image(pose_image)
+	skin.resize(128,128,Image.INTERPOLATE_LANCZOS)
 	skin.generate_mipmaps()
 	skin_texture=ImageTexture.create_from_image(skin)
 	var pos := PackedVector3Array(); var normals := PackedVector3Array(); var uv := PackedVector2Array(); var ids := PackedVector2Array(); var colors := PackedColorArray(); var triangles := PackedInt32Array()

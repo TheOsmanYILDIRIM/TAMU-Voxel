@@ -75,6 +75,7 @@ static func load_source() -> bool:
 	arrays[Mesh.ARRAY_TEX_UV] = texcoords
 	arrays[Mesh.ARRAY_INDEX] = idx
 	var material := StandardMaterial3D.new()
+	image.resize(128,128,Image.INTERPOLATE_LANCZOS)
 	material.albedo_texture = ImageTexture.create_from_image(image)
 	material.roughness = 0.88
 	material.metallic = 0.0

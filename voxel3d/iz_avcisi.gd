@@ -80,6 +80,7 @@ static func load_source() -> bool:
 	mesh.custom_aabb=AABB(Vector3(-1.8,-0.3,-1.8),Vector3(3.6,2.4,3.6))
 	shared_skin=Skin.new()
 	for i: int in range(count): shared_skin.add_bind(i,Transform3D.IDENTITY)
+	img.resize(128,128,Image.INTERPOLATE_LANCZOS)
 	img.generate_mipmaps()
 	shared_material=StandardMaterial3D.new(); shared_material.albedo_texture=ImageTexture.create_from_image(img)
 	shared_material.roughness=0.91; shared_material.texture_filter=BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
