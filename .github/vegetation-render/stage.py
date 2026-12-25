@@ -60,12 +60,15 @@ save("bill2",bill2)
 
 # Move invariant per-instance palette selection out of fragment shading.
 # Preserve original colors, texture samples, normal and lighting exactly.
-a=src.index("    vec3 short_base")
-b=src.index("    // Preserve full independent",a)
-pal=src[a:b].replace("vec3 leaf =", "leaf =").replace("vec3 stem =", "stem =")
-vertexpal=src[:a]+src[b:]
-vertexpal=vertexpal.replace("varying vec2 atlas_uv;","varying vec2 atlas_uv;\nvarying flat vec3 leaf;\nvarying flat vec3 stem;")
-vertexpal=vertexpal.replace("    float bend = INSTANCE_CUSTOM.a;",pal+"    float bend = INSTANCE_CUSTOM.a;")
+if "varying flat vec3 leaf;" in src:
+    vertexpal=src
+else:
+    a=src.index("    vec3 short_base")
+    b=src.index("    // Preserve full independent",a)
+    pal=src[a:b].replace("vec3 leaf =", "leaf =").replace("vec3 stem =", "stem =")
+    vertexpal=src[:a]+src[b:]
+    vertexpal=vertexpal.replace("varying vec2 atlas_uv;","varying vec2 atlas_uv;\nvarying flat vec3 leaf;\nvarying flat vec3 stem;")
+    vertexpal=vertexpal.replace("    float bend = INSTANCE_CUSTOM.a;",pal+"    float bend = INSTANCE_CUSTOM.a;")
 save("vertex_palette",vertexpal)
 # Conservative horizontal silhouette strips per atlas tile. Preserve alpha test,
 # UV coordinates and both crossed planes. Expand coverage by 8 source pixels.
@@ -99,3 +102,48 @@ a=merged.index("    float bend = INSTANCE_CUSTOM.a;")
 b=merged.index("\nvoid fragment()",a)
 merged=merged[:a]+"}\n"+merged[b:]
 save("merged",merged)
+
+# Mip-aware convex hull instead of expensive horizontal strips. All samples
+# whose bilinear support could reach the 0.45 cutout are included. Use the
+# entire card whenever coarse mip support or the hull makes clipping pointless.
+# The Godot screenshot parity test remains authoritative for actual filtering.
+import cv2
+from math import ceil
+alpha_full=Image.open("voxel3d/vegetation_atlas.png").convert("RGBA").getchannel("A")
+levels=[]
+im=alpha_full
+while True:
+    levels.append(np.asarray(im,dtype=np.uint8))
+    if im.size==(1,1): break
+    im=im.resize((max(1,im.width//2),max(1,im.height//2)),Image.Resampling.BOX)
+full=[[0.0,1.0],[1.0,1.0],[1.0,0.0],[0.0,0.0]]
+hulls=[]
+areas=[]
+for i in range(15):
+    x,y=(i%5)*128+8.5,(i//5)*128+8.5
+    support=[]
+    for lvl in levels:
+        sy=384/lvl.shape[0]; sx=640/lvl.shape[1]
+        # Each contributing source texel is extended to its entire bilinear
+        # support. Threshold is rounded down for safety, including quantization.
+        c0=max(0,int(x/sx)-2); c1=min(lvl.shape[1],ceil((x+111)/sx)+2)
+        r0=max(0,int(y/sy)-2); r1=min(lvl.shape[0],ceil((y+111)/sy)+2)
+        yy,xx=np.nonzero(lvl[r0:r1,c0:c1]>=110)
+        for yy0,xx0 in zip(yy+r0,xx+c0):
+            lo_x=max(0.0,((xx0-0.5)*sx-x)/111)
+            hi_x=min(1.0,((xx0+1.5)*sx-x)/111)
+            lo_y=max(0.0,((yy0-0.5)*sy-y)/111)
+            hi_y=min(1.0,((yy0+1.5)*sy-y)/111)
+            if lo_x>=hi_x or lo_y>=hi_y: continue
+            support.extend([(lo_x,lo_y),(hi_x,lo_y),(hi_x,hi_y),(lo_x,hi_y)])
+    if not support:
+        hulls.append(full); areas.append(1.0); continue
+    contour=cv2.convexHull(np.asarray(support,dtype=np.float32),clockwise=True)
+    area=float(cv2.contourArea(contour))
+    points=contour[:,0,:].tolist()
+    # Only accept substantial area savings with a low triangle overhead.
+    if area>0.85 or len(points)>8 or len(points)<3:
+        points=full; area=1.0
+    hulls.append(points); areas.append(area)
+Path("voxel3d/ci_grass_hulls.json").write_text(json.dumps(hulls))
+print("TAMU_HULL_COVERAGE",areas,"vertices",[len(p) for p in hulls])

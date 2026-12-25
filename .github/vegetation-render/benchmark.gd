@@ -256,7 +256,9 @@ var shadow_proxy_triangles:=0
 var merged_nodes: Array[MeshInstance3D]=[]
 var silhouette_nodes: Array[MeshInstance3D]=[]
 var silhouettes: Array=[]
-func combined_cards(veg: Node3D, original: MultiMeshInstance3D, mat: ShaderMaterial, trimmed: bool) -> MeshInstance3D:
+var hulls: Array=[]
+var hull_nodes: Array[MeshInstance3D]=[]
+func combined_cards(veg: Node3D, original: MultiMeshInstance3D, mat: ShaderMaterial, trimmed: bool, use_hull: bool=false) -> MeshInstance3D:
 	var mm:=original.multimesh
 	var st:=SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -269,14 +271,22 @@ func combined_cards(veg: Node3D, original: MultiMeshInstance3D, mat: ShaderMater
 		for plane: int in range(2):
 			var across:=Vector3.RIGHT if plane==0 else Vector3.BACK
 			var normal:=Vector3.BACK if plane==0 else Vector3.LEFT
-			for rect: Array in rects:
-				var a:=Vector2(rect[0],rect[3]); var b:=Vector2(rect[2],rect[3])
-				var c:=Vector2(rect[2],rect[1]); var d:=Vector2(rect[0],rect[1])
-				for uv: Vector2 in [a,b,c,a,c,d]:
-					st.set_uv(uv)
-					st.set_uv2(Vector2(id,roundi(custom.g*255.0)))
-					st.set_normal((normal_basis*normal).normalized())
-					st.add_vertex(tr*(across*(uv.x-0.5)+Vector3.UP*(1.0-uv.y)))
+			var triangles: Array[Vector2]=[]
+			if use_hull:
+				var polygon: Array=hulls[id]
+				var anchor:=Vector2(polygon[0][0],polygon[0][1])
+				for j: int in range(1,polygon.size()-1):
+					triangles.append_array([anchor,Vector2(polygon[j][0],polygon[j][1]),Vector2(polygon[j+1][0],polygon[j+1][1])])
+			else:
+				for rect: Array in rects:
+					var a:=Vector2(rect[0],rect[3]); var b:=Vector2(rect[2],rect[3])
+					var c:=Vector2(rect[2],rect[1]); var d:=Vector2(rect[0],rect[1])
+					triangles.append_array([a,b,c,a,c,d])
+			for uv: Vector2 in triangles:
+				st.set_uv(uv)
+				st.set_uv2(Vector2(id,roundi(custom.g*255.0)))
+				st.set_normal((normal_basis*normal).normalized())
+				st.add_vertex(tr*(across*(uv.x-0.5)+Vector3.UP*(1.0-uv.y)))
 	st.index()
 	var node:=MeshInstance3D.new()
 	node.mesh=st.commit()
@@ -379,6 +389,7 @@ func make_shadow_proxy(target: Node3D) -> void:
 
 func configure_variant(name: String,zoom: float) -> void:
 	game.camera.size=zoom
+	RenderingServer.directional_shadow_atlas_set_size(2048 if name=="shadow2048" else (512 if name=="shadow512" else 1024),true)
 	root.scaling_3d_scale=0.75 if name=="scale75" or name=="scale75_crop" else (0.625 if name=="scale625" else original_scale)
 	game.sun.shadow_enabled=name!="no_sun_shadow" and original_shadow
 	game.sun.directional_shadow_max_distance=18.0 if name=="shadow18" else (22.0 if name=="shadow22" else 28.0)
@@ -400,9 +411,10 @@ func configure_variant(name: String,zoom: float) -> void:
 		material.shader=grass_shaders["bill2"] if name=="bill2" else alternate_materials[material][0]
 		material.set_shader_parameter("atlas",alternate_materials[material][1])
 	for node: MultiMeshInstance3D in original_card_nodes:
-		node.visible=bool(original_card_nodes[node]) and name not in ["bill2","single","merged","silhouette"]
+		node.visible=bool(original_card_nodes[node]) and name not in ["bill2","single","merged","silhouette","hull"]
 	for node: MeshInstance3D in merged_nodes: node.visible=name=="merged"
 	for node: MeshInstance3D in silhouette_nodes: node.visible=name=="silhouette"
+	for node: MeshInstance3D in hull_nodes: node.visible=name=="hull"
 	for node: MultiMeshInstance3D in billboard_nodes:
 		node.visible=name in ["bill2","single"] and bool(billboard_nodes[node])
 	for target: Variant in [game.world]+game.stream_pages.values():
@@ -448,13 +460,14 @@ func run() -> void:
 	for name: String in ["opaque","color","billboard","no_receive_shadow","vertex_light","vertex_light_no_receive","crop","bill2","vertex_palette","merged"]:
 		grass_shaders[name]=load("res://voxel3d/ci_grass_"+name+".gdshader")
 	silhouettes=JSON.parse_string(FileAccess.get_file_as_string("res://voxel3d/ci_grass_rects.json"))
+	hulls=JSON.parse_string(FileAccess.get_file_as_string("res://voxel3d/ci_grass_hulls.json"))
 	for target: Variant in [game.world]+game.stream_pages.values():
 		if not target.static_ready and target!=game.world: continue
 		page_count+=1
 		classify_page(target)
 		terrain_visibility[target.terrain]=target.terrain.visible
 		terrain_cast[target.terrain]=target.terrain.cast_shadow
-		make_shadow_proxy(target)
+		# No rejected shadow proxy allocation in this focused test.
 		if is_instance_valid(target.tree_batch_root): tree_visibility[target.tree_batch_root]=target.tree_batch_root.visible
 		var veg: Variant=target.vegetation
 		if not is_instance_valid(veg): continue
@@ -488,17 +501,17 @@ func run() -> void:
 			veg.add_child(alternate)
 			original_card_nodes[original]=original.visible
 			merged_nodes.append(combined_cards(veg,original,combined_material,false))
-			silhouette_nodes.append(combined_cards(veg,original,combined_material,true))
+			hull_nodes.append(combined_cards(veg,original,combined_material,false,true))
 			billboard_nodes[alternate]=original.visible
 			alternate.visible=false
 			shadow_nodes[batch["shadows"]]=batch["shadows"].visible
 	if page_count<3 or grass_meshes.is_empty():
 		push_error("FAIL: insufficient real loaded sectors"); quit(1); return
 	print("TAMU_GRAPHICS_SETUP ",JSON.stringify({"pages":page_count,"grass_batches":grass_meshes.size(),"plants":sample_scene()["plants"],"route_m":route_length,"proxy_triangles":shadow_proxy_triangles,"proxy_chunks":shadow_proxies.size()}))
-	for name: String in ["baseline","vertex_palette","merged","silhouette","proxy","baseline_end"]:
+	for name: String in ["baseline","merged","hull","shadow2048","shadow512","baseline_end"]:
 		configure_variant(name,24.0)
 		if not await measure("wide_"+name,true): quit(1); return
-	for name: String in ["baseline","vertex_palette","merged","silhouette","proxy","baseline_end"]:
+	for name: String in ["baseline","merged","hull","shadow2048","shadow512","baseline_end"]:
 		configure_variant(name,14.0)
 		if not await measure("near_"+name,true): quit(1); return
 	print("TAMU_GRAPHICS_OK=1")
