@@ -152,12 +152,13 @@ print("TAMU_HULL_COVERAGE",areas,"vertices",[len(p) for p in hulls])
 # textures, strengths, material IDs and ore coverage. A face's ID and normal
 # are constant in the native cubes mesher, so palette work is invariant.
 t=Path("voxel3d/terrain.gdshader").read_text()
-a=t.index("\tvec3 authored=")
-b=t.index("\t// Preserve the original V3",a)
-palette=t[a:b].replace("vec3 authored=","vec3 authored=").replace("terrain_id","id")
-t=t[:a]+"\tvec3 authored=vertex_authored;\n"+t[b:]
-t=t.replace("varying flat float terrain_id;","varying flat float terrain_id;\nvarying flat vec3 vertex_authored;\nvarying flat vec3 vertex_matte;")
-t=t.replace("void vertex() {","vec3 palette_color(float id) {\n"+palette+"\treturn authored;\n}\nvoid vertex() {")
-t=t.replace("terrain_id=floor(COLOR.r*255.0+0.5);","terrain_id=floor(COLOR.r*255.0+0.5);\n\tvertex_authored=palette_color(terrain_id);\n\tvertex_matte=OUTPUT_IS_SRGB ? vertex_authored : pow(vertex_authored,vec3(2.2));")
-t=t.replace("vec3 matte=OUTPUT_IS_SRGB ? authored : pow(authored,vec3(2.2));","vec3 matte=vertex_matte;\n\tif (terrain_id>=17.0 && terrain_id<=21.0) matte=OUTPUT_IS_SRGB ? authored : pow(authored,vec3(2.2));")
+if "varying flat vec3 vertex_authored;" not in t:
+    a=t.index("\tvec3 authored=")
+    b=t.index("\t// Preserve the original V3",a)
+    palette=t[a:b].replace("vec3 authored=","vec3 authored=").replace("terrain_id","id")
+    t=t[:a]+"\tvec3 authored=vertex_authored;\n"+t[b:]
+    t=t.replace("varying flat float terrain_id;","varying flat float terrain_id;\nvarying flat vec3 vertex_authored;\nvarying flat vec3 vertex_matte;")
+    t=t.replace("void vertex() {","vec3 palette_color(float id) {\n"+palette+"\treturn authored;\n}\nvoid vertex() {")
+    t=t.replace("terrain_id=floor(COLOR.r*255.0+0.5);","terrain_id=floor(COLOR.r*255.0+0.5);\n\tvertex_authored=palette_color(terrain_id);\n\tvertex_matte=OUTPUT_IS_SRGB ? vertex_authored : pow(vertex_authored,vec3(2.2));")
+    t=t.replace("vec3 matte=OUTPUT_IS_SRGB ? authored : pow(authored,vec3(2.2));","vec3 matte=vertex_matte;\n\tif (terrain_id>=17.0 && terrain_id<=21.0) matte=OUTPUT_IS_SRGB ? authored : pow(authored,vec3(2.2));")
 Path("voxel3d/ci_terrain_vertex.gdshader").write_text(t)
