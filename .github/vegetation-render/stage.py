@@ -38,3 +38,22 @@ bill=color.replace("    float bend = INSTANCE_CUSTOM.a;","    float bend = INSTA
 save("billboard",bill)
 save("vertex_light",opaque.replace("specular_disabled;","specular_disabled, vertex_lighting;"))
 save("vertex_light_no_receive",opaque.replace("specular_disabled;","specular_disabled, vertex_lighting, shadows_disabled;"))
+
+# Conservative per-variant rectangular clipping of transparent margins.
+# Keep both approved crossed cards, original atlas and alpha test.
+bounds=[]
+for i in range(15):
+    x,y=(i%5)*128,(i//5)*128
+    a=base[y+8:y+120,x+8:x+120,3]
+    yy,xx=np.where(a>0.04)
+    if len(xx)==0:
+        bounds.append((0,0,1,1)); continue
+    bounds.append((max(0,int(xx.min())-6)/111,max(0,int(yy.min())-6)/111,min(111,int(xx.max())+6)/111,min(111,int(yy.max())+6)/111))
+print("TAMU_GRASS_CROP_BOUNDS",bounds)
+table="const vec4 crop_bounds[15] = vec4[15]("+",".join("vec4("+",".join(f"{n:.8f}" for n in v)+")" for v in bounds)+");"
+crop=opaque.replace("void vertex() {",table+"\nvoid vertex() {")
+crop=crop.replace("    atlas_uv = (cell", "    vec2 card_uv = UV;\n    if (INSTANCE_CUSTOM.a <= 0.0) {\n        vec4 b = crop_bounds[int(clamp(id,0.0,14.0))];\n        card_uv = mix(b.xy,b.zw,UV);\n        VERTEX.xz += vec2(abs(NORMAL.z),abs(NORMAL.x)) * (card_uv.x-UV.x);\n        VERTEX.y = 1.0-card_uv.y;\n    }\n    atlas_uv = (cell").replace(" + UV * 111.0"," + card_uv * 111.0")
+save("crop",crop)
+# Fixed upright billboard, not used by the bent pool. Original palette formula.
+bill2=opaque.replace("    float bend = INSTANCE_CUSTOM.a;","    vec3 right = normalize(vec3(INV_VIEW_MATRIX[0].x,0.0,INV_VIEW_MATRIX[0].z));\n    vec3 front = cross(right,vec3(0.0,1.0,0.0));\n    MODELVIEW_MATRIX = VIEW_MATRIX * mat4(vec4(right*length(MODEL_MATRIX[0].xyz),0.0),vec4(0.0,length(MODEL_MATRIX[1].xyz),0.0,0.0),vec4(front*length(MODEL_MATRIX[2].xyz),0.0),MODEL_MATRIX[3]);\n    MODELVIEW_NORMAL_MATRIX = mat3(MODELVIEW_MATRIX);\n    float bend = INSTANCE_CUSTOM.a;")
+save("bill2",bill2)

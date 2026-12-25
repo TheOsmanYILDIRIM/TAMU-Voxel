@@ -227,7 +227,7 @@ func measure(name: String,moving: bool) -> bool:
 		counters[key]={"mean":sum/maxi(1,snapshots.size()),"peak":peak}
 	var layer_counts: Dictionary={}
 	for key: String in layer_nodes: layer_counts[key]=layer_nodes[key].size()
-	var summary: Dictionary={"mode":name,"seconds":total/1000.0,"fps":1000.0*times.size()/total,"p95_ms":quantile(times,0.95),"p99_ms":quantile(times,0.99),"max_ms":quantile(times,1.0),"gpu":RenderingServer.get_video_adapter_name(),"cpu":OS.get_processor_name(),"counters":counters,"layer_counts":layer_counts,"pages":page_count if moving else 0,"camera_route_m":route_length if moving else 0.0,"shadow_enabled":game.sun.shadow_enabled if moving else false,"zoom":game.camera.size if moving else 0.0}
+	var summary: Dictionary={"mode":name,"seconds":total/1000.0,"fps":1000.0*times.size()/total,"p95_ms":quantile(times,0.95),"p99_ms":quantile(times,0.99),"max_ms":quantile(times,1.0),"gpu":RenderingServer.get_video_adapter_name(),"cpu":OS.get_processor_name(),"counters":counters,"layer_counts":layer_counts,"pages":page_count if moving else 0,"camera_route_m":route_length if moving else 0.0,"shadow_enabled":game.sun.shadow_enabled if moving else false,"zoom":game.camera.size if moving else 0.0,"scale_3d":root.scaling_3d_scale}
 	var valid:=capture_ok and total>=20000.0
 	if name=="empty_engine": valid=valid and float(counters["primitives"]["peak"])==0.0 and float(counters["draw_calls"]["peak"])==0.0
 	var out:=FileAccess.open(capture_path+".json",FileAccess.WRITE)
@@ -248,17 +248,21 @@ var color_atlas: Texture2D
 var single_meshes: Dictionary={}
 var billboard_nodes: Dictionary={}
 var original_card_nodes: Dictionary={}
+var alternate_materials: Dictionary={}
+var original_scale:=1.0
 var terrain_cast: Dictionary={}
 var shadow_proxies: Array[MeshInstance3D]=[]
 var shadow_proxy_triangles:=0
 func single_card(original: ArrayMesh) -> ArrayMesh:
-	var arrays:=original.surface_get_arrays(0)
-	var count:=int(arrays[Mesh.ARRAY_VERTEX].size()/2)
-	for i: int in [Mesh.ARRAY_VERTEX,Mesh.ARRAY_NORMAL,Mesh.ARRAY_TEX_UV]:
-		arrays[i]=arrays[i].slice(0,count)
-	var mesh:=ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
-	mesh.surface_set_material(0,original.surface_get_material(0))
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for uv: Vector2 in [Vector2(0,1),Vector2(1,1),Vector2(1,0),Vector2(0,1),Vector2(1,0),Vector2(0,0)]:
+		st.set_uv(uv); st.set_normal(Vector3.BACK)
+		st.add_vertex(Vector3(uv.x-0.5,1.0-uv.y,0.0))
+	var mesh:=st.commit()
+	var material: ShaderMaterial=original.surface_get_material(0).duplicate()
+	mesh.surface_set_material(0,material)
+	alternate_materials[material]=[material.shader,material.get_shader_parameter("atlas")]
 	return mesh
 
 # Geometry-only surface proxy: same 20 cm step heights; merge across
@@ -333,6 +337,7 @@ func make_shadow_proxy(target: Node3D) -> void:
 
 func configure_variant(name: String,zoom: float) -> void:
 	game.camera.size=zoom
+	root.scaling_3d_scale=0.75 if name=="scale75" or name=="scale75_crop" else (0.625 if name=="scale625" else original_scale)
 	game.sun.shadow_enabled=name!="no_sun_shadow" and original_shadow
 	game.sun.directional_shadow_max_distance=18.0 if name=="shadow18" else (22.0 if name=="shadow22" else 28.0)
 	for target: Variant in terrain_cast:
@@ -345,13 +350,17 @@ func configure_variant(name: String,zoom: float) -> void:
 	for material: ShaderMaterial in grass_originals:
 		material.shader=grass_originals[material][0]
 		material.set_shader_parameter("atlas",grass_originals[material][1])
-		if grass_shaders.has(name):
-			material.shader=grass_shaders[name]
+		var shader_name: String="crop" if name=="scale75_crop" else name
+		if grass_shaders.has(shader_name) and name not in ["bill2","single"]:
+			material.shader=grass_shaders[shader_name]
 			material.set_shader_parameter("atlas",color_atlas if name in ["color","billboard"] else grass_originals[material][1])
+	for material: ShaderMaterial in alternate_materials:
+		material.shader=grass_shaders["bill2"] if name=="bill2" else alternate_materials[material][0]
+		material.set_shader_parameter("atlas",alternate_materials[material][1])
 	for node: MultiMeshInstance3D in original_card_nodes:
-		node.visible=bool(original_card_nodes[node]) and name!="billboard"
+		node.visible=bool(original_card_nodes[node]) and name not in ["bill2","single"]
 	for node: MultiMeshInstance3D in billboard_nodes:
-		node.visible=name=="billboard" and bool(billboard_nodes[node])
+		node.visible=name in ["bill2","single"] and bool(billboard_nodes[node])
 	for target: Variant in [game.world]+game.stream_pages.values():
 		target.grass_material.set_shader_parameter("diagnostic_simple",name=="simple_terrain")
 	camera_at(0.0)
@@ -389,9 +398,10 @@ func run() -> void:
 			if target.static_ready and not target.ecology.is_empty(): complete+=1
 		if complete>=3: break
 	original_shadow=game.sun.shadow_enabled
+	original_scale=root.scaling_3d_scale
 	page_count=0
 	color_atlas=load("res://voxel3d/ci_grass_color.png")
-	for name: String in ["opaque","color","billboard","no_receive_shadow","vertex_light","vertex_light_no_receive"]:
+	for name: String in ["opaque","color","billboard","no_receive_shadow","vertex_light","vertex_light_no_receive","crop","bill2"]:
 		grass_shaders[name]=load("res://voxel3d/ci_grass_"+name+".gdshader")
 	for target: Variant in [game.world]+game.stream_pages.values():
 		if not target.static_ready and target!=game.world: continue
@@ -399,7 +409,6 @@ func run() -> void:
 		classify_page(target)
 		terrain_visibility[target.terrain]=target.terrain.visible
 		terrain_cast[target.terrain]=target.terrain.cast_shadow
-		make_shadow_proxy(target)
 		if is_instance_valid(target.tree_batch_root): tree_visibility[target.tree_batch_root]=target.tree_batch_root.visible
 		var veg: Variant=target.vegetation
 		if not is_instance_valid(veg): continue
@@ -420,7 +429,9 @@ func run() -> void:
 			mm.use_custom_data=true
 			mm.mesh=single
 			mm.instance_count=cards.instance_count
-			mm.buffer=cards.buffer
+			for i: int in range(cards.instance_count):
+				mm.set_instance_transform(i,cards.get_instance_transform(i))
+				mm.set_instance_custom_data(i,cards.get_instance_custom_data(i))
 			mm.visible_instance_count=cards.visible_instance_count
 			mm.custom_aabb=cards.get_aabb().grow(1.0)
 			alternate.multimesh=mm
@@ -433,10 +444,10 @@ func run() -> void:
 	if page_count<3 or grass_meshes.is_empty():
 		push_error("FAIL: insufficient real loaded sectors"); quit(1); return
 	print("TAMU_GRAPHICS_SETUP ",JSON.stringify({"pages":page_count,"grass_batches":grass_meshes.size(),"plants":sample_scene()["plants"],"route_m":route_length,"proxy_triangles":shadow_proxy_triangles,"proxy_chunks":shadow_proxies.size()}))
-	for name: String in ["baseline","no_terrain_cast","proxy","shadow18","shadow22","billboard","vertex_light","vertex_light_no_receive","baseline_end"]:
+	for name: String in ["baseline","crop","single","bill2","scale75","scale625","scale75_crop","baseline_end"]:
 		configure_variant(name,24.0)
 		if not await measure("wide_"+name,true): quit(1); return
-	for name: String in ["baseline","proxy","billboard","vertex_light","baseline_end"]:
+	for name: String in ["baseline","crop","single","bill2","scale75","baseline_end"]:
 		configure_variant(name,14.0)
 		if not await measure("near_"+name,true): quit(1); return
 	print("TAMU_GRAPHICS_OK=1")
