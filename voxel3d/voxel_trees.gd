@@ -145,9 +145,42 @@ static func spawn_fallen(root: Node3D, family: String, turn: int, lift: float) -
 # from the same tree. Keep original cell coordinates, bark UVs and 5cm cubes.
 static var branch_cache: Dictionary = {}
 
+static var packed_branch_hits := 0
+static var generated_branch_hits := 0
+
+# The same verified library stores standing meshes and the two original
+# deterministic branch fragments. Missing old packs retain source fallback.
+static func packed_branch_data(family: String, style: int) -> Variant:
+	var path := Hybrid.PACKED_TREE_DIR+family+".res"
+	if not ResourceLoader.exists(path): return null
+	var library := ResourceLoader.load(path,"MeshLibrary",ResourceLoader.CACHE_MODE_IGNORE) as MeshLibrary
+	var index := posmod(style,2)
+	var key := "branch_style_"+str(index)
+	if library==null or not library.has_meta(key): return null
+	var meta: Variant=library.get_meta(key)
+	if not meta is Dictionary: return null
+	if meta.is_empty(): return {}
+	if not library.get_item_list().has(2+index) or not meta.get("cells") is Dictionary or not meta.get("basis") is Basis: return null
+	var mesh := library.get_item_mesh(2+index) as ArrayMesh
+	if mesh==null or mesh.get_surface_count()!=1: return null
+	Hybrid.init_materials()
+	var species := "willow" if family.begins_with("willow_") else ("birch" if family.begins_with("birch_") else "")
+	mesh.surface_set_material(0,Hybrid.bark_material if species.is_empty() else Hybrid.species_materials[species]["bark"])
+	return {"cells":meta["cells"],"basis":meta["basis"],"mesh":mesh}
+
 static func branch_data(family: String, style: int) -> Dictionary:
 	var key := family+":"+str(posmod(style,2))
 	if branch_cache.has(key): return branch_cache[key]
+	var packed: Variant=packed_branch_data(family,style)
+	if packed is Dictionary:
+		packed_branch_hits+=1
+		branch_cache[key]=packed
+		return packed
+	generated_branch_hits+=1
+	return generate_branch_data(family,style)
+
+static func generate_branch_data(family: String, style: int) -> Dictionary:
+	var key := family+":"+str(posmod(style,2))
 	var kept := fallen_cells(family)
 	var original := Hybrid.read_source(family)
 	var candidates: Dictionary = {}

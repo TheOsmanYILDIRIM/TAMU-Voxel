@@ -207,6 +207,12 @@ func capture() -> void:
 				push_error("CAPTURE_FAILED loose branch population")
 				quit(1)
 				return
+			if OS.get_environment("TAMU_REQUIRE_TREE_SOURCE")=="1":
+				if Trees.packed_branch_hits<=0 or Trees.generated_branch_hits!=0:
+					push_error("CAPTURE_FAILED packed branch runtime fallback")
+					quit(1)
+					return
+				print("TAMU_BRANCH_SOURCE_RUNTIME_OK hits=",Trees.packed_branch_hits)
 			print("TAMU_BRANCH_WORLD_OK ",loose_count," species=",branch_species.size())
 			var rock_families: Dictionary = {}
 			for value: Variant in game.world.objects.values():

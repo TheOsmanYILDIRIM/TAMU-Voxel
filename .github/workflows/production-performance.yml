@@ -59,8 +59,8 @@ jobs:
           MODES: before after before after
         run: |
           set -euo pipefail
-          export BASELINE_REF=c0f7468bcaafd540615c2134db1304f1af02ed31
-          files=(voxel3d/game.gd voxel3d/world.gd voxel3d/mob_runtime.gd voxel3d/terrain.gdshader voxel3d/vegetation.gdshader voxel3d/tests/mob_runtime_test.gd voxel3d/woodland_deer_population.gd voxel3d/kabuk_sirti_population.gd voxel3d/taskabuk_population.gd voxel3d/yosun_gezgincigi_population.gd voxel3d/tests/stream_cache_test.gd voxel3d/tests/smoke.gd voxel3d/hybrid_oak.gd)
+          export BASELINE_REF=f1823cdd9b657c1752db084247cd1e90fc85cf6a
+          files=(voxel3d/game.gd voxel3d/world.gd voxel3d/mob_runtime.gd voxel3d/terrain.gdshader voxel3d/vegetation.gdshader voxel3d/tests/mob_runtime_test.gd voxel3d/woodland_deer_population.gd voxel3d/kabuk_sirti_population.gd voxel3d/taskabuk_population.gd voxel3d/yosun_gezgincigi_population.gd voxel3d/tests/stream_cache_test.gd voxel3d/tests/smoke.gd voxel3d/hybrid_oak.gd voxel3d/voxel_trees.gd)
           i=0
           for mode in $MODES; do
             i=$((i+1))
@@ -68,7 +68,7 @@ jobs:
             if [ "$mode" = before ]; then export HISTORY_REF="$BASELINE_REF"; else export HISTORY_REF="$GITHUB_SHA"; fi
             git checkout "$HISTORY_REF" -- "${files[@]}"
             rm -rf voxel3d/baked/tree-source
-            if [ "$mode" = after ]; then mkdir -p voxel3d/baked; cp -a "$RUNNER_TEMP/tree-source" voxel3d/baked/; fi
+            mkdir -p voxel3d/baked; cp -a "$RUNNER_TEMP/tree-source" voxel3d/baked/
             python .github/performance/stage_history.py
             timeout 100 godot --headless --editor --path . --import 2>&1 | tee "$RUNNER_TEMP/terrain-results/${i}-$mode-import.log"
             if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed loading resource' "$RUNNER_TEMP/terrain-results/${i}-$mode-import.log"; then exit 1; fi

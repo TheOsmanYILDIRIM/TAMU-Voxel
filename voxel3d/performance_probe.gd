@@ -147,6 +147,7 @@ func finish_stage() -> void:
 	summary["sector_or_region_changes"]=stage_seam_changes
 	summary["paused_seconds"]=float(stage_paused_us)/1000000.0
 	summary["sampled_seconds"]=sum/1000.0
+	summary["complete_sample"]=sum>=sample_usec/1000.0
 	summary["valid_live_sample"]=live_play and sum>=sample_usec/1000.0 and stage_motion>=3.0 and stage_attacks>0
 	stages.append({"summary":summary,"frames":rows.duplicate(true),"snapshots":snapshots.duplicate(true)})
 	print("TAMU_PERF_STAGE ",JSON.stringify(summary))
@@ -187,6 +188,9 @@ func tick(game: Node3D) -> void:
 	else: set_mode(game,active_modes[index])
 func stop(game: Node3D,completed: bool=false) -> void:
 	if not running: return
+	# Preserve useful frame data on manual stop/death, not just completed phases.
+	if not completed and not rows.is_empty():
+		finish_stage()
 	restore(game); running=false; mode=""
 	report["completed"]=completed
 	report["stages"]=stages.duplicate(true)

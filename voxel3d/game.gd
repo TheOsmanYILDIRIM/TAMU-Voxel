@@ -2359,6 +2359,11 @@ func tick_neighbor_calendar(day: int) -> void:
 	if runtime.life_day!=day or runtime.life_cursor<runtime.life_queue.size():
 		runtime.tick_life(day,region)
 		return
+	# Avoid swapping six global aliases and allocating copies every physics
+	# tick after this page's daily census and population pass are complete.
+	var context: Dictionary=target.ecology.get("population",{})
+	var group_count: int=target.ecology["groups"].size()+int(is_instance_valid(target.ecology["hunting"]))
+	if int(context.get("day",-1))==day and int(context.get("cursor",0))>=group_count: return
 	var current_world := world
 	var current_sector := active_sector
 	var current_runtime := mob_runtime

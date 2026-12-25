@@ -38,6 +38,10 @@ func run() -> void:
 	check(probe.stages[0]["summary"]["valid_live_sample"]==true,"valid moving combat sample")
 	probe.stop(game)
 	check(game.sun.directional_shadow_mode==shadow_mode and not probe.running,"live stop restores original projection")
+	probe.start(game,0.0,65.0,true)
+	probe.rows.append({"frame_ms":30.0,"cpu_us":{"fixture":100}})
+	probe.stop(game)
+	check(not probe.report["completed"] and probe.report["stages"].size()==1 and not probe.report["stages"][0]["summary"]["complete_sample"],"manual stop retains partial frame data")
 	game.queue_free()
 	await process_frame
 	print("PERF_PROBE_FAILURES=",failures)
