@@ -33,6 +33,7 @@ var coarse_steps := 0
 var full_steps := 0
 var frustum_planes: Array[Plane] = []
 var frustum_inside := Vector3.ZERO
+var frustum_signs := PackedFloat32Array()
 var frustum_rejected := 0
 var buckets: Dictionary = {}
 var hostile_buckets: Dictionary = {}
@@ -320,7 +321,7 @@ func nearby_ids(at: Vector3,radius: float,category: String) -> Array[String]:
 
 # Static resources are indexed only on world mutation, dynamic actors once
 # per physics step. Exact current cell and reserved hunt edge are read on query.
-func object_near(world: Node,p: Vector2i,radius: int,except: String) -> bool:
+func ensure_object_index(world: Node) -> void:
 	var objects: Dictionary=world.objects
 	if object_revision!=int(world.object_revision) or object_count!=objects.size() or registered_count!=records.size():
 		object_buckets.clear(); object_count=objects.size(); object_revision=int(world.object_revision); registered_count=records.size(); static_index_builds+=1
@@ -334,13 +335,27 @@ func object_near(world: Node,p: Vector2i,radius: int,except: String) -> bool:
 			var k := object_key(cell)
 			if not object_buckets.has(k): object_buckets[k]=[]
 			object_buckets[k].append(id)
+
+func static_object_near(world: Node,p: Vector2i,radius: int,except: String) -> bool:
+	ensure_object_index(world)
+	var objects: Dictionary=world.objects
 	var padding := radius+2
 	var lo := object_key(p-Vector2i.ONE*padding); var hi := object_key(p+Vector2i.ONE*padding)
 	for z: int in range(lo.y,hi.y+1):
 		for x: int in range(lo.x,hi.x+1):
 			var k := Vector2i(x,z)
-			if bucket_hit(object_buckets.get(k,[]),objects,p,radius,except): return true
-			if bucket_hit(actor_cell_buckets.get(k,[]),objects,p,radius,except): return true
+			if object_buckets.has(k) and bucket_hit(object_buckets[k],objects,p,radius,except): return true
+	return false
+
+func object_near(world: Node,p: Vector2i,radius: int,except: String) -> bool:
+	if static_object_near(world,p,radius,except): return true
+	var objects: Dictionary=world.objects
+	var padding:=radius+2
+	var lo:=object_key(p-Vector2i.ONE*padding); var hi:=object_key(p+Vector2i.ONE*padding)
+	for z: int in range(lo.y,hi.y+1):
+		for x: int in range(lo.x,hi.x+1):
+			var key:=Vector2i(x,z)
+			if actor_cell_buckets.has(key) and bucket_hit(actor_cell_buckets[key],objects,p,radius,except): return true
 	return false
 
 func bucket_hit(ids: Array,objects: Dictionary,p: Vector2i,radius: int,except: String) -> bool:
@@ -382,10 +397,11 @@ func begin_render(dt: float,at: Vector3,camera: Camera3D=null,offset: Vector3=Ve
 	render_offset=offset
 	adapt(dt)
 	render_now+=maxf(dt,0.0); render_focus=at; render_granted.clear(); pose_updates=0; visible_count=0; hidden_count=0
-	pose_usec=0; pose_start=0; frustum_rejected=0; frustum_planes.clear()
+	pose_usec=0; pose_start=0; frustum_rejected=0; frustum_planes.clear(); frustum_signs.clear()
 	if is_instance_valid(camera) and camera.is_inside_tree():
 		frustum_planes=camera.get_frustum()
 		frustum_inside=camera.global_position-camera.global_basis.z*((camera.near+camera.far)*0.5)
+		for plane: Plane in frustum_planes: frustum_signs.append(1.0 if plane.distance_to(frustum_inside)>=0.0 else -1.0)
 	var n := ids.size()
 	if n==0: render_cursor=0; return
 	var best_ids: Array[int]=[]
@@ -517,9 +533,8 @@ func adapt(dt: float) -> void:
 		ai_quota=mini(C.DECISIONS_PER_TICK,ai_quota+1); pose_quota=mini(C.POSES_PER_FRAME,pose_quota+2)
 
 func in_view(at: Vector3) -> bool:
-	for plane: Plane in frustum_planes:
-		var sign_inside := 1.0 if plane.distance_to(frustum_inside)>=0.0 else -1.0
-		if sign_inside*plane.distance_to(at)<-C.FRUSTUM_MARGIN: return false
+	for i: int in range(frustum_planes.size()):
+		if frustum_signs[i]*frustum_planes[i].distance_to(at)<-C.FRUSTUM_MARGIN: return false
 	return true
 
 # Shared group snapshot. One centroid per provider per decision tick, not a
@@ -841,14 +856,20 @@ func mob_occupied(world: Node,p: Vector2i,species: String,except: String) -> boo
 				var owner: String=world.mob_step_reservations.get(p+Vector2i(x,z),"")
 				if not owner.is_empty() and owner!=except: return true
 	if within_cells(p,world.player_cell,radius): return true
-	if object_near(world,p,radius,except): return true
+	if static_object_near(world,p,radius,except): return true
+	var objects: Dictionary=world.objects
+	var near_lo:=object_key(p-Vector2i.ONE*(radius+2)); var near_hi:=object_key(p+Vector2i.ONE*(radius+2))
 	# Existing buckets include all categories. Padding covers the longest
 	# bounded three-cell herbivore segment plus one cell of movement.
 	var padding := radius+C.KABUK_SEGMENT+2
 	var lo := object_key(p-Vector2i.ONE*padding); var hi := object_key(p+Vector2i.ONE*padding)
 	for z: int in range(lo.y,hi.y+1):
 		for x: int in range(lo.x,hi.x+1):
-			for id: String in actor_cell_buckets.get(Vector2i(x,z),[]):
+			var key:=Vector2i(x,z)
+			if not actor_cell_buckets.has(key): continue
+			# Preserve the legacy body metadata check in its original bucket range.
+			if x>=near_lo.x and x<=near_hi.x and z>=near_lo.y and z<=near_hi.y and bucket_hit(actor_cell_buckets[key],objects,p,radius,except): return true
+			for id: String in actor_cell_buckets[key]:
 				if id==except or not records.has(id): continue
 				var actor: Dictionary=records[id]
 				if float(actor.get("health",0.0))<=0.0: continue

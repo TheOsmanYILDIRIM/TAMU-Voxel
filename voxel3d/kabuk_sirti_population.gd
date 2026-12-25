@@ -442,10 +442,12 @@ func tick(dt: float,player_at: Vector3,other_threats: Dictionary = {},hurt_preda
 		var route: Array=a["route"]
 		var from: Vector2i=a["cell"]
 		var to: Vector2i=a["target"]
+		var validated_from:=from; var validated_to:=to
 		if to!=from and (not site_ok(to,id) or not travel(from,to)):
 			# Abort blocked route without crossing the obstacle. Return to the
 			# last safe centre, turning on the already validated flat footprint.
 			route.clear(); route.append(from); a["target"]=from; to=from; a["velocity"]=0.0
+			validated_to=from
 		if not route.is_empty():
 			var point := world.center(to)
 			var direction := point-body.position; direction.y=0
@@ -464,7 +466,8 @@ func tick(dt: float,player_at: Vector3,other_threats: Dictionary = {},hurt_preda
 					# Consume remaining distance across same-direction waypoints.
 					while not route.is_empty() and travel>0.0000001:
 						to=route[0]; point=world.center(to)
-						if to!=a["cell"] and (not site_ok(to,id) or not travel(a["cell"],to)):
+						# No other provider can change occupancy during this synchronous edge.
+						if to!=a["cell"] and (to!=validated_to or a["cell"]!=validated_from) and (not site_ok(to,id) or not travel(a["cell"],to)):
 							route.clear(); a["target"]=a["cell"]; a["velocity"]=0.0; break
 						var edge := Vector2(point.x-body.position.x,point.z-body.position.z).length()
 						var step := minf(travel,edge)

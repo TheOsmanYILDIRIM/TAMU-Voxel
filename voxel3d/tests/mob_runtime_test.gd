@@ -653,6 +653,14 @@ func run() -> void:
 	view.register_source(framed,"herbivore","prey"); view.begin_step(DT,Vector3.ZERO)
 	view.begin_render(DT,Vector3.ZERO,camera)
 	check(view.drawn("front") and not view.drawn("back") and view.frustum_rejected==1,"real camera frustum rejects off-camera mob with conservative margin")
+	for x: int in range(-15,16):
+		for z: int in range(-15,16):
+			var point:=Vector3(x,0,z)
+			var expected:=true
+			for plane: Plane in view.frustum_planes:
+				var sign_inside:=1.0 if plane.distance_to(view.frustum_inside)>=0.0 else -1.0
+				if sign_inside*plane.distance_to(point)<-C.FRUSTUM_MARGIN: expected=false; break
+			check(view.in_view(point)==expected,"cached frustum sign exact parity")
 	for member: Dictionary in framed.values(): member["body"].queue_free()
 	camera.queue_free()
 	# Native providers must actually select, reserve, move and render the
