@@ -258,6 +258,10 @@ var silhouette_nodes: Array[MeshInstance3D]=[]
 var silhouettes: Array=[]
 var hulls: Array=[]
 var hull_nodes: Array[MeshInstance3D]=[]
+var grouped_batches: Dictionary={}
+var grouped_originals: Dictionary={}
+var terrain_materials: Dictionary={}
+var terrain_vertex_shader: Shader
 func combined_cards(veg: Node3D, original: MultiMeshInstance3D, mat: ShaderMaterial, trimmed: bool, use_hull: bool=false) -> MeshInstance3D:
 	var mm:=original.multimesh
 	var st:=SurfaceTool.new()
@@ -387,6 +391,50 @@ func make_shadow_proxy(target: Node3D) -> void:
 			node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 			target.add_child(node); node.visible=false; shadow_proxies.append(node)
 
+# Keep logical plant regions, transforms, atlas, and contact shadows unchanged.
+# Merge only the draw buffers, with configurable regional culling granularity.
+func group_plants(veg: Node3D,span: int) -> Array[MultiMeshInstance3D]:
+	var result: Array[MultiMeshInstance3D]=[]
+	var groups: Dictionary={}
+	for region: Vector2i in veg.batches:
+		var batch: Dictionary=veg.batches[region]
+		var key:=Vector2i(floori(float(region.x+5)/span),floori(float(region.y+5)/span))
+		if not groups.has(key): groups[key]=[]
+		groups[key].append(batch)
+		for kind: String in ["cards","shadows"]:
+			var node: MultiMeshInstance3D=batch[kind]
+			grouped_originals[node]=node.visible
+	for group: Array in groups.values():
+		for kind: String in ["cards","shadows"]:
+			var prototype: MultiMeshInstance3D=group[0][kind]
+			var total:=0
+			for batch: Dictionary in group:
+				var original: MultiMeshInstance3D=batch[kind]
+				total+=original.multimesh.instance_count
+			var mm:=MultiMesh.new()
+			mm.transform_format=MultiMesh.TRANSFORM_3D
+			mm.use_custom_data=prototype.multimesh.use_custom_data
+			mm.mesh=prototype.multimesh.mesh
+			mm.instance_count=total
+			var cursor_i:=0
+			var bounds:=AABB()
+			for batch: Dictionary in group:
+				var original: MultiMeshInstance3D=batch[kind]
+				var src:=original.multimesh
+				var box:=original.transform*src.get_aabb()
+				bounds=box if cursor_i==0 else bounds.merge(box)
+				for i: int in range(src.instance_count):
+					mm.set_instance_transform(cursor_i,original.transform*src.get_instance_transform(i))
+					if mm.use_custom_data: mm.set_instance_custom_data(cursor_i,src.get_instance_custom_data(i))
+					cursor_i+=1
+			mm.custom_aabb=bounds
+			var node:=MultiMeshInstance3D.new()
+			node.multimesh=mm
+			node.cast_shadow=prototype.cast_shadow
+			veg.add_child(node); node.visible=false
+			result.append(node)
+	return result
+
 func configure_variant(name: String,zoom: float) -> void:
 	game.camera.size=zoom
 	RenderingServer.directional_shadow_atlas_set_size(2048 if name=="shadow2048" else (512 if name=="shadow512" else 1024),true)
@@ -415,10 +463,18 @@ func configure_variant(name: String,zoom: float) -> void:
 	for node: MeshInstance3D in merged_nodes: node.visible=name=="merged"
 	for node: MeshInstance3D in silhouette_nodes: node.visible=name=="silhouette"
 	for node: MeshInstance3D in hull_nodes: node.visible=name=="hull"
+	for node: MultiMeshInstance3D in grouped_originals:
+		node.visible=bool(grouped_originals[node]) and not name.begins_with("batch")
+	for variant: String in grouped_batches:
+		for node: MultiMeshInstance3D in grouped_batches[variant]: node.visible=name==variant
 	for node: MultiMeshInstance3D in billboard_nodes:
 		node.visible=name in ["bill2","single"] and bool(billboard_nodes[node])
 	for target: Variant in [game.world]+game.stream_pages.values():
 		target.grass_material.set_shader_parameter("diagnostic_simple",name=="simple_terrain")
+	for material: ShaderMaterial in terrain_materials:
+		var original: Dictionary=terrain_materials[material]
+		material.shader=terrain_vertex_shader if name=="terrain_vertex" else original["shader"]
+		for parameter: String in original["parameters"]: material.set_shader_parameter(parameter,original["parameters"][parameter])
 	camera_at(0.0)
 
 func run() -> void:
@@ -456,6 +512,8 @@ func run() -> void:
 	original_shadow=game.sun.shadow_enabled
 	original_scale=root.scaling_3d_scale
 	page_count=0
+	terrain_vertex_shader=load("res://voxel3d/ci_terrain_vertex.gdshader")
+	for span: int in [2,3,5]: grouped_batches["batch"+str(span)]=[]
 	color_atlas=load("res://voxel3d/ci_grass_color.png")
 	for name: String in ["opaque","color","billboard","no_receive_shadow","vertex_light","vertex_light_no_receive","crop","bill2","vertex_palette","merged"]:
 		grass_shaders[name]=load("res://voxel3d/ci_grass_"+name+".gdshader")
@@ -467,6 +525,12 @@ func run() -> void:
 		classify_page(target)
 		terrain_visibility[target.terrain]=target.terrain.visible
 		terrain_cast[target.terrain]=target.terrain.cast_shadow
+		var terrain_mat: ShaderMaterial=target.grass_material
+		var parameters: Dictionary={}
+		for uniform: Dictionary in terrain_mat.shader.get_shader_uniform_list():
+			var parameter: String=uniform["name"]
+			parameters[parameter]=terrain_mat.get_shader_parameter(parameter)
+		terrain_materials[terrain_mat]={"shader":terrain_mat.shader,"parameters":parameters}
 		# No rejected shadow proxy allocation in this focused test.
 		if is_instance_valid(target.tree_batch_root): tree_visibility[target.tree_batch_root]=target.tree_batch_root.visible
 		var veg: Variant=target.vegetation
@@ -474,6 +538,7 @@ func run() -> void:
 		vegetation_visibility[veg]=veg.visible
 		var material: ShaderMaterial=veg.static_mesh.surface_get_material(0)
 		grass_originals[material]=[material.shader,material.get_shader_parameter("atlas")]
+		for span: int in [2,3,5]: grouped_batches["batch"+str(span)].append_array(group_plants(veg,span))
 		var single:=single_card(veg.static_mesh)
 		var combined_material:=ShaderMaterial.new()
 		combined_material.shader=grass_shaders["merged"]
@@ -508,10 +573,10 @@ func run() -> void:
 	if page_count<3 or grass_meshes.is_empty():
 		push_error("FAIL: insufficient real loaded sectors"); quit(1); return
 	print("TAMU_GRAPHICS_SETUP ",JSON.stringify({"pages":page_count,"grass_batches":grass_meshes.size(),"plants":sample_scene()["plants"],"route_m":route_length,"proxy_triangles":shadow_proxy_triangles,"proxy_chunks":shadow_proxies.size()}))
-	for name: String in ["baseline","merged","hull","shadow2048","shadow512","baseline_end"]:
+	for name: String in ["baseline","batch2","batch3","batch5","terrain_vertex","baseline_end"]:
 		configure_variant(name,24.0)
 		if not await measure("wide_"+name,true): quit(1); return
-	for name: String in ["baseline","merged","hull","shadow2048","shadow512","baseline_end"]:
+	for name: String in ["baseline","batch2","batch3","batch5","terrain_vertex","baseline_end"]:
 		configure_variant(name,14.0)
 		if not await measure("near_"+name,true): quit(1); return
 	print("TAMU_GRAPHICS_OK=1")

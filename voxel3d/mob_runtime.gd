@@ -229,13 +229,13 @@ func refresh_dynamic_index() -> void:
 		var hostile: bool=source["category"]=="hunter" or source["category"]=="enemy"
 		var actors: Dictionary=source["actors"]
 		for key: Variant in actors:
-			var value: Variant=actors[key].get("body")
+			var record: Dictionary=actors[key]
+			var value: Variant=record.get("body")
 			if not is_instance_valid(value): continue
 			var id: String=key if key is String else str(key)
 			if cursor_index>=indexed_order.size() or indexed_order[cursor_index]!=id:
 				rebuild_dynamic_index(); return
 			cursor_index+=1
-			var record: Dictionary=actors[key]
 			if not is_same(records[id],record): records[id]=record
 			if not is_same(profiles[id],source): profiles[id]=source
 			var body: Node3D=value
@@ -248,9 +248,9 @@ func refresh_dynamic_index() -> void:
 				if simulation_band(pos)<2:
 					space_bucket=spatial_key(pos)
 					if hostile: hostile_bucket=space_bucket
-			update_index_bucket(actor_cell_buckets,indexed_cells,id,cell_bucket)
-			update_index_bucket(buckets,indexed_space,id,space_bucket)
-			update_index_bucket(hostile_buckets,indexed_hostile,id,hostile_bucket)
+			if indexed_cells.get(id)!=cell_bucket: update_index_bucket(actor_cell_buckets,indexed_cells,id,cell_bucket)
+			if indexed_space.get(id)!=space_bucket: update_index_bucket(buckets,indexed_space,id,space_bucket)
+			if indexed_hostile.get(id)!=hostile_bucket: update_index_bucket(hostile_buckets,indexed_hostile,id,hostile_bucket)
 	if cursor_index!=indexed_order.size(): rebuild_dynamic_index()
 
 func update_index_bucket(table: Dictionary,keys: Dictionary,id: String,next: Variant) -> void:
@@ -322,18 +322,19 @@ func begin_step(dt: float,at: Vector3) -> void:
 	# distance/state; cursor breaks equal scores fairly.
 	var best_ids: Array[int]=[]
 	var best_scores: Array[float]=[]
+	var quota := mini(ai_quota,int(shared_budget.get("ai",ai_quota)))
 	for k: int in range(n):
 		var i := (cursor+k)%n; var id := ids[i]
 		var a: Dictionary=records[id]; var body: Node3D=a["body"]
-		urgent_flags[i]=int(is_urgent(id,body.position))
-		if float(a.get("health",0.0))<=0.0 or profiles[id]["profile"]=="enemy" or a.has("terrain_motion") or simulation_band(body.position)>=2: continue
+		var d:=distance_sq(body.position,focus)
+		urgent_flags[i]=int(urgent_at_distance(id,d))
+		if float(a.get("health",0.0))<=0.0 or profiles[id]["profile"]=="enemy" or a.has("terrain_motion") or (windowed and d>C.SIM_FAR*C.SIM_FAR): continue
 		if now+0.000001<due[i]: continue
 		if profiles[id]["profile"]!="hunter" and (a.get("target")!=a.get("cell") or not a.get("route",[]).is_empty()):
 			# Only deer with an active local danger notification can spend a
 			# decision while walking; same global Top-K limit applies.
 			if str(body.get_meta("species_id",""))!="core:woodland_deer" or not active_threat_ids.has(id): continue
 		var score := (now-due[i])*8.0+(0.65 if urgent_flags[i]!=0 else 0.0)
-		var quota := mini(ai_quota,int(shared_budget.get("ai",ai_quota)))
 		if quota>0: insert_candidate(best_ids,best_scores,i,score,quota)
 	for i: int in best_ids: granted[ids[i]]=true
 	cursor=(cursor+maxi(1,best_ids.size()))%n

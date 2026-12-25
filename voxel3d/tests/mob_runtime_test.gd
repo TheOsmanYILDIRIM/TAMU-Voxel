@@ -241,6 +241,16 @@ func incremental_index_parity() -> void:
 		check(index.buckets==reference.buckets and index.actor_cell_buckets==reference.actor_cell_buckets and index.hostile_buckets==reference.hostile_buckets and index.records.keys()==reference.records.keys(),"incremental ordered bucket parity "+str(frame))
 	check(index.dynamic_index_rebuilds<=rebuilds+1 and index.dynamic_bucket_edits>edits,"only membership change rebuilds; movement edits affected buckets")
 	print("TAMU_INCREMENTAL_INDEX ",JSON.stringify({"actors":actors.size(),"rebuilds":index.dynamic_index_rebuilds,"bucket_edits":index.dynamic_bucket_edits,"ticks":181}))
+	# Alternate the same fixed 64-actor fixture to measure the index itself,
+	# independently of renderer FPS and unrelated simulation.
+	var times: Array[int]=[]
+	for pass_id: int in range(4):
+		var started:=Time.get_ticks_usec()
+		for repeat: int in range(300):
+			if pass_id%2==0: index.rebuild_dynamic_index()
+			else: index.refresh_dynamic_index()
+		times.append(Time.get_ticks_usec()-started)
+	print("TAMU_INDEX_MICROBENCH ",JSON.stringify({"actors":actors.size(),"iterations":300,"rebuild_incremental_usec":times}))
 	for a: Dictionary in actors.values(): a["body"].free()
 
 func run() -> void:
