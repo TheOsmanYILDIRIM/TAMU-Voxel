@@ -211,7 +211,40 @@ func hostile_query_parity() -> void:
 	for group: Dictionary in [hunters,enemies,prey]:
 		for member: Dictionary in group.values(): member["body"].queue_free()
 
+func incremental_index_parity() -> void:
+	var index:=R.new()
+	index.windowed=true
+	var actors: Dictionary={}
+	for i: int in range(64): actors[str(i)]=actor(Vector3(i-32,0,0),Vector2i(i-32,0))
+	index.register_source(actors,"herbivore","prey")
+	index.begin_step(DT,Vector3.ZERO)
+	var rebuilds:=index.dynamic_index_rebuilds
+	var edits:=index.dynamic_bucket_edits
+	for i: int in range(60): index.begin_step(DT,Vector3.ZERO)
+	check(index.dynamic_index_rebuilds==rebuilds and index.dynamic_bucket_edits==edits,"stationary actors cause zero index rebuilds or bucket edits")
+	for frame: int in range(120):
+		var id:=str(frame%64)
+		var a: Dictionary=actors[id]
+		var body: Node3D=a["body"]
+		body.position.x+=1.2
+		body.set_meta("cell",Vector2i(floori(body.position.x),0))
+		if frame%9==0: a["health"]=0.0 if float(a["health"])>0.0 else 100.0
+		if frame==40:
+			var removed: Dictionary=actors["0"]
+			actors.erase("0"); removed["body"].free()
+			actors["0"]=actor(Vector3(-17,0,0),Vector2i(-17,0))
+		var at:=Vector3(float(frame%13)*5.0,0,0)
+		index.begin_step(DT,at)
+		var reference:=R.new(); reference.windowed=true; reference.focus=at
+		reference.register_source(actors,"herbivore","prey")
+		reference.rebuild_dynamic_index()
+		check(index.buckets==reference.buckets and index.actor_cell_buckets==reference.actor_cell_buckets and index.hostile_buckets==reference.hostile_buckets and index.records.keys()==reference.records.keys(),"incremental ordered bucket parity "+str(frame))
+	check(index.dynamic_index_rebuilds<=rebuilds+1 and index.dynamic_bucket_edits>edits,"only membership change rebuilds; movement edits affected buckets")
+	print("TAMU_INCREMENTAL_INDEX ",JSON.stringify({"actors":actors.size(),"rebuilds":index.dynamic_index_rebuilds,"bucket_edits":index.dynamic_bucket_edits,"ticks":181}))
+	for a: Dictionary in actors.values(): a["body"].free()
+
 func run() -> void:
+	incremental_index_parity()
 	hostile_query_parity()
 	check(C.deer_escape_speed("adult",1.0)>C.C05_RUN and C.deer_escape_speed("adult",0.0)>C.C05_RUN and C.deer_escape_speed("juvenile",1.0)<C.C05_RUN and C.deer_escape_speed("old",1.0)<C.C05_RUN,"healthy and tired adult deer outrun predator; calf and elder remain vulnerable")
 	check(C.KABUK_DEFENSE>C.HUNT_REACH,"armored adult can counter a predator within bite range")

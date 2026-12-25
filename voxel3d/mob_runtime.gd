@@ -39,6 +39,15 @@ var buckets: Dictionary = {}
 var hostile_buckets: Dictionary = {}
 var object_buckets: Dictionary = {}
 var actor_cell_buckets: Dictionary = {}
+# Stable source order is part of the old query contract. Only changed bucket
+# membership is edited; source replacement/reordering uses the exact rebuild.
+var indexed_order: Array[String]=[]
+var index_rank: Dictionary={}
+var indexed_cells: Dictionary={}
+var indexed_space: Dictionary={}
+var indexed_hostile: Dictionary={}
+var dynamic_index_rebuilds:=0
+var dynamic_bucket_edits:=0
 var object_revision := -1
 var registered_count := -1
 var static_index_builds := 0
@@ -209,10 +218,67 @@ func interval(id: String) -> float:
 	if d>C.NEAR_DISTANCE*C.NEAR_DISTANCE: return maxf(base,C.MID_DECISION_INTERVAL)
 	return base
 
-func begin_step(dt: float,at: Vector3) -> void:
-	now+=maxf(dt,0.0); focus=at; initialized=true
-	paths=0; decisions=0; granted.clear(); records.clear(); profiles.clear(); buckets.clear()
+# On an unchanged membership/order, retain records and bucket arrays.
+# The providers still own every mutable actor dictionary. Positions, health
+# and metadata are sampled at the same tick boundary as the previous index.
+func refresh_dynamic_index() -> void:
+	if records.size()!=indexed_order.size():
+		rebuild_dynamic_index(); return
+	var cursor_index:=0
+	for source: Dictionary in sources:
+		var hostile: bool=source["category"]=="hunter" or source["category"]=="enemy"
+		var actors: Dictionary=source["actors"]
+		for key: Variant in actors:
+			var value: Variant=actors[key].get("body")
+			if not is_instance_valid(value): continue
+			var id: String=key if key is String else str(key)
+			if cursor_index>=indexed_order.size() or indexed_order[cursor_index]!=id:
+				rebuild_dynamic_index(); return
+			cursor_index+=1
+			var record: Dictionary=actors[key]
+			if not is_same(records[id],record): records[id]=record
+			if not is_same(profiles[id],source): profiles[id]=source
+			var body: Node3D=value
+			var cell_bucket: Variant=null
+			var space_bucket: Variant=null
+			var hostile_bucket: Variant=null
+			if float(record.get("health",0.0))>0.0:
+				cell_bucket=object_key(body.get_meta("cell",Vector2i(999,999)))
+				var pos:=body.position
+				if simulation_band(pos)<2:
+					space_bucket=spatial_key(pos)
+					if hostile: hostile_bucket=space_bucket
+			update_index_bucket(actor_cell_buckets,indexed_cells,id,cell_bucket)
+			update_index_bucket(buckets,indexed_space,id,space_bucket)
+			update_index_bucket(hostile_buckets,indexed_hostile,id,hostile_bucket)
+	if cursor_index!=indexed_order.size(): rebuild_dynamic_index()
+
+func update_index_bucket(table: Dictionary,keys: Dictionary,id: String,next: Variant) -> void:
+	var old: Variant=keys.get(id)
+	if old==next: return
+	dynamic_bucket_edits+=1
+	if old!=null:
+		var members: Array=table[old]
+		members.erase(id)
+		if members.is_empty(): table.erase(old)
+		keys.erase(id)
+	if next==null: return
+	if not table.has(next): table[next]=[]
+	var members: Array=table[next]
+	var rank: int=index_rank[id]
+	var pos:=members.size()
+	while pos>0 and int(index_rank[members[pos-1]])>rank: pos-=1
+	members.insert(pos,id)
+	keys[id]=next
+
+func rebuild_dynamic_index() -> void:
+	# Membership changes also invalidate the static index even when the count
+	# is unchanged (e.g. one birth and one death in the same tick).
+	object_revision=-1
+	records.clear(); profiles.clear(); buckets.clear()
 	actor_cell_buckets.clear(); hostile_buckets.clear()
+	indexed_order.clear(); index_rank.clear(); indexed_cells.clear(); indexed_space.clear(); indexed_hostile.clear()
+	dynamic_index_rebuilds+=1
 	for source: Dictionary in sources:
 		var hostile: bool=source["category"]=="hunter" or source["category"]=="enemy"
 		var actors: Dictionary=source["actors"]
@@ -224,18 +290,28 @@ func begin_step(dt: float,at: Vector3) -> void:
 			if records.has(id):
 				push_error("Duplicate mob ID: "+id); continue
 			records[id]=a; profiles[id]=source
+			index_rank[id]=indexed_order.size(); indexed_order.append(id)
 			if float(a.get("health",0.0))<=0.0: continue
 			var cell: Vector2i=body.get_meta("cell",Vector2i(999,999))
 			var ck := object_key(cell)
+			indexed_cells[id]=ck
 			if not actor_cell_buckets.has(ck): actor_cell_buckets[ck]=[]
 			actor_cell_buckets[ck].append(id)
 			if simulation_band(body.position)>=2: continue
 			var k := spatial_key(body.position)
+			indexed_space[id]=k
 			if not buckets.has(k): buckets[k]=[]
 			buckets[k].append(id)
 			if hostile:
+				indexed_hostile[id]=k
 				if not hostile_buckets.has(k): hostile_buckets[k]=[]
 				hostile_buckets[k].append(id)
+
+
+func begin_step(dt: float,at: Vector3) -> void:
+	now+=maxf(dt,0.0); focus=at; initialized=true
+	paths=0; decisions=0; granted.clear()
+	refresh_dynamic_index()
 	sync_components()
 	ai_usec=0; ai_start=0; coarse_count=0; group_cache.clear()
 	for id: Variant in active_threat_ids.keys():
@@ -466,7 +542,7 @@ func finish_pose() -> void:
 		pose_usec+=Time.get_ticks_usec()-pose_start; pose_start=0
 
 func metrics() -> Dictionary:
-	return {"actors":records.size(),"visible":visible_count,"hidden":hidden_count,"decisions":decisions,"paths":paths,"poses":pose_updates,"total_decisions":total_decisions,"total_paths":total_paths,"peak_decisions":peak_decisions,"peak_poses":peak_poses,"static_index_builds":static_index_builds,"ai_usec":ai_usec,"pose_usec":pose_usec,"ai_quota":ai_quota,"pose_quota":pose_quota,"coarse":coarse_count,"coarse_steps":coarse_steps,"full_steps":full_steps,"frustum_rejected":frustum_rejected}
+	return {"actors":records.size(),"visible":visible_count,"hidden":hidden_count,"decisions":decisions,"paths":paths,"poses":pose_updates,"total_decisions":total_decisions,"total_paths":total_paths,"peak_decisions":peak_decisions,"peak_poses":peak_poses,"static_index_builds":static_index_builds,"dynamic_index_rebuilds":dynamic_index_rebuilds,"dynamic_bucket_edits":dynamic_bucket_edits,"ai_usec":ai_usec,"pose_usec":pose_usec,"ai_quota":ai_quota,"pose_quota":pose_quota,"coarse":coarse_count,"coarse_steps":coarse_steps,"full_steps":full_steps,"frustum_rejected":frustum_rejected}
 
 # One contact list for vegetation and future local environmental reactions.
 func contact_positions() -> Dictionary:
