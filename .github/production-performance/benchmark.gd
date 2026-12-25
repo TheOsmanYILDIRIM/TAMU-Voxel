@@ -158,7 +158,6 @@ func run() -> void:
 		push_error("FAIL: historical route too short"); quit(1); return
 	game.performance_hud.visible=true
 	game.history_enabled=true
-	if mode=="after" and game.get("graphics_auto")!=null: game.graphics_auto=true
 	var warm:=Time.get_ticks_usec()+5000000
 	while Time.get_ticks_usec()<warm: await process_frame
 	var capture_path:=OS.get_environment("HISTORY_OUTPUT")
@@ -187,7 +186,6 @@ func run() -> void:
 		if now>=next_snapshot:
 			var snap:=sample_scene()
 			snap["elapsed_ms"]=float(now-start)/1000.0
-			snap["render_scale"]=root.scaling_3d_scale
 			snapshots.append(snap); next_snapshot=now+1000000
 		if now>=next_control:
 			control(float(now-start)/1000000.0); next_control=now+100000
@@ -208,11 +206,9 @@ func run() -> void:
 		for snap: Dictionary in snapshots:
 			var v:=float(snap[key]); sum+=v; peak=maxf(peak,v)
 		counters[key]={"mean":sum/maxi(1,snapshots.size()),"peak":peak}
-	var scale_sum:=0.0; var scale_min:=1.0
-	for snap: Dictionary in snapshots:
-		scale_sum+=float(snap["render_scale"]); scale_min=minf(scale_min,float(snap["render_scale"]))
-	var summary: Dictionary={"scale_mean":scale_sum/maxi(1,snapshots.size()),"scale_min":scale_min,"revision":OS.get_environment("HISTORY_REF"),"mode":mode,"seconds":total/1000.0,"fps":1000.0*times.size()/maxf(total,0.001),"p50_ms":quantile(times,0.5),"p95_ms":quantile(times,0.95),"p99_ms":quantile(times,0.99),"max_ms":quantile(times,1.0),"movement_m":motion_m,"attacks":attacks,"damage_received_events":hits_received,"path_requests":path_requests,"route_cells":path.size(),"shadow_enabled":game.sun.shadow_enabled,"shadow_distance":game.sun.directional_shadow_max_distance,"gpu":RenderingServer.get_video_adapter_name(),"cpu":OS.get_processor_name(),"tree_origin":Trees.bake_origin,"plant_shader":game.world.vegetation.static_mesh.surface_get_material(0).shader.resource_path,"cpu_mean_ms":sums,"cpu_peak_ms":peaks,"counters":counters}
-	var valid: bool=total>=duration*1000.0 and motion_m>=3.0 and attacks>0 and not game.death and game.sun.shadow_enabled
+	var summary: Dictionary={"revision":OS.get_environment("HISTORY_REF"),"mode":mode,"seconds":total/1000.0,"fps":1000.0*times.size()/maxf(total,0.001),"p50_ms":quantile(times,0.5),"p95_ms":quantile(times,0.95),"p99_ms":quantile(times,0.99),"max_ms":quantile(times,1.0),"movement_m":motion_m,"attacks":attacks,"damage_received_events":hits_received,"path_requests":path_requests,"route_cells":path.size(),"shadow_enabled":game.sun.shadow_enabled,"render_scale":root.scaling_3d_scale,"plant_draw_nodes":game.world.vegetation.get_child_count(),"shadow_distance":game.sun.directional_shadow_max_distance,"gpu":RenderingServer.get_video_adapter_name(),"cpu":OS.get_processor_name(),"tree_origin":Trees.bake_origin,"plant_shader":(game.world.vegetation.static_mesh.surface_get_material(0).shader.resource_path if game.world.vegetation.static_mesh!=null else "records_only"),"cpu_mean_ms":sums,"cpu_peak_ms":peaks,"counters":counters}
+	var valid: bool=total>=duration*1000.0 and motion_m>=3.0 and attacks>0 and not game.death and is_equal_approx(root.scaling_3d_scale,1.0)
+	valid=valid and (game.sun.shadow_enabled if mode=="before" else (not game.sun.shadow_enabled and game.world.vegetation.get_child_count()==0))
 	valid=valid and capture_start==OK and capture_end==OK
 	var out:=FileAccess.open(OS.get_environment("HISTORY_OUTPUT"),FileAccess.WRITE)
 	if out!=null:

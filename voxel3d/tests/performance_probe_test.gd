@@ -9,24 +9,11 @@ func run() -> void:
 	root.add_child(game)
 	game.set_process(false); game.set_physics_process(false)
 	await process_frame
-	# No filesystem settings side effects: exercise the real policy directly.
-	game.apply_graphics_level(0)
-	game.reset_graphics_sample()
-	for i: int in range(15): game.graphics_sample(1.0/15.0)
-	check(game.graphics_level==0,"one slow window cannot downshift")
-	for i: int in range(20): game.graphics_sample(1.0/15.0)
-	check(game.graphics_level==1,"sustained slow frames reduce 3D scale")
-	for i: int in range(300): game.graphics_sample(1.0/15.0)
-	check(game.graphics_level==3,"bounded minimum adaptive scale")
-	for i: int in range(120): game.graphics_sample(1.0/60.0)
-	check(game.graphics_level==3,"short recovery cannot oscillate")
-	for i: int in range(1800): game.graphics_sample(1.0/60.0)
-	check(game.graphics_level==0,"sustained recovery restores full resolution")
-	game.apply_graphics_level(2)
 	var probe: Probe=game.perf_probe
+	check(not game.sun.shadow_enabled and is_equal_approx(root.scaling_3d_scale,1.0),"production full resolution without realtime shadows")
+	game.sun.shadow_enabled=true
 	var shadow: bool=game.sun.shadow_enabled
 	probe.start(game,0.0,0.001)
-	check(is_equal_approx(root.scaling_3d_scale,1.0),"diagnostic locks native resolution")
 	probe.set_mode(game,"no_shadows")
 	check(not game.sun.shadow_enabled,"shadow isolation")
 	probe.set_mode(game,"simple_terrain")
@@ -40,7 +27,6 @@ func run() -> void:
 	probe.stop(game,true)
 	check(not probe.running and probe.report["stages"].size()==1 and probe.report["stages"][0]["summary"]["p95_ms"]==16.0,"completed stage summary")
 	check(probe.backup_saved and FileAccess.file_exists(Probe.OUTPUT),"single LOG backup confirmed")
-	check(is_equal_approx(root.scaling_3d_scale,0.75),"diagnostic restores adaptive resolution")
 	var shadow_mode: int=game.sun.directional_shadow_mode
 	probe.start(game,0.0,65.0,true)
 	check(probe.active_modes.size()==3 and probe.mode=="live_baseline" and probe.sample_usec==65000000,"65 second live test configuration")
