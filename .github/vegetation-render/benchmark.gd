@@ -246,6 +246,11 @@ var shadow_nodes: Dictionary={}
 var grass_shaders: Dictionary={}
 var color_atlas: Texture2D
 var single_meshes: Dictionary={}
+var billboard_nodes: Dictionary={}
+var original_card_nodes: Dictionary={}
+var terrain_cast: Dictionary={}
+var shadow_proxies: Array[MeshInstance3D]=[]
+var shadow_proxy_triangles:=0
 func single_card(original: ArrayMesh) -> ArrayMesh:
 	var arrays:=original.surface_get_arrays(0)
 	var count:=int(arrays[Mesh.ARRAY_VERTEX].size()/2)
@@ -256,9 +261,83 @@ func single_card(original: ArrayMesh) -> ArrayMesh:
 	mesh.surface_set_material(0,original.surface_get_material(0))
 	return mesh
 
+# Geometry-only surface proxy: same 20 cm step heights; merge across
+# material boundaries. Only experimental, no collider or gameplay authority.
+func add_quad(st: SurfaceTool,a: Vector3,b: Vector3,c: Vector3,d: Vector3) -> void:
+	for point: Vector3 in [a,b,c,a,c,d]: st.add_vertex(point)
+	shadow_proxy_triangles+=2
+
+func make_shadow_proxy(target: Node3D) -> void:
+	if target.cave or target.generator.legacy: return
+	var side:=S.SECTOR_VOXELS
+	var height:=PackedInt32Array()
+	height.resize(side*side)
+	for z: int in range(side):
+		for x: int in range(side):
+			height[z*side+x]=target.voxel_height(Vector2i(x-S.VOXEL_HALF,z-S.VOXEL_HALF))
+	var mat:=StandardMaterial3D.new()
+	mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.cull_mode=BaseMaterial3D.CULL_DISABLED
+	# Use 32-column chunks to preserve spatial shadow culling.
+	for rz: int in range(0,side,32):
+		for rx: int in range(0,side,32):
+			var xmax:=mini(rx+32,side); var zmax:=mini(rz+32,side)
+			var st:=SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			var before:=shadow_proxy_triangles
+			var used:=PackedByteArray()
+			used.resize(32*32)
+			for z: int in range(rz,zmax):
+				for x: int in range(rx,xmax):
+					if used[(z-rz)*32+x-rx]!=0: continue
+					var h:=height[z*side+x]
+					var x1:=x+1
+					while x1<xmax and height[z*side+x1]==h and used[(z-rz)*32+x1-rx]==0: x1+=1
+					var z1:=z+1
+					while z1<zmax:
+						var equal:=true
+						for xx: int in range(x,x1):
+							if height[z1*side+xx]!=h or used[(z1-rz)*32+xx-rx]!=0: equal=false; break
+						if not equal: break
+						z1+=1
+					for zz: int in range(z,z1):
+						for xx: int in range(x,x1): used[(zz-rz)*32+xx-rx]=1
+					var a:=Vector3(x-S.VOXEL_HALF,h,z-S.VOXEL_HALF)*S.VOXEL_M
+					var c:=Vector3(x1-S.VOXEL_HALF,h,z1-S.VOXEL_HALF)*S.VOXEL_M
+					add_quad(st,a,Vector3(c.x,a.y,a.z),c,Vector3(a.x,a.y,c.z))
+			# Exposed vertical steps. Each column owns only its taller edge;
+			# internal chunk edges consult the same full-sector height array.
+			for z: int in range(rz,zmax):
+				for x: int in range(rx,xmax):
+					var h:=height[z*side+x]
+					var px:=float(x-S.VOXEL_HALF)*S.VOXEL_M
+					var pz:=float(z-S.VOXEL_HALF)*S.VOXEL_M
+					var hi:=float(h)*S.VOXEL_M
+					for d: Vector2i in [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]:
+						var q:=Vector2i(x,z)+d
+						var neighbor:=height[q.y*side+q.x] if q.x>=0 and q.x<side and q.y>=0 and q.y<side else 0
+						if neighbor>=h: continue
+						var lo:=float(neighbor)*S.VOXEL_M
+						if d.x!=0:
+							var edge:=px+(S.VOXEL_M if d.x>0 else 0.0)
+							add_quad(st,Vector3(edge,lo,pz),Vector3(edge,lo,pz+S.VOXEL_M),Vector3(edge,hi,pz+S.VOXEL_M),Vector3(edge,hi,pz))
+						else:
+							var edge:=pz+(S.VOXEL_M if d.y>0 else 0.0)
+							add_quad(st,Vector3(px,lo,edge),Vector3(px+S.VOXEL_M,lo,edge),Vector3(px+S.VOXEL_M,hi,edge),Vector3(px,hi,edge))
+			if shadow_proxy_triangles==before: continue
+			var node:=MeshInstance3D.new()
+			node.mesh=st.commit()
+			node.material_override=mat
+			node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			target.add_child(node); node.visible=false; shadow_proxies.append(node)
+
 func configure_variant(name: String,zoom: float) -> void:
 	game.camera.size=zoom
 	game.sun.shadow_enabled=name!="no_sun_shadow" and original_shadow
+	game.sun.directional_shadow_max_distance=18.0 if name=="shadow18" else (22.0 if name=="shadow22" else 28.0)
+	for target: Variant in terrain_cast:
+		target.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if name in ["no_terrain_cast","proxy"] else terrain_cast[target]
+	for proxy: MeshInstance3D in shadow_proxies: proxy.visible=name=="proxy"
 	for node: Variant in vegetation_visibility: node.visible=bool(vegetation_visibility[node]) and name!="no_grass"
 	for node: Variant in shadow_nodes: node.visible=bool(shadow_nodes[node]) and name!="no_contact"
 	for node: Variant in terrain_visibility: node.visible=bool(terrain_visibility[node]) and name!="no_terrain"
@@ -269,8 +348,10 @@ func configure_variant(name: String,zoom: float) -> void:
 		if grass_shaders.has(name):
 			material.shader=grass_shaders[name]
 			material.set_shader_parameter("atlas",color_atlas if name in ["color","billboard"] else grass_originals[material][1])
-	for mm: MultiMesh in grass_meshes:
-		mm.mesh=single_meshes[mm] if name=="billboard" else grass_meshes[mm]
+	for node: MultiMeshInstance3D in original_card_nodes:
+		node.visible=bool(original_card_nodes[node]) and name!="billboard"
+	for node: MultiMeshInstance3D in billboard_nodes:
+		node.visible=name=="billboard" and bool(billboard_nodes[node])
 	for target: Variant in [game.world]+game.stream_pages.values():
 		target.grass_material.set_shader_parameter("diagnostic_simple",name=="simple_terrain")
 	camera_at(0.0)
@@ -310,13 +391,15 @@ func run() -> void:
 	original_shadow=game.sun.shadow_enabled
 	page_count=0
 	color_atlas=load("res://voxel3d/ci_grass_color.png")
-	for name: String in ["opaque","color","billboard","no_receive_shadow"]:
+	for name: String in ["opaque","color","billboard","no_receive_shadow","vertex_light","vertex_light_no_receive"]:
 		grass_shaders[name]=load("res://voxel3d/ci_grass_"+name+".gdshader")
 	for target: Variant in [game.world]+game.stream_pages.values():
 		if not target.static_ready and target!=game.world: continue
 		page_count+=1
 		classify_page(target)
 		terrain_visibility[target.terrain]=target.terrain.visible
+		terrain_cast[target.terrain]=target.terrain.cast_shadow
+		make_shadow_proxy(target)
 		if is_instance_valid(target.tree_batch_root): tree_visibility[target.tree_batch_root]=target.tree_batch_root.visible
 		var veg: Variant=target.vegetation
 		if not is_instance_valid(veg): continue
@@ -328,14 +411,32 @@ func run() -> void:
 			var cards: MultiMesh=batch["cards"].multimesh
 			grass_meshes[cards]=cards.mesh
 			single_meshes[cards]=single
+			# New instance explicitly copies the original buffer after assigning
+			# its mesh. Never rely on swapping a live MultiMesh mesh RID.
+			var original: MultiMeshInstance3D=batch["cards"]
+			var alternate:=MultiMeshInstance3D.new()
+			var mm:=MultiMesh.new()
+			mm.transform_format=MultiMesh.TRANSFORM_3D
+			mm.use_custom_data=true
+			mm.mesh=single
+			mm.instance_count=cards.instance_count
+			mm.buffer=cards.buffer
+			mm.visible_instance_count=cards.visible_instance_count
+			mm.custom_aabb=cards.get_aabb().grow(1.0)
+			alternate.multimesh=mm
+			alternate.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			veg.add_child(alternate)
+			original_card_nodes[original]=original.visible
+			billboard_nodes[alternate]=original.visible
+			alternate.visible=false
 			shadow_nodes[batch["shadows"]]=batch["shadows"].visible
 	if page_count<3 or grass_meshes.is_empty():
 		push_error("FAIL: insufficient real loaded sectors"); quit(1); return
-	print("TAMU_GRAPHICS_SETUP ",JSON.stringify({"pages":page_count,"grass_batches":grass_meshes.size(),"plants":sample_scene()["plants"],"route_m":route_length}))
-	for name: String in ["baseline","no_grass","no_contact","opaque","color","billboard","no_receive_shadow","no_sun_shadow","no_trees","simple_terrain","baseline_end"]:
+	print("TAMU_GRAPHICS_SETUP ",JSON.stringify({"pages":page_count,"grass_batches":grass_meshes.size(),"plants":sample_scene()["plants"],"route_m":route_length,"proxy_triangles":shadow_proxy_triangles,"proxy_chunks":shadow_proxies.size()}))
+	for name: String in ["baseline","no_terrain_cast","proxy","shadow18","shadow22","billboard","vertex_light","vertex_light_no_receive","baseline_end"]:
 		configure_variant(name,24.0)
 		if not await measure("wide_"+name,true): quit(1); return
-	for name: String in ["baseline","no_grass","opaque","color","no_sun_shadow","baseline_end"]:
+	for name: String in ["baseline","proxy","billboard","vertex_light","baseline_end"]:
 		configure_variant(name,14.0)
 		if not await measure("near_"+name,true): quit(1); return
 	print("TAMU_GRAPHICS_OK=1")

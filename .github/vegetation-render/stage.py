@@ -36,3 +36,5 @@ save("color",color)
 # Experimental geometry-only alternative: one camera-facing card. Not production.
 bill=color.replace("    float bend = INSTANCE_CUSTOM.a;","    float bend = INSTANCE_CUSTOM.a;\n    vec3 facing = normalize(vec3(INV_VIEW_MATRIX[2].x,0.0,INV_VIEW_MATRIX[2].z));\n    vec3 across = cross(vec3(0.0,1.0,0.0),facing);\n    vec3 local_across = normalize(transpose(mat3(MODEL_MATRIX))*across);\n    if (bend <= 0.0) { VERTEX.xz = local_across.xz * VERTEX.x; }")
 save("billboard",bill)
+save("vertex_light",opaque.replace("specular_disabled;","specular_disabled, vertex_lighting;"))
+save("vertex_light_no_receive",opaque.replace("specular_disabled;","specular_disabled, vertex_lighting, shadows_disabled;"))
