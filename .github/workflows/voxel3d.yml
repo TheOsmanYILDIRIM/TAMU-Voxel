@@ -5,6 +5,9 @@ on:
     branches: ['main']
     paths:
       - 'voxel3d/hybrid_oak.gd'
+      - 'voxel3d/models.gd'
+      - 'voxel3d/tests/models_test.gd'
+      - 'project.godot'
       - 'voxel3d/tests/bake_tree_source.gd'
       - 'voxel3d/tests/visual.gd'
       - 'voxel3d/game.gd'

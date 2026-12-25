@@ -64,7 +64,7 @@ func run() -> void:
 		var wi: PackedInt32Array = wood_arrays[Mesh.ARRAY_INDEX]
 		var li: PackedInt32Array = leaf_arrays[Mesh.ARRAY_INDEX]
 		check(cells.size()==counts[i] and data["leaf_clusters"].size()==clusters[i],family+" exact authored source")
-		check(wi.size()==faces*6 and li.size()==clusters[i]*2*6,family+" exposed wood faces and exact two-card clusters")
+		check(wi.size()<=faces*6 and Hybrid.wood_surface_matches(family,cells,wood) and li.size()==clusters[i]*2*6,family+" exact exposed wood coverage, UV, normals and two-card clusters")
 		check(full.get_surface_count()==2 and is_zero_approx(full.get_aabb().position.y) and is_same(Trees.source(family)["full"],full),family+" correct pivot and cached two surfaces")
 		var expected_height: Array[float] = [4.15,4.60076,4.16207,4.24858,4.67806,5.24,6.14,4.29,5.54,5.94]
 		check(absf(full.get_aabb().size.y-expected_height[i])<0.03,family+" authored height")

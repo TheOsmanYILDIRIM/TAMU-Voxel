@@ -10,11 +10,21 @@ func run() -> void:
 	var branch_generated_us := 0
 	var branch_loaded_us := 0
 	var branch_count := 0
+	var old_wood_triangles:=0
+	var new_wood_triangles:=0
 	DirAccess.make_dir_recursive_absolute(Hybrid.PACKED_TREE_DIR)
 	for family: String in Hybrid.ALL_VARIANTS:
 		var start := Time.get_ticks_usec()
 		var expected := Hybrid.generate_parts(family)
 		generated_us+=Time.get_ticks_usec()-start
+		var cells: Dictionary={}
+		for row: Array in Hybrid.read_source(family)["wood_voxels"]: cells[Vector3i(int(row[0]),int(row[1]),int(row[2]))]=true
+		for cell: Vector3i in cells:
+			for d: Vector3i in Hybrid.FACE_DIRS:
+				if not cells.has(cell+d): old_wood_triangles+=2
+		new_wood_triangles+=expected[0].surface_get_array_index_len(0)/3
+		if not Hybrid.wood_surface_matches(family,cells,expected[0]):
+			push_error("FAIL: exposed surface/UV parity "+family); failures+=1
 		var library := MeshLibrary.new()
 		for i: int in range(2):
 			library.create_item(i)
@@ -72,6 +82,7 @@ func run() -> void:
 		Trees.branch_cache.erase(family+":1")
 		Trees.fallen_cache.erase(family)
 	print("TAMU_BRANCH_SOURCE_PACK ",JSON.stringify({"styles":160,"nonempty":branch_count,"generated_us":branch_generated_us,"loaded_us":branch_loaded_us,"failures":failures}))
+	print("TAMU_TREE_GREEDY ",JSON.stringify({"original_triangles":old_wood_triangles,"merged_triangles":new_wood_triangles,"families":Hybrid.ALL_VARIANTS.size()}))
 	print("TAMU_TREE_SOURCE_PACK ",JSON.stringify({"families":Hybrid.ALL_VARIANTS.size(),"bytes":total_bytes,"generated_us":generated_us,"loaded_us":loaded_us,"failures":failures}))
 	print("TREE_SOURCE_PACK_FAILURES=",failures)
 	quit(0 if failures==0 else 1)

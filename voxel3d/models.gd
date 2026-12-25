@@ -250,11 +250,35 @@ static func blades(flowers: bool) -> ArrayMesh:
 	st.index()
 	return st.commit()
 
+# Exterior air connectivity is determined once while baking a static recipe.
+# Sealed cavities have no visible surface; source voxels remain editable.
+func outside_air() -> Dictionary:
+	if cells.is_empty(): return {}
+	var lo: Vector3i=cells.keys()[0]; var hi:=lo
+	for p: Vector3i in cells:
+		lo=Vector3i(mini(lo.x,p.x),mini(lo.y,p.y),mini(lo.z,p.z))
+		hi=Vector3i(maxi(hi.x,p.x),maxi(hi.y,p.y),maxi(hi.z,p.z))
+	lo-=Vector3i.ONE; hi+=Vector3i.ONE
+	var size:=hi-lo+Vector3i.ONE
+	# Bounded fallback retains surfaces rather than risking a giant allocation.
+	if size.x*size.y*size.z>150000: return {}
+	var air: Dictionary={lo:true}
+	var queue: Array[Vector3i]=[lo]
+	var cursor:=0
+	while cursor<queue.size():
+		var p:=queue[cursor]; cursor+=1
+		for d: Vector3i in [Vector3i.LEFT,Vector3i.RIGHT,Vector3i.UP,Vector3i.DOWN,Vector3i.FORWARD,Vector3i.BACK]:
+			var q:=p+d
+			if q.x<lo.x or q.y<lo.y or q.z<lo.z or q.x>hi.x or q.y>hi.y or q.z>hi.z or cells.has(q) or air.has(q): continue
+			air[q]=true; queue.append(q)
+	return air
+
 func bake() -> ArrayMesh:
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var colors := PackedColorArray()
 	var indices := PackedInt32Array()
+	var exterior:=outside_air()
 	# One mask per slice & direction. Adjacent same-color faces merge into rectangles.
 	for axis: int in range(3):
 		var u := (axis+1)%3
@@ -264,7 +288,7 @@ func bake() -> ArrayMesh:
 			direction[axis]=sign_value
 			var planes: Dictionary={}
 			for p: Vector3i in cells:
-				if cells.has(p+direction): continue
+				if cells.has(p+direction) or (not exterior.is_empty() and not exterior.has(p+direction)): continue
 				var plane := p[axis]+(1 if sign_value>0 else 0)
 				if not planes.has(plane): planes[plane]={}
 				planes[plane][Vector2i(p[u],p[v])]=cells[p]

@@ -180,17 +180,95 @@ static func build_wood(family: String, cells: Dictionary) -> ArrayMesh:
 	var species := "willow" if family.begins_with("willow_") else ("birch" if family.begins_with("birch_") else "")
 	var bark: StandardMaterial3D = bark_material if species.is_empty() else species_materials[species]["bark"]
 	wood_tool.set_material(bark)
-	for key: Variant in cells:
-		var cell: Vector3i = key
-		for i: int in range(FACE_DIRS.size()):
-			var n: Vector3i = FACE_DIRS[i]
+	# One mask per plane. UVs are affine in source coordinates, so merging
+	# coplanar rectangles retains exactly the original bark mapping and normals.
+	for i: int in range(FACE_DIRS.size()):
+		var n: Vector3i=FACE_DIRS[i]
+		var axis: int=i/2
+		var u: int=(axis+1)%3
+		var v: int=(axis+2)%3
+		var planes: Dictionary={}
+		for cell: Vector3i in cells:
 			if cells.has(cell+n): continue
-			var points: Array[Vector3] = []
-			var uv: Array[Vector2] = []
-			for offset: Vector3 in FACE_POINTS[i]:
-				var p := Vector3(cell)+offset
-				points.append(p*UNIT)
-				uv.append(Vector2((p.y if n.x != 0 else p.x)/(10.0 if species=="birch" else 8.0), -(p.z if n.z == 0 else p.y)/(20.0 if species=="birch" else 12.0)))
-			add_quad(wood_tool,points,Vector3(n),uv)
+			var layer: int=cell[axis]
+			if not planes.has(layer): planes[layer]={}
+			planes[layer][Vector2i(cell[u],cell[v])]=true
+		for layer: int in planes:
+			var mask: Dictionary=planes[layer]
+			# Start in deterministic coordinate order to maximize rectangle runs.
+			var keys: Array=mask.keys()
+			keys.sort_custom(func(a: Vector2i,b: Vector2i)->bool: return a.y<b.y or (a.y==b.y and a.x<b.x))
+			for q: Vector2i in keys:
+				if not mask.has(q): continue
+				var width:=1
+				while mask.has(q+Vector2i(width,0)): width+=1
+				var height:=1
+				while true:
+					var full:=true
+					for x: int in range(width):
+						if not mask.has(q+Vector2i(x,height)): full=false; break
+					if not full: break
+					height+=1
+				for y: int in range(height):
+					for x: int in range(width): mask.erase(q+Vector2i(x,y))
+				var cell:=Vector3i.ZERO
+				cell[axis]=layer; cell[u]=q.x; cell[v]=q.y
+				var points: Array[Vector3]=[]
+				var uv: Array[Vector2]=[]
+				for offset: Vector3 in FACE_POINTS[i]:
+					var p:=Vector3(cell)+offset
+					p[u]=float(cell[u])+offset[u]*width
+					p[v]=float(cell[v])+offset[v]*height
+					points.append(p*UNIT)
+					uv.append(Vector2((p.y if n.x!=0 else p.x)/(10.0 if species=="birch" else 8.0),-(p.z if n.z==0 else p.y)/(20.0 if species=="birch" else 12.0)))
+				add_quad(wood_tool,points,Vector3(n),uv)
 	wood_tool.index()
 	return wood_tool.commit()
+
+# Regression helper: verify every merged quad covers exactly the original unit
+# faces once, with the original affine UVs, normal and winding.
+static func wood_surface_matches(family: String,cells: Dictionary,mesh: ArrayMesh) -> bool:
+	var expected: Dictionary={}
+	for cell: Vector3i in cells:
+		for i: int in range(6):
+			if not cells.has(cell+FACE_DIRS[i]): expected[Vector4i(cell.x,cell.y,cell.z,i)]=true
+	var arrays:=mesh.surface_get_arrays(0)
+	var points: PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array=arrays[Mesh.ARRAY_NORMAL]
+	var uv: PackedVector2Array=arrays[Mesh.ARRAY_TEX_UV]
+	var indices: PackedInt32Array=arrays[Mesh.ARRAY_INDEX]
+	if indices.size()%6!=0 or indices.size()>expected.size()*6: return false
+	for j: int in range(0,indices.size(),6):
+		var normal:=normals[indices[j]]
+		var source_normal:=Vector3i(roundi(normal.x),roundi(-normal.z),roundi(normal.y))
+		var side:=FACE_DIRS.find(source_normal)
+		if side<0: return false
+		var axis: int=side/2
+		var u: int=(axis+1)%3; var v: int=(axis+2)%3
+		var lo:=Vector3i(2147483647,2147483647,2147483647)
+		var hi:=Vector3i(-2147483647,-2147483647,-2147483647)
+		for k: int in range(j,j+6):
+			var index:=indices[k]
+			var p:=points[index]/UNIT
+			var source:=Vector3(p.x,-p.z,p.y)
+			var cell:=Vector3i(roundi(source.x),roundi(source.y),roundi(source.z))
+			if source.distance_to(Vector3(cell))>0.001 or normals[index].dot(normal)<0.999: return false
+			var birch:=family.begins_with("birch_")
+			var target_uv:=Vector2((source.y if source_normal.x!=0 else source.x)/(10.0 if birch else 8.0),-(source.z if source_normal.z==0 else source.y)/(20.0 if birch else 12.0))
+			if target_uv.distance_to(uv[index])>0.001: return false
+			lo=Vector3i(mini(lo.x,cell.x),mini(lo.y,cell.y),mini(lo.z,cell.z))
+			hi=Vector3i(maxi(hi.x,cell.x),maxi(hi.y,cell.y),maxi(hi.z,cell.z))
+		if lo[axis]!=hi[axis] or hi[u]<=lo[u] or hi[v]<=lo[v]: return false
+		for k: int in [j,j+3]:
+			var cross: Vector3=(points[indices[k+2]]-points[indices[k]]).cross(points[indices[k+1]]-points[indices[k]])
+			if cross.normalized().dot(normal)<0.99: return false
+			if absf(cross.length()/UNIT/UNIT-float((hi[u]-lo[u])*(hi[v]-lo[v])))>0.01: return false
+		for y: int in range(lo[v],hi[v]):
+			for x: int in range(lo[u],hi[u]):
+				var cell:=Vector3i.ZERO
+				cell[axis]=lo[axis]-(1 if source_normal[axis]>0 else 0)
+				cell[u]=x; cell[v]=y
+				var key:=Vector4i(cell.x,cell.y,cell.z,side)
+				if not expected.has(key): return false
+				expected.erase(key)
+	return expected.is_empty()
