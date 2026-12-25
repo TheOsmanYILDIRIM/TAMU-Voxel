@@ -196,7 +196,7 @@ func camera_at(elapsed: float) -> void:
 	game.camera.look_at(at+Vector3(0,0.5,0),Vector3.UP)
 	for target: Variant in [game.world]+game.stream_pages.values():
 		if is_instance_valid(target.tree_batch_root) and target.tree_batch_root.visible:
-			target.update_tree_visibility(game.camera.position,target.to_local(at))
+			target.update_tree_visibility(game.camera.global_position,game.player.global_position)
 
 func counters_now() -> Dictionary:
 	return {"draw_calls":Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),"primitives":Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),"render_objects":Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),"memory_bytes":Performance.get_monitor(Performance.MEMORY_STATIC),"process_ms":Performance.get_monitor(Performance.TIME_PROCESS)*1000.0,"physics_ms":Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)*1000.0}
@@ -253,6 +253,40 @@ var original_scale:=1.0
 var terrain_cast: Dictionary={}
 var shadow_proxies: Array[MeshInstance3D]=[]
 var shadow_proxy_triangles:=0
+var merged_nodes: Array[MeshInstance3D]=[]
+var silhouette_nodes: Array[MeshInstance3D]=[]
+var silhouettes: Array=[]
+func combined_cards(veg: Node3D, original: MultiMeshInstance3D, mat: ShaderMaterial, trimmed: bool) -> MeshInstance3D:
+	var mm:=original.multimesh
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i: int in range(mm.instance_count):
+		var tr:=mm.get_instance_transform(i)
+		var custom:=mm.get_instance_custom_data(i)
+		var id:=clampi(roundi(custom.r*255.0),0,14)
+		var rects: Array=silhouettes[id] if trimmed else [[0.0,0.0,1.0,1.0]]
+		var normal_basis:=tr.basis.inverse().transposed()
+		for plane: int in range(2):
+			var across:=Vector3.RIGHT if plane==0 else Vector3.BACK
+			var normal:=Vector3.BACK if plane==0 else Vector3.LEFT
+			for rect: Array in rects:
+				var a:=Vector2(rect[0],rect[3]); var b:=Vector2(rect[2],rect[3])
+				var c:=Vector2(rect[2],rect[1]); var d:=Vector2(rect[0],rect[1])
+				for uv: Vector2 in [a,b,c,a,c,d]:
+					st.set_uv(uv)
+					st.set_uv2(Vector2(id,roundi(custom.g*255.0)))
+					st.set_normal((normal_basis*normal).normalized())
+					st.add_vertex(tr*(across*(uv.x-0.5)+Vector3.UP*(1.0-uv.y)))
+	st.index()
+	var node:=MeshInstance3D.new()
+	node.mesh=st.commit()
+	node.material_override=mat
+	node.cast_shadow=original.cast_shadow
+	veg.add_child(node)
+	node.transform=original.transform
+	node.visible=false
+	return node
+
 func single_card(original: ArrayMesh) -> ArrayMesh:
 	var st:=SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -309,25 +343,33 @@ func make_shadow_proxy(target: Node3D) -> void:
 					var a:=Vector3(x-S.VOXEL_HALF,h,z-S.VOXEL_HALF)*S.VOXEL_M
 					var c:=Vector3(x1-S.VOXEL_HALF,h,z1-S.VOXEL_HALF)*S.VOXEL_M
 					add_quad(st,a,Vector3(c.x,a.y,a.z),c,Vector3(a.x,a.y,c.z))
-			# Exposed vertical steps. Each column owns only its taller edge;
-			# internal chunk edges consult the same full-sector height array.
-			for z: int in range(rz,zmax):
-				for x: int in range(rx,xmax):
-					var h:=height[z*side+x]
-					var px:=float(x-S.VOXEL_HALF)*S.VOXEL_M
-					var pz:=float(z-S.VOXEL_HALF)*S.VOXEL_M
-					var hi:=float(h)*S.VOXEL_M
-					for d: Vector2i in [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]:
-						var q:=Vector2i(x,z)+d
-						var neighbor:=height[q.y*side+q.x] if q.x>=0 and q.x<side and q.y>=0 and q.y<side else 0
-						if neighbor>=h: continue
-						var lo:=float(neighbor)*S.VOXEL_M
-						if d.x!=0:
-							var edge:=px+(S.VOXEL_M if d.x>0 else 0.0)
-							add_quad(st,Vector3(edge,lo,pz),Vector3(edge,lo,pz+S.VOXEL_M),Vector3(edge,hi,pz+S.VOXEL_M),Vector3(edge,hi,pz))
-						else:
-							var edge:=pz+(S.VOXEL_M if d.y>0 else 0.0)
-							add_quad(st,Vector3(px,lo,edge),Vector3(px+S.VOXEL_M,lo,edge),Vector3(px+S.VOXEL_M,hi,edge),Vector3(px,hi,edge))
+			# Merge equal vertical step spans along the tangent of each face.
+			for d: Vector2i in [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]:
+				var outer0:=rx if d.x!=0 else rz
+				var outer1:=xmax if d.x!=0 else zmax
+				var inner0:=rz if d.x!=0 else rx
+				var inner1:=zmax if d.x!=0 else xmax
+				for outer: int in range(outer0,outer1):
+					var inner:=inner0
+					while inner<inner1:
+						var p:=Vector2i(outer,inner) if d.x!=0 else Vector2i(inner,outer)
+						var h:=height[p.y*side+p.x]
+						var q:=p+d
+						var low: int=height[q.y*side+q.x] if q.x>=0 and q.x<side and q.y>=0 and q.y<side else target.voxel_height(q-Vector2i.ONE*S.VOXEL_HALF)
+						if low>=h: inner+=1; continue
+						var tail:=inner+1
+						while tail<inner1:
+							var p2:=Vector2i(outer,tail) if d.x!=0 else Vector2i(tail,outer)
+							var q2:=p2+d
+							var low2: int=height[q2.y*side+q2.x] if q2.x>=0 and q2.x<side and q2.y>=0 and q2.y<side else target.voxel_height(q2-Vector2i.ONE*S.VOXEL_HALF)
+							if height[p2.y*side+p2.x]!=h or low2!=low: break
+							tail+=1
+						var edge:=float(outer-S.VOXEL_HALF+(1 if d.x>0 or d.y>0 else 0))*S.VOXEL_M
+						var lo:=float(low)*S.VOXEL_M; var hi:=float(h)*S.VOXEL_M
+						var a:=float(inner-S.VOXEL_HALF)*S.VOXEL_M; var b:=float(tail-S.VOXEL_HALF)*S.VOXEL_M
+						if d.x!=0: add_quad(st,Vector3(edge,lo,a),Vector3(edge,lo,b),Vector3(edge,hi,b),Vector3(edge,hi,a))
+						else: add_quad(st,Vector3(a,lo,edge),Vector3(b,lo,edge),Vector3(b,hi,edge),Vector3(a,hi,edge))
+						inner=tail
 			if shadow_proxy_triangles==before: continue
 			var node:=MeshInstance3D.new()
 			node.mesh=st.commit()
@@ -351,14 +393,16 @@ func configure_variant(name: String,zoom: float) -> void:
 		material.shader=grass_originals[material][0]
 		material.set_shader_parameter("atlas",grass_originals[material][1])
 		var shader_name: String="crop" if name=="scale75_crop" else name
-		if grass_shaders.has(shader_name) and name not in ["bill2","single"]:
+		if grass_shaders.has(shader_name) and name not in ["bill2","single","merged"]:
 			material.shader=grass_shaders[shader_name]
 			material.set_shader_parameter("atlas",color_atlas if name in ["color","billboard"] else grass_originals[material][1])
 	for material: ShaderMaterial in alternate_materials:
 		material.shader=grass_shaders["bill2"] if name=="bill2" else alternate_materials[material][0]
 		material.set_shader_parameter("atlas",alternate_materials[material][1])
 	for node: MultiMeshInstance3D in original_card_nodes:
-		node.visible=bool(original_card_nodes[node]) and name not in ["bill2","single"]
+		node.visible=bool(original_card_nodes[node]) and name not in ["bill2","single","merged","silhouette"]
+	for node: MeshInstance3D in merged_nodes: node.visible=name=="merged"
+	for node: MeshInstance3D in silhouette_nodes: node.visible=name=="silhouette"
 	for node: MultiMeshInstance3D in billboard_nodes:
 		node.visible=name in ["bill2","single"] and bool(billboard_nodes[node])
 	for target: Variant in [game.world]+game.stream_pages.values():
@@ -401,14 +445,16 @@ func run() -> void:
 	original_scale=root.scaling_3d_scale
 	page_count=0
 	color_atlas=load("res://voxel3d/ci_grass_color.png")
-	for name: String in ["opaque","color","billboard","no_receive_shadow","vertex_light","vertex_light_no_receive","crop","bill2"]:
+	for name: String in ["opaque","color","billboard","no_receive_shadow","vertex_light","vertex_light_no_receive","crop","bill2","vertex_palette","merged"]:
 		grass_shaders[name]=load("res://voxel3d/ci_grass_"+name+".gdshader")
+	silhouettes=JSON.parse_string(FileAccess.get_file_as_string("res://voxel3d/ci_grass_rects.json"))
 	for target: Variant in [game.world]+game.stream_pages.values():
 		if not target.static_ready and target!=game.world: continue
 		page_count+=1
 		classify_page(target)
 		terrain_visibility[target.terrain]=target.terrain.visible
 		terrain_cast[target.terrain]=target.terrain.cast_shadow
+		make_shadow_proxy(target)
 		if is_instance_valid(target.tree_batch_root): tree_visibility[target.tree_batch_root]=target.tree_batch_root.visible
 		var veg: Variant=target.vegetation
 		if not is_instance_valid(veg): continue
@@ -416,6 +462,9 @@ func run() -> void:
 		var material: ShaderMaterial=veg.static_mesh.surface_get_material(0)
 		grass_originals[material]=[material.shader,material.get_shader_parameter("atlas")]
 		var single:=single_card(veg.static_mesh)
+		var combined_material:=ShaderMaterial.new()
+		combined_material.shader=grass_shaders["merged"]
+		combined_material.set_shader_parameter("atlas",material.get_shader_parameter("atlas"))
 		for batch: Dictionary in veg.batches.values():
 			var cards: MultiMesh=batch["cards"].multimesh
 			grass_meshes[cards]=cards.mesh
@@ -438,16 +487,18 @@ func run() -> void:
 			alternate.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			veg.add_child(alternate)
 			original_card_nodes[original]=original.visible
+			merged_nodes.append(combined_cards(veg,original,combined_material,false))
+			silhouette_nodes.append(combined_cards(veg,original,combined_material,true))
 			billboard_nodes[alternate]=original.visible
 			alternate.visible=false
 			shadow_nodes[batch["shadows"]]=batch["shadows"].visible
 	if page_count<3 or grass_meshes.is_empty():
 		push_error("FAIL: insufficient real loaded sectors"); quit(1); return
 	print("TAMU_GRAPHICS_SETUP ",JSON.stringify({"pages":page_count,"grass_batches":grass_meshes.size(),"plants":sample_scene()["plants"],"route_m":route_length,"proxy_triangles":shadow_proxy_triangles,"proxy_chunks":shadow_proxies.size()}))
-	for name: String in ["baseline","crop","single","bill2","scale75","scale625","scale75_crop","baseline_end"]:
+	for name: String in ["baseline","vertex_palette","merged","silhouette","proxy","baseline_end"]:
 		configure_variant(name,24.0)
 		if not await measure("wide_"+name,true): quit(1); return
-	for name: String in ["baseline","crop","single","bill2","scale75","baseline_end"]:
+	for name: String in ["baseline","vertex_palette","merged","silhouette","proxy","baseline_end"]:
 		configure_variant(name,14.0)
 		if not await measure("near_"+name,true): quit(1); return
 	print("TAMU_GRAPHICS_OK=1")
