@@ -22,7 +22,7 @@ func run() -> void:
 	var v := a["visual"] as Visual
 	check(body.get_meta("species_id")==&"core:kirikdis" and v!=null and v.model!=null,"species and native model")
 	if failures>0: quit(1); return
-	check(v.skeleton.get_bone_count()==38 and v.model.mesh.surface_get_array_index_len(0)==17322 and Visual.shared_material.albedo_texture.get_size()==Vector2(512,512),"38 bones, 5774 triangles, 512 texture")
+	check(v.skeleton.get_bone_count()==38 and v.model.mesh.surface_get_array_index_len(0)==17322 and Visual.shared_material.albedo_texture.get_size()==Vector2(128,128),"38 bones, 5774 triangles, 128 runtime texture; original 512 archive verified by loader")
 	var last := body.position
 	var moved := 0.0
 	var clips := {}
