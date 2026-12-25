@@ -1207,7 +1207,9 @@ func export_performance_probe() -> void:
 		if file!=null:
 			var previous: Variant=JSON.parse_string(file.get_as_text())
 			file.close()
-			if previous is Dictionary: perf_probe.report=previous
+			if previous is Dictionary:
+				perf_probe.report=previous
+				perf_probe.backup_saved=true
 	if perf_probe.report.is_empty():
 		message("Henüz tanı raporu yok.")
 		return
@@ -1221,7 +1223,10 @@ func export_performance_probe() -> void:
 	if not downloads.is_empty() and DirAccess.dir_exists_absolute(downloads): dialog.current_dir=downloads
 	add_child(dialog)
 	dialog.file_selected.connect(func(path: String):
-		message("LOG kaydedildi." if perf_probe.write(path) else "Dışa aktarma hatası; user:// yedeği mevcut.")
+		var ok := perf_probe.write(path)
+		if ok: message("LOG kaydedildi.")
+		elif perf_probe.backup_saved: message("Dışa aktarma başarısız. Dahili LOG yedeği doğrulandı.")
+		else: message("LOG kaydedilemedi; rapor bellekte, yeniden dışa aktar.")
 		dialog.queue_free())
 	dialog.canceled.connect(dialog.queue_free)
 	dialog.popup_centered_ratio(0.85)

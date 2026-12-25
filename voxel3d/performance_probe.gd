@@ -35,6 +35,7 @@ var sampled_us:=0
 var report: Dictionary = {}
 var initial_position := Vector3.ZERO
 var download_path := ""
+var backup_saved := false
 var last_snapshot := 0
 var physics_ticks := 0
 
@@ -95,7 +96,7 @@ func start(game: Node3D,warm: float=2.5,duration: float=8.0,live: bool=false) ->
 	active_modes=PLAY_MODES.duplicate() if live else MODES.duplicate()
 	initial_position=game.player.global_position
 	warm_usec=int(warm*1000000.0); sample_usec=int(duration*1000000.0)
-	stages.clear(); index=0; running=true; download_path=""
+	stages.clear(); index=0; running=true; download_path=""; backup_saved=false
 	report={"schema":1,"device":OS.get_model_name(),"os":OS.get_name(),"os_version":OS.get_version(),"cpu":OS.get_processor_name(),"gpu":RenderingServer.get_video_adapter_name(),"gpu_api":RenderingServer.get_video_adapter_api_version(),"renderer":RenderingServer.get_current_rendering_method(),"godot":Engine.get_version_info().get("string",""),"started":Time.get_datetime_string_from_system(),"window_px":str(DisplayServer.window_get_size()),"viewport_px":str(game.get_viewport().get_visible_rect().size),"fps_cap":Engine.max_fps,"vsync":int(DisplayServer.window_get_vsync_mode()),"warm_seconds":warm,"sample_seconds":duration,"tree_mode":str(game.tree_bake_ok)}
 	report["schema"]=2
 	report["profile"]="live_play_65s" if live_play else "short_diagnostic"
@@ -203,7 +204,7 @@ func stop(game: Node3D,completed: bool=false) -> void:
 	report["ended"]=Time.get_datetime_string_from_system()
 	report["stream_events"]=game.stream_events.duplicate(true)
 	report["stream_summary"]={"hits":game.stream_cache_hits,"misses":game.stream_cache_misses,"parks":game.stream_cache_parks,"evictions":game.stream_cache_evictions,"warm_peak":game.stream_cache_peak,"reuse_peak_us":game.stream_cache_peak_reuse_usec,"provider_peak_us":game.stream_ecology_provider_peak.duplicate(),"static_stage_peak_us":game.preview_stage_peaks.duplicate(),"ecology_peak_us":game.stream_peak_ecology_usec,"prune_peak_us":game.stream_peak_prune_usec}
-	write(OUTPUT)
+	backup_saved=write(OUTPUT)
 	if OS.get_name()=="Android":
 		var dir := OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)
 		if not dir.is_empty():
@@ -211,6 +212,7 @@ func stop(game: Node3D,completed: bool=false) -> void:
 			if write(path): download_path=path
 func write(path: String) -> bool:
 	if report.is_empty(): return false
+	if path.begins_with("content://") and OS.get_name()=="Android": return write_android_uri(path)
 	var file := FileAccess.open(path,FileAccess.WRITE)
 	if file==null: return false
 	file.store_string(JSON.stringify(report))
@@ -218,3 +220,25 @@ func write(path: String) -> bool:
 	var ok := file.get_error()==OK
 	file.close()
 	return ok
+
+# SAF returns a content URI, not necessarily a POSIX filesystem path.
+# AndroidRuntime/JavaClassWrapper are optional platform singletons.
+func write_android_uri(path: String) -> bool:
+	if not Engine.has_singleton("AndroidRuntime") or not Engine.has_singleton("JavaClassWrapper"): return false
+	var runtime: Variant=Engine.get_singleton("AndroidRuntime")
+	var java: Variant=Engine.get_singleton("JavaClassWrapper")
+	var activity: Variant=runtime.getActivity()
+	if activity==null: return false
+	var uri_class: Variant=java.wrap("android.net.Uri")
+	var uri: Variant=uri_class.parse(path)
+	if uri==null or java.get_exception()!=null: return false
+	var resolver: Variant=activity.getContentResolver()
+	if resolver==null: return false
+	var stream: Variant=resolver.openOutputStream(uri,"wt")
+	if stream==null or java.get_exception()!=null: return false
+	stream.write(JSON.stringify(report).to_utf8_buffer())
+	var ok: bool=java.get_exception()==null
+	stream.flush()
+	ok=ok and java.get_exception()==null
+	stream.close()
+	return ok and java.get_exception()==null

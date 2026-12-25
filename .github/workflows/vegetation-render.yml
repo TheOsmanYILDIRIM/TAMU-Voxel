@@ -1,4 +1,4 @@
-name: TAMU - vegetation and tree rendering cost
+name: TAMU - zoom matched vegetation, geometry and shadow cost
 on:
   push:
     branches: ['main']
@@ -45,21 +45,33 @@ jobs:
           bash voxel3d/install_voxel.sh
           timeout 100 godot --headless --editor --path . --import 2>&1 | tee "$RUNNER_TEMP/terrain-results/import.log"
           if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed loading resource' "$RUNNER_TEMP/terrain-results/import.log"; then exit 1; fi
-      - name: Paired 65 second full gameplay combat runs
-        env:
-          MODES: baseline vertex_palette tree_batch_32 tree_batch_64 no_contact_shadows baseline
+      - name: Pack exact production tree source
+        run: |
+          set -euo pipefail
+          timeout 180 godot --headless --path . -s res://voxel3d/tests/bake_tree_source.gd 2>&1 | tee "$RUNNER_TEMP/terrain-results/tree-pack.log"
+          grep -F 'TREE_SOURCE_PACK_FAILURES=0' "$RUNNER_TEMP/terrain-results/tree-pack.log"
+      - name: Frozen real multi-sector render comparisons
         run: |
           set -euo pipefail
           export HISTORY_REF="$GITHUB_SHA"
-          i=0
-          for mode in $MODES; do
-            i=$((i+1))
-            export HISTORY_MODE="$mode"
-            export HISTORY_OUTPUT="$RUNNER_TEMP/terrain-results/${i}-$mode.log"
-            timeout 420 xvfb-run -a -s "-screen 0 540x960x24" godot --path . --resolution 540x960 --windowed --rendering-method gl_compatibility --audio-driver Dummy --disable-vsync -s res://voxel3d/tests/ci_vegetation_render.gd 2>&1 | tee "$HISTORY_OUTPUT.run.log"
-            grep -F 'TAMU_VEGETATION_OK=1' "$HISTORY_OUTPUT.run.log"
-            if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|FAIL:' "$HISTORY_OUTPUT.run.log"; then exit 1; fi
-          done
+          export HISTORY_OUTPUT="$RUNNER_TEMP/terrain-results/graphics"
+          timeout 1000 xvfb-run -a -s "-screen 0 540x1200x24" godot --path . --resolution 540x1200 --windowed --rendering-method gl_compatibility --audio-driver Dummy --disable-vsync -s res://voxel3d/tests/ci_vegetation_render.gd 2>&1 | tee "$HISTORY_OUTPUT.run.log"
+          grep -F 'TAMU_GRAPHICS_OK=1' "$HISTORY_OUTPUT.run.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|FAIL:' "$HISTORY_OUTPUT.run.log"; then exit 1; fi
+          python - <<'PY'
+          from PIL import Image
+          from pathlib import Path
+          import numpy as np, os, json
+          root=Path(os.environ["RUNNER_TEMP"])/"terrain-results"
+          out=[]
+          for zoom in ("wide","near"):
+              baseline=np.asarray(Image.open(root/f"graphics.{zoom}_baseline.png").convert("RGB"),dtype=np.float32)
+              for path in sorted(root.glob(f"graphics.{zoom}_*.png")):
+                  diff=np.abs(np.asarray(Image.open(path).convert("RGB"),dtype=np.float32)-baseline)
+                  row={"mode":path.stem,"mean_abs":float(diff.mean()),"pixels_gt8":float((diff.max(axis=2)>8).mean())}
+                  print("TAMU_GRAPHICS_VISUAL",json.dumps(row)); out.append(row)
+          (root/"visual-diff.json").write_text(json.dumps(out))
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:

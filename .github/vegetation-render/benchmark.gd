@@ -134,8 +134,148 @@ func sample_scene() -> Dictionary:
 		if page!=game.world: runtime=page.ecology.get("runtime")
 		if runtime!=null: mobs+=runtime.records.size()
 	return {"pages":pages.size(),"trees":trees,"tree_batches":batches,"plants":plants,"actors":mobs,"objects_in_pages":static_objects,"native_terrain":native,"draw_calls":Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),"primitives":Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),"render_objects":Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),"memory_bytes":Performance.get_monitor(Performance.MEMORY_STATIC),"process_ms":1000.0*Performance.get_monitor(Performance.TIME_PROCESS),"physics_ms":1000.0*Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)}
+const LAYERS: Array[String]=["camera_light","terrain_plain","terrain_textured","terrain_shadows","water","ground_plants","static_props","trees","player","mobs","ui","neighbor_pages"]
+var layer_nodes: Dictionary={}
+var original_visibility: Dictionary={}
+var original_shadow:=true
+var fixed_route: Array[Vector3]=[]
+var route_length:=0.0
+var page_count:=1
+
+func add_layer(name: String,node: Variant) -> void:
+	if not is_instance_valid(node): return
+	if not layer_nodes.has(name): layer_nodes[name]=[]
+	if not original_visibility.has(node): original_visibility[node]=node.visible
+	if not layer_nodes[name].has(node): layer_nodes[name].append(node)
+
+func classify_page(page: Node3D) -> void:
+	add_layer("terrain_plain",page.terrain)
+	add_layer("water",page.water)
+	add_layer("ground_plants",page.vegetation)
+	add_layer("static_props",page.decor_root)
+	add_layer("trees",page.tree_batch_root)
+	var runtime: Variant=game.mob_runtime if page==game.world else page.ecology.get("runtime")
+	var bodies: Dictionary={}
+	if runtime!=null:
+		for actor: Dictionary in runtime.records.values():
+			var body: Variant=actor.get("body")
+			if is_instance_valid(body): bodies[body]=true
+	for body: Variant in page.objects_root.get_children():
+		if not body is Node3D: continue
+		var category: String="static_props"
+		if bodies.has(body) or body.has_meta("species_id") or str(body.get_meta("kind",""))=="enemy": category="mobs"
+		elif body.has_meta("voxel_tree_v2") or str(body.get_meta("kind",""))=="tree": category="trees"
+		add_layer(category,body)
+	for body: Variant in bodies: add_layer("mobs",body)
+	# Any direct rendering node not assigned above is counted as a static prop.
+	for node: Node in page.get_children():
+		if node is GeometryInstance3D and not original_visibility.has(node): add_layer("static_props",node)
+
+func configure_layer(index: int) -> void:
+	for name: String in layer_nodes:
+		var enabled: bool=index>=LAYERS.find(name)
+		for node: Variant in layer_nodes[name]:
+			if is_instance_valid(node): node.visible=enabled and bool(original_visibility[node])
+	game.sun.shadow_enabled=index>=LAYERS.find("terrain_shadows") and original_shadow
+	game.world.grass_material.set_shader_parameter("diagnostic_simple",index<LAYERS.find("terrain_textured"))
+	game.camera.current=true
+
+func camera_at(elapsed: float) -> void:
+	# Same repeatable, terrain-valid camera trajectory for every partial stage.
+	var d:=fposmod(elapsed*1.4,route_length*2.0)
+	if d>route_length: d=route_length*2.0-d
+	var at:=fixed_route[0]
+	for i: int in range(1,fixed_route.size()):
+		var a:=fixed_route[i-1]; var b:=fixed_route[i]
+		var segment:=a.distance_to(b)
+		if d<=segment:
+			at=a.lerp(b,d/maxf(segment,0.000001)); break
+		d-=segment; at=b
+	game.player.position=at
+	game.camera.position=at+game.region_camera_offset()
+	game.camera.look_at(at+Vector3(0,0.5,0),Vector3.UP)
+	for target: Variant in [game.world]+game.stream_pages.values():
+		if is_instance_valid(target.tree_batch_root) and target.tree_batch_root.visible:
+			target.update_tree_visibility(game.camera.position,target.to_local(at))
+
+func counters_now() -> Dictionary:
+	return {"draw_calls":Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),"primitives":Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),"render_objects":Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),"memory_bytes":Performance.get_monitor(Performance.MEMORY_STATIC),"process_ms":Performance.get_monitor(Performance.TIME_PROCESS)*1000.0,"physics_ms":Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)*1000.0}
+
+func measure(name: String,moving: bool) -> bool:
+	var capture_path:=OS.get_environment("HISTORY_OUTPUT")+"."+name
+	var warm:=Time.get_ticks_usec()+3000000
+	if moving: camera_at(0.0)
+	while Time.get_ticks_usec()<warm: await process_frame
+	var capture_ok:=root.get_texture().get_image().save_png(capture_path+".png")==OK
+	var times: Array[float]=[]
+	var snapshots: Array=[]
+	var start:=Time.get_ticks_usec(); var last:=start; var next_snapshot:=start
+	while Time.get_ticks_usec()-start<20000000:
+		await process_frame
+		var now:=Time.get_ticks_usec()
+		times.append(float(now-last)/1000.0); last=now
+		if moving: camera_at(float(now-start)/1000000.0)
+		if now>=next_snapshot:
+			snapshots.append(counters_now()); next_snapshot=now+1000000
+	times.sort()
+	var total:=float(last-start)/1000.0
+	var counters: Dictionary={}
+	for key: String in ["draw_calls","primitives","render_objects","memory_bytes","process_ms","physics_ms"]:
+		var sum:=0.0; var peak:=0.0
+		for snap: Dictionary in snapshots:
+			var v:=float(snap[key]); sum+=v; peak=maxf(peak,v)
+		counters[key]={"mean":sum/maxi(1,snapshots.size()),"peak":peak}
+	var layer_counts: Dictionary={}
+	for key: String in layer_nodes: layer_counts[key]=layer_nodes[key].size()
+	var summary: Dictionary={"mode":name,"seconds":total/1000.0,"fps":1000.0*times.size()/total,"p95_ms":quantile(times,0.95),"p99_ms":quantile(times,0.99),"max_ms":quantile(times,1.0),"gpu":RenderingServer.get_video_adapter_name(),"cpu":OS.get_processor_name(),"counters":counters,"layer_counts":layer_counts,"pages":page_count if moving else 0,"camera_route_m":route_length if moving else 0.0,"shadow_enabled":game.sun.shadow_enabled if moving else false,"zoom":game.camera.size if moving else 0.0}
+	var valid:=capture_ok and total>=20000.0
+	if name=="empty_engine": valid=valid and float(counters["primitives"]["peak"])==0.0 and float(counters["draw_calls"]["peak"])==0.0
+	var out:=FileAccess.open(capture_path+".json",FileAccess.WRITE)
+	if out!=null:
+		out.store_string(JSON.stringify({"summary":summary,"snapshots":snapshots,"valid":valid})); out.close()
+	print("TAMU_LAYER ",JSON.stringify(summary))
+	return valid and out!=null
+
+
+var grass_originals: Dictionary={}
+var grass_meshes: Dictionary={}
+var vegetation_visibility: Dictionary={}
+var terrain_visibility: Dictionary={}
+var tree_visibility: Dictionary={}
+var shadow_nodes: Dictionary={}
+var grass_shaders: Dictionary={}
+var color_atlas: Texture2D
+var single_meshes: Dictionary={}
+func single_card(original: ArrayMesh) -> ArrayMesh:
+	var arrays:=original.surface_get_arrays(0)
+	var count:=int(arrays[Mesh.ARRAY_VERTEX].size()/2)
+	for i: int in [Mesh.ARRAY_VERTEX,Mesh.ARRAY_NORMAL,Mesh.ARRAY_TEX_UV]:
+		arrays[i]=arrays[i].slice(0,count)
+	var mesh:=ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	mesh.surface_set_material(0,original.surface_get_material(0))
+	return mesh
+
+func configure_variant(name: String,zoom: float) -> void:
+	game.camera.size=zoom
+	game.sun.shadow_enabled=name!="no_sun_shadow" and original_shadow
+	for node: Variant in vegetation_visibility: node.visible=bool(vegetation_visibility[node]) and name!="no_grass"
+	for node: Variant in shadow_nodes: node.visible=bool(shadow_nodes[node]) and name!="no_contact"
+	for node: Variant in terrain_visibility: node.visible=bool(terrain_visibility[node]) and name!="no_terrain"
+	for node: Variant in tree_visibility: node.visible=bool(tree_visibility[node]) and name!="no_trees"
+	for material: ShaderMaterial in grass_originals:
+		material.shader=grass_originals[material][0]
+		material.set_shader_parameter("atlas",grass_originals[material][1])
+		if grass_shaders.has(name):
+			material.shader=grass_shaders[name]
+			material.set_shader_parameter("atlas",color_atlas if name in ["color","billboard"] else grass_originals[material][1])
+	for mm: MultiMesh in grass_meshes:
+		mm.mesh=single_meshes[mm] if name=="billboard" else grass_meshes[mm]
+	for target: Variant in [game.world]+game.stream_pages.values():
+		target.grass_material.set_shader_parameter("diagnostic_simple",name=="simple_terrain")
+	camera_at(0.0)
+
 func run() -> void:
-	mode=OS.get_environment("HISTORY_MODE")
 	Engine.max_fps=0
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	game=load("res://voxel3d/main.tscn").instantiate()
@@ -145,75 +285,60 @@ func run() -> void:
 	game.apply_lighting()
 	game.paused_game=true
 	var deadline:=Time.get_ticks_msec()+210000
-	var ready:=false
 	while Time.get_ticks_msec()<deadline:
 		await process_frame
-		if game.tree_bake_finished and game.tree_bake_ok and game.world.terrain.is_area_meshed(AABB(Vector3(-50,maxf(0.0,game.player.position.y/0.2-8.0),-50),Vector3(100,16,100))):
-			ready=true; break
-	if not ready:
-		push_error("FAIL: historical world not ready"); quit(1); return
+		if game.tree_bake_finished and game.tree_bake_ok and game.world.terrain.is_area_meshed(AABB(Vector3(-50,maxf(0.0,game.player.position.y/0.2-8.0),-50),Vector3(100,16,100))): break
+	if not game.tree_bake_finished or not game.tree_bake_ok:
+		push_error("FAIL: world not ready"); quit(1); return
 	approach_start()
 	path=legal_path(game.world.player_cell)
-	if path.size()<4:
-		push_error("FAIL: historical route too short"); quit(1); return
-	game.performance_hud.visible=true
-	game.history_enabled=true
-	var warm:=Time.get_ticks_usec()+5000000
-	while Time.get_ticks_usec()<warm: await process_frame
-	var capture_path:=OS.get_environment("HISTORY_OUTPUT")
-	var capture_start:=root.get_texture().get_image().save_png(capture_path+".start.png")
-	game.paused_game=false
-	var start:=Time.get_ticks_usec()
-	var last:=start
-	last_position=world_position(); last_hp=game.hp
-	var rows: Array=[]
-	var snapshots: Array=[]
-	var times: Array[float]=[]
-	var total:=0.0
-	var next_snapshot:=start
-	while Time.get_ticks_usec()-start<65000000:
+	if path.size()<4: push_error("FAIL: route too short"); quit(1); return
+	for cell: Vector2i in path: fixed_route.append(game.world.center(cell))
+	for i: int in range(1,fixed_route.size()): route_length+=fixed_route[i-1].distance_to(fixed_route[i])
+	game.set_process(false); game.set_physics_process(false)
+	game.camera.size=24.0
+	camera_at(0.0)
+	game.world.viewer.position=game.player.position
+	var until:=Time.get_ticks_msec()+180000
+	while Time.get_ticks_msec()<until:
+		game.pump_sector_stream()
 		await process_frame
-		var now:=Time.get_ticks_usec()
-		var ms:=float(now-last)/1000.0
-		times.append(ms); total+=ms; last=now
-		var pos:=world_position()
-		motion_m+=pos.distance_to(last_position); last_position=pos
-		if game.hp<last_hp: hits_received+=1
-		last_hp=game.hp
-		rows.append({"elapsed_ms":float(now-start)/1000.0,"frame_ms":ms,"cpu_us":game.history_costs.duplicate()})
-		game.history_costs.clear()
-		if now>=next_snapshot:
-			var snap:=sample_scene()
-			snap["elapsed_ms"]=float(now-start)/1000.0
-			snapshots.append(snap); next_snapshot=now+1000000
-		if now>=next_control:
-			control(float(now-start)/1000000.0); next_control=now+100000
-		if game.death: break
-	game.history_enabled=false; game.history_input=Vector2i.ZERO
-	var capture_end:=root.get_texture().get_image().save_png(capture_path+".end.png")
-	times.sort()
-	var sums: Dictionary={}; var peaks: Dictionary={}
-	for row: Dictionary in rows:
-		for key: String in row["cpu_us"]:
-			var ms:=float(row["cpu_us"][key])/1000.0
-			sums[key]=float(sums.get(key,0.0))+ms
-			peaks[key]=maxf(float(peaks.get(key,0.0)),ms)
-	for key: String in sums: sums[key]=float(sums[key])/maxi(1,rows.size())
-	var counters: Dictionary={}
-	for key: String in ["pages","trees","tree_batches","plants","actors","objects_in_pages","draw_calls","primitives","render_objects","memory_bytes","process_ms","physics_ms"]:
-		var sum:=0.0; var peak:=0.0
-		for snap: Dictionary in snapshots:
-			var v:=float(snap[key]); sum+=v; peak=maxf(peak,v)
-		counters[key]={"mean":sum/maxi(1,snapshots.size()),"peak":peak}
-	var summary: Dictionary={"revision":OS.get_environment("HISTORY_REF"),"mode":mode,"seconds":total/1000.0,"fps":1000.0*times.size()/maxf(total,0.001),"p50_ms":quantile(times,0.5),"p95_ms":quantile(times,0.95),"p99_ms":quantile(times,0.99),"max_ms":quantile(times,1.0),"movement_m":motion_m,"attacks":attacks,"damage_received_events":hits_received,"path_requests":path_requests,"route_cells":path.size(),"shadow_enabled":game.sun.shadow_enabled,"shadow_distance":game.sun.directional_shadow_max_distance,"gpu":RenderingServer.get_video_adapter_name(),"cpu":OS.get_processor_name(),"tree_origin":Trees.bake_origin,"plant_shader":game.world.vegetation.static_mesh.surface_get_material(0).shader.resource_path,"cpu_mean_ms":sums,"cpu_peak_ms":peaks,"counters":counters}
-	var valid: bool=total>=60000.0 and motion_m>=3.0 and attacks>0 and not game.death and game.sun.shadow_enabled
-	valid=valid and capture_start==OK and capture_end==OK
-	if mode=="vertex_palette": valid=valid and game.world.vegetation.static_mesh.surface_get_material(0).shader.resource_path.ends_with("ci_vegetation_vertex.gdshader")
-	var out:=FileAccess.open(OS.get_environment("HISTORY_OUTPUT"),FileAccess.WRITE)
-	if out!=null:
-		out.store_string(JSON.stringify({"summary":summary,"snapshots":snapshots,"frames":rows,"valid":valid})); out.close()
-	print("TAMU_VEGETATION ",JSON.stringify(summary))
-	print("TAMU_VEGETATION_OK=",int(valid and out!=null))
+		var complete:=0
+		for target: Variant in game.stream_pages.values():
+			if target.static_ready and not target.ecology.is_empty(): complete+=1
+		if complete>=3: break
+	original_shadow=game.sun.shadow_enabled
+	page_count=0
+	color_atlas=load("res://voxel3d/ci_grass_color.png")
+	for name: String in ["opaque","color","billboard","no_receive_shadow"]:
+		grass_shaders[name]=load("res://voxel3d/ci_grass_"+name+".gdshader")
+	for target: Variant in [game.world]+game.stream_pages.values():
+		if not target.static_ready and target!=game.world: continue
+		page_count+=1
+		classify_page(target)
+		terrain_visibility[target.terrain]=target.terrain.visible
+		if is_instance_valid(target.tree_batch_root): tree_visibility[target.tree_batch_root]=target.tree_batch_root.visible
+		var veg: Variant=target.vegetation
+		if not is_instance_valid(veg): continue
+		vegetation_visibility[veg]=veg.visible
+		var material: ShaderMaterial=veg.static_mesh.surface_get_material(0)
+		grass_originals[material]=[material.shader,material.get_shader_parameter("atlas")]
+		var single:=single_card(veg.static_mesh)
+		for batch: Dictionary in veg.batches.values():
+			var cards: MultiMesh=batch["cards"].multimesh
+			grass_meshes[cards]=cards.mesh
+			single_meshes[cards]=single
+			shadow_nodes[batch["shadows"]]=batch["shadows"].visible
+	if page_count<3 or grass_meshes.is_empty():
+		push_error("FAIL: insufficient real loaded sectors"); quit(1); return
+	print("TAMU_GRAPHICS_SETUP ",JSON.stringify({"pages":page_count,"grass_batches":grass_meshes.size(),"plants":sample_scene()["plants"],"route_m":route_length}))
+	for name: String in ["baseline","no_grass","no_contact","opaque","color","billboard","no_receive_shadow","no_sun_shadow","no_trees","simple_terrain","baseline_end"]:
+		configure_variant(name,24.0)
+		if not await measure("wide_"+name,true): quit(1); return
+	for name: String in ["baseline","no_grass","opaque","color","no_sun_shadow","baseline_end"]:
+		configure_variant(name,14.0)
+		if not await measure("near_"+name,true): quit(1); return
+	print("TAMU_GRAPHICS_OK=1")
 	game.queue_free()
 	await process_frame
-	quit(0 if valid and out!=null else 1)
+	quit(0)

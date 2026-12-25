@@ -24,7 +24,7 @@ func run() -> void:
 	probe.finish_stage()
 	probe.stop(game,true)
 	check(not probe.running and probe.report["stages"].size()==1 and probe.report["stages"][0]["summary"]["p95_ms"]==16.0,"completed stage summary")
-	check(FileAccess.file_exists(Probe.OUTPUT),"single LOG backup")
+	check(probe.backup_saved and FileAccess.file_exists(Probe.OUTPUT),"single LOG backup confirmed")
 	var shadow_mode: int=game.sun.directional_shadow_mode
 	probe.start(game,0.0,65.0,true)
 	check(probe.active_modes.size()==3 and probe.mode=="live_baseline" and probe.sample_usec==65000000,"65 second live test configuration")
