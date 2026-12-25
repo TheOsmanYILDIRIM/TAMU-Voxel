@@ -210,7 +210,7 @@ func measure(name: String,moving: bool) -> bool:
 	var times: Array[float]=[]
 	var snapshots: Array=[]
 	var start:=Time.get_ticks_usec(); var last:=start; var next_snapshot:=start
-	while Time.get_ticks_usec()-start<20000000:
+	while last-start<20000000:
 		await process_frame
 		var now:=Time.get_ticks_usec()
 		times.append(float(now-last)/1000.0); last=now
@@ -228,7 +228,7 @@ func measure(name: String,moving: bool) -> bool:
 	var layer_counts: Dictionary={}
 	for key: String in layer_nodes: layer_counts[key]=layer_nodes[key].size()
 	var summary: Dictionary={"mode":name,"seconds":total/1000.0,"fps":1000.0*times.size()/total,"p95_ms":quantile(times,0.95),"p99_ms":quantile(times,0.99),"max_ms":quantile(times,1.0),"gpu":RenderingServer.get_video_adapter_name(),"cpu":OS.get_processor_name(),"counters":counters,"layer_counts":layer_counts,"pages":page_count if moving else 0,"camera_route_m":route_length if moving else 0.0,"shadow_enabled":game.sun.shadow_enabled if moving else false,"zoom":game.camera.size if moving else 0.0,"scale_3d":root.scaling_3d_scale}
-	var valid:=capture_ok and total>=20000.0
+	var valid:=capture_ok and last-start>=20000000
 	if name=="empty_engine": valid=valid and float(counters["primitives"]["peak"])==0.0 and float(counters["draw_calls"]["peak"])==0.0
 	var out:=FileAccess.open(capture_path+".json",FileAccess.WRITE)
 	if out!=null:

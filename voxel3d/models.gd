@@ -273,12 +273,12 @@ func outside_air() -> Dictionary:
 			air[q]=true; queue.append(q)
 	return air
 
-func bake() -> ArrayMesh:
+func bake(remove_sealed: bool=true) -> ArrayMesh:
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var colors := PackedColorArray()
 	var indices := PackedInt32Array()
-	var exterior:=outside_air()
+	var exterior:=outside_air() if remove_sealed else {}
 	# One mask per slice & direction. Adjacent same-color faces merge into rectangles.
 	for axis: int in range(3):
 		var u := (axis+1)%3

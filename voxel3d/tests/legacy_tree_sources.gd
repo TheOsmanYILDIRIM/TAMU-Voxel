@@ -57,8 +57,10 @@ static func source(family: String) -> Dictionary:
 		for row: Array in part["cells"]:
 			var p := Vector3i(int(row[0]), int(row[1]), int(row[2]))
 			builder.cells[p] = world_color(family, int(row[3]))
-	var wm := wood.bake()
-	var lm := leaves.bake()
+	# Historical 2D-era tree fixtures preserve exact old geometry for regression.
+	# Production recipes default to enclosed-air removal; these never spawn.
+	var wm := wood.bake(false)
+	var lm := leaves.bake(false)
 	if bark == null:
 		bark = ShaderMaterial.new()
 		bark.shader = preload("res://voxel3d/voxel_tree_bark.gdshader")
