@@ -178,3 +178,35 @@ void fragment() {
     ALPHA_SCISSOR_THRESHOLD=0.45;
 }
 """)
+
+# Precompute scalar hash lattice, retaining original cubic interpolation.
+# Two filtered samples replace eight hash evaluations per terrain fragment.
+side=2048
+coords=np.arange(-1024,1024,dtype=np.float32)
+x,z=np.meshgrid(coords,coords)
+scale=np.float32(0.1031)
+qx=x*scale; qx-=np.floor(qx)
+qy=z*scale; qy-=np.floor(qy)
+qz=qx.copy()
+c=np.float32(33.33)
+d=qx*(qy+c)+qy*(qz+c)+qz*(qx+c)
+qx+=d; qy+=d; qz+=d
+value=(qx+qy)*qz
+value-=np.floor(value)
+quantized=np.rint(value*255).astype(np.uint8)
+assert quantized.shape==(side,side)
+assert float(np.max(np.abs(quantized.astype(np.float32)/255-value)))<=0.002
+Path("voxel3d/ci_noise_lattice.bin").write_bytes(quantized.tobytes())
+t=Path("voxel3d/terrain.gdshader").read_text()
+t=t.replace("uniform bool terrain_v4=false;","uniform sampler2D noise_lattice : filter_linear, repeat_disable;\nuniform bool terrain_v4=false;")
+t=t.replace("float soft_noise(vec2 p) {","float original_soft_noise(vec2 p) {")
+i=t.index("vec3 palette_color(")
+t=t[:i]+"""float soft_noise(vec2 p) {
+    vec2 i=floor(p), f=fract(p);
+    if (any(lessThan(i,vec2(-1024.0))) || any(greaterThan(i,vec2(1022.0)))) return original_soft_noise(p);
+    f=f*f*(3.0-2.0*f);
+    return texture(noise_lattice,(i+vec2(1024.5)+f)/2048.0).r;
+}
+"""+t[i:]
+Path("voxel3d/ci_terrain_noise.gdshader").write_text(t)
+print("TAMU_NOISE_LATTICE",side,side,quantized.nbytes,"R8 bytes; max lattice error",float(np.max(np.abs(quantized.astype(np.float32)/255-value))))

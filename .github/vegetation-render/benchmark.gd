@@ -270,6 +270,8 @@ var grouped_batches: Dictionary={}
 var grouped_originals: Dictionary={}
 var terrain_materials: Dictionary={}
 var terrain_vertex_shader: Shader
+var terrain_noise_shader: Shader
+var noise_lattice: Texture2D
 var tree_array_active:=false
 var tree_array_shadow:=false
 var tree_array_groups: Dictionary={}
@@ -597,8 +599,9 @@ func configure_variant(name: String,zoom: float) -> void:
 		target.grass_material.set_shader_parameter("diagnostic_simple",name=="simple_terrain")
 	for material: ShaderMaterial in terrain_materials:
 		var original: Dictionary=terrain_materials[material]
-		material.shader=terrain_vertex_shader if name=="terrain_vertex" else original["shader"]
+		material.shader=terrain_noise_shader if name=="terrain_noise" else (terrain_vertex_shader if name=="terrain_vertex" else original["shader"])
 		for parameter: String in original["parameters"]: material.set_shader_parameter(parameter,original["parameters"][parameter])
+		if name=="terrain_noise": material.set_shader_parameter("noise_lattice",noise_lattice)
 	camera_at(0.0)
 
 func run() -> void:
@@ -639,6 +642,10 @@ func run() -> void:
 	original_scale=root.scaling_3d_scale
 	page_count=0
 	terrain_vertex_shader=load("res://voxel3d/ci_terrain_vertex.gdshader")
+	terrain_noise_shader=load("res://voxel3d/ci_terrain_noise.gdshader")
+	var noise_bytes:=FileAccess.get_file_as_bytes("res://voxel3d/ci_noise_lattice.bin")
+	if noise_bytes.size()!=2048*2048: push_error("FAIL: terrain noise lattice bytes"); quit(1); return
+	noise_lattice=ImageTexture.create_from_image(Image.create_from_data(2048,2048,false,Image.FORMAT_R8,noise_bytes))
 	for span: int in [2,3,5]: grouped_batches["batch"+str(span)]=[]
 	color_atlas=load("res://voxel3d/ci_grass_color.png")
 	for name: String in ["opaque","color","billboard","no_receive_shadow","vertex_light","vertex_light_no_receive","crop","bill2","vertex_palette","merged"]:
@@ -703,10 +710,10 @@ func run() -> void:
 	if page_count<3 or grass_meshes.is_empty():
 		push_error("FAIL: insufficient real loaded sectors"); quit(1); return
 	print("TAMU_GRAPHICS_SETUP ",JSON.stringify({"pages":page_count,"grass_batches":grass_meshes.size(),"plants":sample_scene()["plants"],"route_m":route_length,"proxy_triangles":shadow_proxy_triangles,"proxy_chunks":shadow_proxies.size()}))
-	for name: String in ["baseline","tree_array_color","tree_array_all","baseline_end"]:
+	for name: String in ["baseline","terrain_noise","tree_array_all","baseline_end"]:
 		configure_variant(name,24.0)
 		if not await measure("wide_"+name,true): quit(1); return
-	for name: String in ["baseline","tree_array_color","tree_array_all","baseline_end"]:
+	for name: String in ["baseline","terrain_noise","tree_array_all","baseline_end"]:
 		configure_variant(name,14.0)
 		if not await measure("near_"+name,true): quit(1); return
 	print("TAMU_GRAPHICS_OK=1")

@@ -48,6 +48,8 @@ var indexed_space: Dictionary={}
 var indexed_hostile: Dictionary={}
 var dynamic_index_rebuilds:=0
 var dynamic_bucket_edits:=0
+var component_index_revision: int=-1
+var component_membership_checks:=0
 var object_revision := -1
 var registered_count := -1
 var static_index_builds := 0
@@ -312,7 +314,11 @@ func begin_step(dt: float,at: Vector3) -> void:
 	now+=maxf(dt,0.0); focus=at; initialized=true
 	paths=0; decisions=0; granted.clear()
 	refresh_dynamic_index()
-	sync_components()
+	# The index already verified ordered membership.
+	if component_index_revision!=dynamic_index_rebuilds or records.size()!=ids.size():
+		sync_components()
+		component_index_revision=dynamic_index_rebuilds
+		component_membership_checks+=1
 	ai_usec=0; ai_start=0; coarse_count=0; group_cache.clear()
 	for id: Variant in active_threat_ids.keys():
 		if float(active_threat_ids[id])<=now or not records.has(id): active_threat_ids.erase(id)
@@ -328,8 +334,9 @@ func begin_step(dt: float,at: Vector3) -> void:
 		var a: Dictionary=records[id]; var body: Node3D=a["body"]
 		var d:=distance_sq(body.position,focus)
 		urgent_flags[i]=int(urgent_at_distance(id,d))
+		# Urgency also feeds rendering, even without decision budget.
+		if quota<=0 or now+0.000001<due[i]: continue
 		if float(a.get("health",0.0))<=0.0 or profiles[id]["profile"]=="enemy" or a.has("terrain_motion") or (windowed and d>C.SIM_FAR*C.SIM_FAR): continue
-		if now+0.000001<due[i]: continue
 		if profiles[id]["profile"]!="hunter" and (a.get("target")!=a.get("cell") or not a.get("route",[]).is_empty()):
 			# Only deer with an active local danger notification can spend a
 			# decision while walking; same global Top-K limit applies.

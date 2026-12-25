@@ -220,8 +220,20 @@ func incremental_index_parity() -> void:
 	index.begin_step(DT,Vector3.ZERO)
 	var rebuilds:=index.dynamic_index_rebuilds
 	var edits:=index.dynamic_bucket_edits
+	var component_checks:=index.component_membership_checks
 	for i: int in range(60): index.begin_step(DT,Vector3.ZERO)
 	check(index.dynamic_index_rebuilds==rebuilds and index.dynamic_bucket_edits==edits,"stationary actors cause zero index rebuilds or bucket edits")
+	check(index.component_membership_checks==component_checks,"unchanged index does not rescan dense membership")
+	index.shared_budget={"ai":0}
+	var old_cursor:=index.cursor
+	index.begin_step(DT,Vector3.ZERO)
+	check(index.granted.is_empty() and index.cursor==(old_cursor+1)%index.ids.size(),"zero decision budget preserves fairness cursor")
+	check(index.urgent_flags[int(index.slots["32"])]==1,"zero decision budget still updates render urgency")
+	index.shared_budget={}
+	for i: int in range(index.ids.size()): index.due[i]=index.now+10.0
+	index.begin_step(DT,Vector3.ZERO)
+	check(index.granted.is_empty(),"future deadlines skip decision work")
+	for i: int in range(index.ids.size()): index.due[i]=index.now
 	for frame: int in range(120):
 		var id:=str(frame%64)
 		var a: Dictionary=actors[id]
@@ -240,7 +252,7 @@ func incremental_index_parity() -> void:
 		reference.rebuild_dynamic_index()
 		check(index.buckets==reference.buckets and index.actor_cell_buckets==reference.actor_cell_buckets and index.hostile_buckets==reference.hostile_buckets and index.records.keys()==reference.records.keys(),"incremental ordered bucket parity "+str(frame))
 	check(index.dynamic_index_rebuilds<=rebuilds+1 and index.dynamic_bucket_edits>edits,"only membership change rebuilds; movement edits affected buckets")
-	print("TAMU_INCREMENTAL_INDEX ",JSON.stringify({"actors":actors.size(),"rebuilds":index.dynamic_index_rebuilds,"bucket_edits":index.dynamic_bucket_edits,"ticks":181}))
+	print("TAMU_INCREMENTAL_INDEX ",JSON.stringify({"actors":actors.size(),"rebuilds":index.dynamic_index_rebuilds,"bucket_edits":index.dynamic_bucket_edits,"ticks":183,"component_membership_checks":index.component_membership_checks}))
 	# Alternate the same fixed 64-actor fixture to measure the index itself,
 	# independently of renderer FPS and unrelated simulation.
 	var times: Array[int]=[]
