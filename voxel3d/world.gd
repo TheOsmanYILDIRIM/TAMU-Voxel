@@ -301,7 +301,77 @@ static func sample_river_style(gen: Generator,delta: Dictionary,p: Vector2i) -> 
 		if sample_fluid(gen,delta,p+d)!=level: edge=true
 	return Color(depth,1.0 if edge else 0.0,1.0 if level<0 else 0.0)
 
+# Immutable native columns are already generated; compute fluid and exact
+# shoreline color once per column. Edited and legacy pages retain the oracle.
 static func water_data(gen: Generator,delta: Dictionary) -> Dictionary:
+	if gen.legacy or not delta.is_empty(): return water_data_reference(gen,delta)
+	var side := S.SECTOR_VOXELS
+	var stride := side+2
+	var levels := PackedInt32Array()
+	levels.resize(stride*stride); levels.fill(Rules.NO_FLUID)
+	var depths := PackedByteArray()
+	depths.resize(side*side)
+	var base := gen.base_levels
+	var fluid := gen.fluid_levels
+	var land := gen.land_types
+	var limit := gen.height_limit()
+	var surface := not gen.cave
+	for z: int in range(side):
+		var row := z*side
+		var padded := (z+1)*stride+1
+		for x: int in range(side):
+			var i := row+x
+			var h := clampi(int(base[i]),1,limit)
+			var level := int(fluid[i])
+			if surface and level==Rules.NO_FLUID and h<Rules.SEA and int(land[i])!=23: level=Rules.SEA
+			if level==Rules.NO_FLUID or absi(level)<=h: continue
+			levels[padded+x]=level
+			depths[i]=clampi(absi(level)-h+1,0,4)
+	var styles := PackedByteArray()
+	styles.resize(side*side)
+	for z: int in range(side):
+		var row := z*side
+		var padded := (z+1)*stride+1
+		for x: int in range(side):
+			var i := padded+x
+			var level := levels[i]
+			if level==Rules.NO_FLUID: continue
+			var edge := levels[i-1]!=level or levels[i+1]!=level or levels[i-stride]!=level or levels[i+stride]!=level
+			styles[row+x]=depths[row+x]+(8 if edge else 0)
+	var vertices := PackedVector3Array()
+	var colors := PackedColorArray()
+	var normals := PackedVector3Array()
+	var wet := 0
+	var quads := 0
+	for z: int in range(side):
+		var row := z*side
+		var padded := (z+1)*stride+1
+		var x := 0
+		while x<side:
+			var level := levels[padded+x]
+			if level==Rules.NO_FLUID:
+				x+=1
+				continue
+			var first := x
+			var code := int(styles[row+x])
+			x+=1
+			while x<side and levels[padded+x]==level and int(styles[row+x])==code: x+=1
+			var style := Color(float(code&7)/4.0,1.0 if (code&8)!=0 else 0.0,1.0 if level<0 else 0.0)
+			var y := float(absi(level))*S.VOXEL_M+0.025
+			var z0 := z-S.VOXEL_HALF
+			var x0 := first-S.VOXEL_HALF
+			var x1 := x-S.VOXEL_HALF
+			var a := Vector3(x0*S.VOXEL_M,y,z0*S.VOXEL_M)
+			var b := Vector3(x1*S.VOXEL_M,y,z0*S.VOXEL_M)
+			var c := Vector3(x1*S.VOXEL_M,y,(z0+1)*S.VOXEL_M)
+			var d := Vector3(x0*S.VOXEL_M,y,(z0+1)*S.VOXEL_M)
+			for point: Vector3 in [a,b,c,a,c,d]:
+				vertices.append(point); colors.append(style); normals.append(Vector3.UP)
+			wet+=x-first
+			quads+=1
+	return {"vertices":vertices,"colors":colors,"normals":normals,"wet":wet,"quads":quads}
+
+static func water_data_reference(gen: Generator,delta: Dictionary) -> Dictionary:
 	var vertices := PackedVector3Array()
 	var colors := PackedColorArray()
 	var normals := PackedVector3Array()

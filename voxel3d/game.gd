@@ -1891,6 +1891,7 @@ func accept_player_path() -> void:
 func _physics_process(delta: float) -> void:
 	var started := perf_probe.begin()
 	_physics_process_impl(delta)
+	if started!=0: perf_probe.physics_ticks+=1
 	perf_probe.end("physics_total",started)
 
 func _physics_process_impl(delta: float) -> void:
@@ -2345,7 +2346,7 @@ func simulate_window(delta: float) -> void:
 		runtime.begin_step(delta,at)
 		perf_probe.end("mob_index",index_started)
 		var ai_started := perf_probe.begin()
-		hp=runtime.simulate(delta,at,hp)
+		hp=runtime.simulate(delta,at,hp,perf_probe if perf_probe.running else null)
 		perf_probe.end("mob_tick",ai_started)
 		runtime.shared_budget={}
 	window_cursor=(window_cursor+1)%pages.size()

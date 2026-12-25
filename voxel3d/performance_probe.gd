@@ -36,6 +36,7 @@ var report: Dictionary = {}
 var initial_position := Vector3.ZERO
 var download_path := ""
 var last_snapshot := 0
+var physics_ticks := 0
 
 func is_mode(name: String) -> bool:
 	return running and mode==name
@@ -82,7 +83,7 @@ func set_mode(game: Node3D,name: String) -> void:
 	phase_start=Time.get_ticks_usec()
 	last_frame=phase_start
 	last_snapshot=0
-	rows.clear(); snapshots.clear(); buckets.clear()
+	rows.clear(); snapshots.clear(); buckets.clear(); physics_ticks=0
 	stage_motion=0.0; stage_attacks=0; stage_damage_events=0; stage_seam_changes=0; stage_paused_us=0; sampled_us=0
 	last_position=game.player.global_position; last_hp=game.hp; last_attack_cooldown=game.attack_cooldown
 	last_sector=game.active_sector; last_region=game.region
@@ -106,6 +107,7 @@ func monitor(id: int) -> Variant:
 func snapshot(game: Node3D,elapsed_ms: float) -> void:
 	var actors := 0; var trees := 0; var batches := 0; var plants := 0
 	var jobs := 0; var pending := 0; var ai_usec := 0; var pose_usec := 0
+	var bands := [0,0,0]
 	var nav_last := 0; var nav_index := 0; var page_count := 0
 	var native_stats: Array=[]
 	for target: Variant in pages(game):
@@ -120,7 +122,11 @@ func snapshot(game: Node3D,elapsed_ms: float) -> void:
 		if runtime!=null:
 			var m: Dictionary=runtime.metrics()
 			actors+=int(m["actors"]); ai_usec+=int(m["ai_usec"]); pose_usec+=int(m["pose_usec"])
-	snapshots.append({"elapsed_ms":elapsed_ms,"process_ms":Performance.get_monitor(Performance.TIME_PROCESS)*1000.0,"physics_ms":Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)*1000.0,"draw_calls":monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),"primitives":monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),"objects":monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),"static_bytes":Performance.get_monitor(Performance.MEMORY_STATIC),"video_bytes":monitor(Performance.RENDER_VIDEO_MEM_USED),"texture_bytes":monitor(Performance.RENDER_TEXTURE_MEM_USED),"pages":page_count,"trees":trees,"tree_batches":batches,"plants":plants,"actors":actors,"nav_jobs":jobs,"nav_pending":pending,"nav_last_us":nav_last,"nav_index_us":nav_index,"ai_last_tick_us":ai_usec,"pose_last_frame_us":pose_usec,"paths_this_tick":game.window_paths,"decisions_this_tick":game.window_decisions,"poses_this_frame":game.window_poses,"stream_peak_us":game.stream_peak_pump_usec,"stream_cache_hits":game.stream_cache_hits,"stream_cache_misses":game.stream_cache_misses,"warm_pages":game.stream_warm_pages.size(),"stream_cache_evictions":game.stream_cache_evictions,"native_terrain":native_stats,"movement_m":game.player.global_position.distance_to(initial_position),"sector":str(game.active_sector),"position":str(game.player.global_position)})
+			for actor: Dictionary in runtime.records.values():
+				var body: Variant=actor.get("body")
+				if is_instance_valid(body) and float(actor.get("health",0.0))>0.0:
+					bands[runtime.simulation_band(body.position)]+=1
+	snapshots.append({"elapsed_ms":elapsed_ms,"process_ms":Performance.get_monitor(Performance.TIME_PROCESS)*1000.0,"physics_ms":Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)*1000.0,"draw_calls":monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),"primitives":monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),"objects":monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),"static_bytes":Performance.get_monitor(Performance.MEMORY_STATIC),"video_bytes":monitor(Performance.RENDER_VIDEO_MEM_USED),"texture_bytes":monitor(Performance.RENDER_TEXTURE_MEM_USED),"pages":page_count,"trees":trees,"tree_batches":batches,"plants":plants,"actors":actors,"live_simulation_bands":bands,"simulated_pages":game.window_simulated_pages,"nav_jobs":jobs,"nav_pending":pending,"nav_last_us":nav_last,"nav_index_us":nav_index,"ai_last_tick_us":ai_usec,"pose_last_frame_us":pose_usec,"paths_this_tick":game.window_paths,"decisions_this_tick":game.window_decisions,"poses_this_frame":game.window_poses,"stream_peak_us":game.stream_peak_pump_usec,"stream_cache_hits":game.stream_cache_hits,"stream_cache_misses":game.stream_cache_misses,"warm_pages":game.stream_warm_pages.size(),"stream_cache_evictions":game.stream_cache_evictions,"native_terrain":native_stats,"movement_m":game.player.global_position.distance_to(initial_position),"sector":str(game.active_sector),"position":str(game.player.global_position)})
 func percentile(values: Array[float],fraction: float) -> float:
 	return values[clampi(ceili(float(values.size())*fraction)-1,0,values.size()-1)] if not values.is_empty() else 0.0
 func finish_stage() -> void:
@@ -162,7 +168,7 @@ func tick(game: Node3D) -> void:
 		phase_start+=gap; stage_paused_us+=gap; last_frame=now
 		last_position=game.player.global_position; last_hp=game.hp; last_attack_cooldown=game.attack_cooldown
 		last_sector=game.active_sector; last_region=game.region
-		buckets.clear()
+		buckets.clear(); physics_ticks=0
 		return
 	var elapsed := now-phase_start
 	if elapsed>=warm_usec and last_frame>=phase_start+warm_usec:
@@ -173,14 +179,14 @@ func tick(game: Node3D) -> void:
 		if game.attack_cooldown>last_attack_cooldown+0.05: stage_attacks+=1
 		if game.hp<last_hp: stage_damage_events+=1
 		sampled_us+=now-last_frame
-		rows.append({"elapsed_ms":float(elapsed)/1000.0,"frame_ms":float(now-last_frame)/1000.0,"cpu_us":buckets.duplicate()})
+		rows.append({"elapsed_ms":float(elapsed)/1000.0,"frame_ms":float(now-last_frame)/1000.0,"physics_ticks":physics_ticks,"cpu_us":buckets.duplicate()})
 		if last_snapshot==0 or now-last_snapshot>=1000000:
 			snapshot(game,float(elapsed)/1000.0)
 			last_snapshot=now
 	last_position=game.player.global_position; last_hp=game.hp; last_attack_cooldown=game.attack_cooldown
 	last_sector=game.active_sector; last_region=game.region
 	last_frame=now
-	buckets.clear()
+	buckets.clear(); physics_ticks=0
 	if sampled_us<sample_usec: return
 	finish_stage()
 	index+=1

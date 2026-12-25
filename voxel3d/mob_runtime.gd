@@ -35,6 +35,7 @@ var frustum_planes: Array[Plane] = []
 var frustum_inside := Vector3.ZERO
 var frustum_rejected := 0
 var buckets: Dictionary = {}
+var hostile_buckets: Dictionary = {}
 var object_buckets: Dictionary = {}
 var actor_cell_buckets: Dictionary = {}
 var object_revision := -1
@@ -142,7 +143,7 @@ func register_source(actors: Dictionary,profile: String,category: String,pose_ma
 
 # The same provider contract is used by all species. Tick returns player damage,
 # drawing never mutates health, and only the shared hunter owns corpse contests.
-func simulate(dt: float,at: Vector3,health: float) -> float:
+func simulate(dt: float,at: Vector3,health: float,probe: RefCounted=null) -> float:
 	lifecycle_locked=true
 	var remaining := health
 	var threats: Dictionary={}
@@ -150,7 +151,11 @@ func simulate(dt: float,at: Vector3,health: float) -> float:
 	for source: Dictionary in sources:
 		var tick: Callable=source["tick"]
 		if not tick.is_valid(): continue
+		var began: int=probe.begin() if probe!=null else 0
 		remaining=maxf(0.0,remaining-float(tick.call(dt,at,remaining,threats,defend)))
+		if began!=0:
+			var name: String=source["species"]
+			probe.end("provider_"+(name if not name.is_empty() else str(source["category"])),began)
 		var sense: Callable=source["threats"]
 		if sense.is_valid():
 			var fresh: Dictionary=sense.call()
@@ -206,8 +211,9 @@ func interval(id: String) -> float:
 func begin_step(dt: float,at: Vector3) -> void:
 	now+=maxf(dt,0.0); focus=at; initialized=true
 	paths=0; decisions=0; granted.clear(); records.clear(); profiles.clear(); buckets.clear()
-	actor_cell_buckets.clear()
+	actor_cell_buckets.clear(); hostile_buckets.clear()
 	for source: Dictionary in sources:
+		var hostile: bool=source["category"]=="hunter" or source["category"]=="enemy"
 		var actors: Dictionary=source["actors"]
 		for key: Variant in actors:
 			var id := str(key); var a: Dictionary=actors[key]
@@ -226,6 +232,9 @@ func begin_step(dt: float,at: Vector3) -> void:
 			var k := spatial_key(body.position)
 			if not buckets.has(k): buckets[k]=[]
 			buckets[k].append(id)
+			if hostile:
+				if not hostile_buckets.has(k): hostile_buckets[k]=[]
+				hostile_buckets[k].append(id)
 	sync_components()
 	ai_usec=0; ai_start=0; coarse_count=0; group_cache.clear()
 	for id: Variant in active_threat_ids.keys():
@@ -288,9 +297,9 @@ func nearby_hostile(at: Vector3,radius: float) -> bool:
 	var r2 := radius*radius
 	for z: int in range(lo.y,hi.y+1):
 		for x: int in range(lo.x,hi.x+1):
-			for id: String in buckets.get(Vector2i(x,z),[]):
-				var category: String=profiles[id]["category"]
-				if category!="hunter" and category!="enemy": continue
+			var key := Vector2i(x,z)
+			if not hostile_buckets.has(key): continue
+			for id: String in hostile_buckets[key]:
 				var a: Dictionary=records[id]
 				if float(a.get("health",0.0))<=0.0: continue
 				var body: Node3D=a["body"]
@@ -490,8 +499,11 @@ func insert_candidate(indices: Array[int],scores: Array[float],i: int,score: flo
 	if indices.size()>limit: indices.pop_back(); scores.pop_back()
 
 func is_urgent(id: String,at: Vector3) -> bool:
+	return urgent_at_distance(id,distance_sq(at,focus))
+
+func urgent_at_distance(id: String,d: float) -> bool:
 	var a: Dictionary=records[id]
-	return a.has("terrain_motion") or active_threat_ids.has(id) or distance_sq(at,focus)<=C.PRIORITY_RADIUS*C.PRIORITY_RADIUS or str(a.get("mode",a.get("state",""))) in C.PRIORITY_STATES
+	return a.has("terrain_motion") or active_threat_ids.has(id) or d<=C.PRIORITY_RADIUS*C.PRIORITY_RADIUS or str(a.get("mode",a.get("state",""))) in C.PRIORITY_STATES
 
 func adapt(dt: float) -> void:
 	if dt<=0.0: return
@@ -532,11 +544,11 @@ func motion_delta(id: String,dt: float,critical: bool=false) -> float:
 	if not slots.has(id): return dt
 	var i: int=slots[id]; var a: Dictionary=records[id]; var body: Node3D=a["body"]
 	var d := distance_sq(body.position,focus)
-	if windowed and simulation_band(body.position)>=2:
+	if windowed and d>C.SIM_FAR*C.SIM_FAR:
 		coarse_accum[i]=0.0; coarse_flags[i]=0
 		return 0.0
 	var limit := C.SIM_NEAR if windowed else (C.COARSE_EXIT if coarse_flags[i]!=0 else C.COARSE_ENTER)
-	var coarse: bool = not critical and not is_urgent(id,body.position) and d>limit*limit and (windowed or profiles[id]["category"]=="prey")
+	var coarse: bool = not critical and d>limit*limit and not urgent_at_distance(id,d) and (windowed or profiles[id]["category"]=="prey")
 	if coarse:
 		coarse=not nearby_hostile(body.position,C.INTERACTION_RADIUS)
 	coarse_flags[i]=int(coarse)
