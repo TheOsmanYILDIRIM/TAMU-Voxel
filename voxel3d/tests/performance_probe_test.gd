@@ -10,8 +10,6 @@ func run() -> void:
 	game.set_process(false); game.set_physics_process(false)
 	await process_frame
 	var probe: Probe=game.perf_probe
-	check(not game.sun.shadow_enabled and is_equal_approx(root.scaling_3d_scale,1.0),"production full resolution without realtime shadows")
-	game.sun.shadow_enabled=true
 	var shadow: bool=game.sun.shadow_enabled
 	probe.start(game,0.0,0.001)
 	probe.set_mode(game,"no_shadows")

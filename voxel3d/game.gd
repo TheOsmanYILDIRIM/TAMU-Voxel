@@ -240,9 +240,7 @@ func _ready() -> void:
 	sun.light_color = Color("#fff0d5")
 	sun.directional_shadow_max_distance = 28.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	# Full-resolution performance mode: no realtime sun shadow-map pass.
-	sun.shadow_enabled = false
-	get_viewport().scaling_3d_scale=1.0
+	sun.shadow_enabled = true
 	add_child(sun)
 	add_child(player)
 	add_child(camera)
@@ -993,10 +991,8 @@ func _render_motion_impl(delta: float, fraction: float) -> void:
 	update_camera(pose,delta)
 	var vegetation_started := perf_probe.begin()
 	if is_instance_valid(world.vegetation):
-		var actors: Dictionary={}
-		if world.vegetation.render_cards:
-			actors=mob_runtime.contact_positions() if mob_runtime!=null else {}
-			actors["player"]=pose
+		var actors: Dictionary=mob_runtime.contact_positions() if mob_runtime!=null else {}
+		actors["player"]=pose
 		world.vegetation.tick(delta,actors,camera)
 	perf_probe.end("vegetation_contacts",vegetation_started)
 	var trees_started := perf_probe.begin()

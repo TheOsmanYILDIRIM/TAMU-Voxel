@@ -14,24 +14,8 @@ func run() -> void:
 	root.add_child(world)
 	world.setup(20261205,false,{})
 	world.rebuild_decor()
-	var cheap: Plants=world.vegetation
-	check(cheap!=null and cheap.plant_count>100 and cheap.get_child_count()==0 and cheap.pool==null,"production flora records without GPU card or shadow batches")
-	var cheap_records:=cheap.records.duplicate(true)
-	var cheap_count:=cheap.plant_count
-	var forage: Variant=null
-	for key: Vector2i in cheap.records:
-		if int(cheap.records[key]["family"])<2: forage=key; break
-	check(forage!=null,"production forage candidate")
-	if forage!=null:
-		var at: Vector3=cheap.records[forage]["transform"].origin
-		check(cheap.pluck_grass(forage,at) and cheap.grazed.has(forage),"invisible plant retains consumption")
-		cheap.tick(Plants.REGROW_SECONDS+0.1,{},null)
-		check(not cheap.grazed.has(forage),"invisible plant regrows")
-	world.render_ground_cards=true
-	world.rebuild_decor()
 	var plants: Plants=world.vegetation
 	check(plants!=null and plants.plant_count>100,"B01–B03 actual surface vegetation")
-	check(plants.plant_count==cheap_count and plants.records==cheap_records,"identical gameplay distribution with and without cards")
 	check(plants.family_counts[0]>0 and plants.family_counts[1]>0 and plants.family_counts[2]>0,"all three families generated")
 	print("TAMU_VEGETATION_COUNTS ",plants.family_counts," regions=",plants.batches.size())
 	check(not DisplayServer.get_name()=="headless","real rendering backend for MultiMesh transform readback")

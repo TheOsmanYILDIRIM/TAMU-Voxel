@@ -9,7 +9,6 @@ const RECOVERY := 4.0
 const TICK := 1.0 / 12.0
 const POOL_LIMIT := 128
 const ASPECTS := [1.53,1.18,1.57,1.41,1.41,0.66,0.68,0.67,0.68,0.69,0.96,1.05,1.03,1.07,0.96]
-var render_cards := false
 var records: Dictionary = {}
 var batches: Dictionary = {}
 var active: Dictionary = {}
@@ -52,25 +51,24 @@ static func card_mesh(segments: int) -> ArrayMesh:
 
 func build(world: Variant,incremental: bool=false) -> void:
 	world_ref = world
-	if render_cards:
-		var material := ShaderMaterial.new()
-		material.shader = preload("res://voxel3d/vegetation.gdshader")
-		material.set_shader_parameter("atlas", ATLAS)
-		static_mesh = card_mesh(1)
-		static_mesh.surface_set_material(0,material)
-		curved_mesh = card_mesh(4)
-		curved_mesh.surface_set_material(0,material)
-		shadow_mesh = PlaneMesh.new()
-		shadow_mesh.size=Vector2.ONE
-		var shadow_material := ShaderMaterial.new()
-		shadow_material.shader=preload("res://voxel3d/vegetation_shadow.gdshader")
-		shadow_mesh.material=shadow_material
-		pool_node=make_batch(curved_mesh,POOL_LIMIT,true)
-		pool_node.name="TemporaryBentPlants"
-		pool=pool_node.multimesh
-		pool.visible_instance_count=0
-		# Pool is visible only when it contains visible contacts. Conservative bounds.
-		pool.custom_aabb=AABB(Vector3(-33,-1,-33),Vector3(66,60,66))
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://voxel3d/vegetation.gdshader")
+	material.set_shader_parameter("atlas", ATLAS)
+	static_mesh = card_mesh(1)
+	static_mesh.surface_set_material(0,material)
+	curved_mesh = card_mesh(4)
+	curved_mesh.surface_set_material(0,material)
+	shadow_mesh = PlaneMesh.new()
+	shadow_mesh.size=Vector2.ONE
+	var shadow_material := ShaderMaterial.new()
+	shadow_material.shader=preload("res://voxel3d/vegetation_shadow.gdshader")
+	shadow_mesh.material=shadow_material
+	pool_node=make_batch(curved_mesh,POOL_LIMIT,true)
+	pool_node.name="TemporaryBentPlants"
+	pool=pool_node.multimesh
+	pool.visible_instance_count=0
+	# Pool is visible only when it contains visible contacts. Conservative bounds.
+	pool.custom_aabb=AABB(Vector3(-33,-1,-33),Vector3(66,60,66))
 	patches.seed=world.seed_value+271
 	patches.frequency=0.19
 	palettes.seed=world.seed_value+272
@@ -148,11 +146,6 @@ func build_region(region: Vector2i) -> void:
 			data.append({"transform":tr,"id":id,"family":family,"palette":palette,"yaw":yaw,"width":width,"height":height,"region":region,"slot":keys.size()-1})
 			family_counts[family]+=1
 	if keys.is_empty(): return
-	if not render_cards:
-		batches[region]={"keys":keys}
-		for i: int in range(keys.size()): records[keys[i]]=data[i]
-		plant_count+=keys.size()
-		return
 	var cards := make_batch(static_mesh,keys.size(),true)
 	var shadows := make_batch(shadow_mesh,keys.size(),false)
 	cards.name="Plants_%d_%d" % [region.x,region.y]
@@ -188,9 +181,8 @@ func rebuild_near(nav: Vector2i, extent: int) -> void:
 					grazed.erase(key)
 					records.erase(key)
 					plant_count-=1
-				if render_cards:
-					batch.cards.free()
-					batch.shadows.free()
+				batch.cards.free()
+				batch.shadows.free()
 				batches.erase(region)
 			if absi(x)<=5 and absi(z)<=5 and x<5 and z<5: build_region(region)
 
@@ -200,7 +192,7 @@ func visible_plant(item: Dictionary, camera: Camera3D) -> bool:
 	return camera.is_position_in_frustum(tr.origin+Vector3.UP*float(item.height)*0.5)
 
 func activate(key: Vector2i, direction: Vector2, strength: float) -> void:
-	if not render_cards or grazed.has(key): return
+	if grazed.has(key): return
 	var item: Dictionary=records[key]
 	if not active.has(key):
 		if active_keys.size()>=POOL_LIMIT: return
@@ -237,7 +229,6 @@ func release(key: Vector2i) -> void:
 	pool.visible_instance_count=active_keys.size()
 
 func contact_segment(from: Vector3, to: Vector3, camera: Camera3D) -> void:
-	if not render_cards: return
 	var a := Vector2(from.x,from.z)
 	var b := Vector2(to.x,to.z)
 	var motion := b-a
@@ -289,9 +280,6 @@ func pluck_grass(key: Vector2i,at: Vector3) -> bool:
 	if int(item["family"])>1: return false
 	var tr: Transform3D=item["transform"]
 	if Vector2(tr.origin.x-at.x,tr.origin.z-at.z).length()>0.38 or absf(tr.origin.y-at.y)>0.24: return false
-	if not render_cards:
-		grazed[key]={"until":elapsed+REGROW_SECONDS}
-		return true
 	if active.has(key): release(key)
 	var cards: MultiMesh=batches[item["region"]]["cards"].multimesh
 	var shadows: MultiMesh=batches[item["region"]]["shadows"].multimesh
@@ -306,7 +294,7 @@ func regrow_grass() -> void:
 	for key: Vector2i in grazed.keys():
 		var entry: Dictionary=grazed[key]
 		if float(entry["until"])>elapsed: continue
-		if render_cards and records.has(key):
+		if records.has(key):
 			var item: Dictionary=records[key]
 			var cards: MultiMesh=batches[item["region"]]["cards"].multimesh
 			var shadows: MultiMesh=batches[item["region"]]["shadows"].multimesh
@@ -321,7 +309,6 @@ func tick(delta: float, actors: Dictionary, camera: Camera3D) -> void:
 	if tick_accum<TICK: return
 	tick_accum=0.0
 	regrow_grass()
-	if not render_cards: return
 	checked_last=0
 	for id: Variant in previous.keys():
 		if not actors.has(id): previous.erase(id)

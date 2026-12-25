@@ -113,8 +113,6 @@ var tree_light_initialized := false
 const TREE_BATCH_METRES := 16.0
 var decor_root: Node3D
 var vegetation: Vegetation
-# Old crossed cards remain available only to explicit visual regression fixtures.
-var render_ground_cards := false
 var decoration_count: int = 0
 
 func setup(seed_number: int, is_cave: bool, delta: Dictionary, legacy: bool = false, page: Vector2i=Vector2i.ZERO, prepared: Dictionary={}, preview_only: bool=false) -> void:
@@ -1065,7 +1063,6 @@ func advance_base_decor(budget_usec: int=2000,max_samples: int=128,max_batches: 
 			if is_instance_valid(vegetation): vegetation.free()
 			vegetation=Vegetation.new()
 			vegetation.name="VegetationB01B02B03"
-			vegetation.render_cards=render_ground_cards
 			add_child(vegetation)
 			vegetation.build(self,true)
 		else:

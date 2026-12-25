@@ -7,11 +7,7 @@ Do not import old TAMU scenes, scripts or art. Reuse game data and rules only af
 Ste’s Project is a reference, not an upstream to merge. Keep integrations narrow; never allow two inventories or two sources of save state.
 Read SESSION_HANDOFF.md before changing the project. Report static checks, headless tests and Android verification separately.
 
-## Full-resolution performance override — 2026-12-25 (user requested)
-
-No dynamic render-resolution reduction. Remove the measured realtime directional shadow-map pass and production ground-plant card/contact-shadow rendering; preserve terrain grass detail, day/night lighting, source assets, exact plant generation, forage, regrowth, save and gameplay. The historical crossed-card implementation remains available for explicit renderer regression fixtures only. This narrowly supersedes B01–B03 rendering approval below; no mob or tree source geometry changes.
-
-## Ground vegetation exception — B01–B03 (historical, user approved 2026-12-10)
+## Ground vegetation exception — B01–B03 (user approved 2026-12-10)
 
 Ground grass and ferns use two crossed alpha-cutout cards, four static triangles per cluster, shared texture atlas with independent grayscale material detail and masks. Only touched visible plants enter the bounded curved mesh pool; static contact shadows, no collision, no per-plant Nodes/save state. Preserve the five approved meadow palettes and patch distribution; no dither LOD. See SESSION_HANDOFF.md.
 
