@@ -127,10 +127,41 @@ func visible_ground(scene: Node3D,cam: Camera3D,diagnose: bool=false) -> bool:
 				return false
 	return true
 
+# A diagnostic magenta background exposes actual raster coverage. Unlike an
+# oblique physics ray along voxel seams, it directly measures visible holes.
+func missing_pixels(img: Image) -> int:
+	if img==null or img.is_empty(): return -1
+	img.convert(Image.FORMAT_RGBA8)
+	var bytes:=img.get_data()
+	var holes:=0
+	for i: int in range(0,bytes.size(),4):
+		if bytes[i]>200 and bytes[i+1]<40 and bytes[i+2]>200: holes+=1
+	return holes
+
+func collision_height_facts(scene: Node3D,gen: Generator,step: float,at: Vector2) -> Dictionary:
+	var misses:=0
+	var mismatches:=0
+	var worst:=0.0
+	for dz: int in [-8,-4,0,4,8]:
+		for dx: int in [-8,-4,0,4,8]:
+			# Probe cell interiors rather than shared voxel/triangle edges.
+			var x:=(floorf((at.x+float(dx))/step)+0.37)*step
+			var z:=(floorf((at.y+float(dz))/step)+0.61)*step
+			var ray:=PhysicsRayQueryParameters3D.create(Vector3(x,60,z),Vector3(x,-1,z),1)
+			var hit:=scene.get_world_3d().direct_space_state.intersect_ray(ray)
+			if hit.is_empty():
+				misses+=1
+				continue
+			var p: Vector3=hit["position"]
+			var error:=absf(p.y-coarse_height(gen,step,x,z))
+			worst=maxf(worst,error)
+			if error>0.04: mismatches+=1
+	return {"samples":25,"missing":misses,"height_mismatches":mismatches,"max_height_error_m":worst}
+
 func metric(id: int) -> float:
 	return Performance.get_monitor(id)
 
-func capture_view(scene: Node3D,terrain: VoxelTerrain,viewer: VoxelViewer,cam: Camera3D,gen: Generator,at: Vector2,zoom: float,tag: String,out: String) -> Dictionary:
+func capture_view(scene: Node3D,terrain: VoxelTerrain,viewer: VoxelViewer,cam: Camera3D,gen: Generator,environment: Environment,step: float,at: Vector2,zoom: float,tag: String,out: String) -> Dictionary:
 	var focus:=Vector3(at.x,fine_height(gen,at.x,at.y),at.y)
 	# A full resident 64m page is identical in physical coverage for every
 	# cell size. The fixed orthographic view can move independently of viewer.
@@ -141,15 +172,21 @@ func capture_view(scene: Node3D,terrain: VoxelTerrain,viewer: VoxelViewer,cam: C
 	var aim:=focus+Vector3(0,0.5,0)
 	cam.position=aim+Vector3(17,16.9,17)*2.0
 	cam.look_at(focus+Vector3(0,0.5,0),Vector3.UP)
+	var normal_background:=environment.background_color
+	environment.background_color=Color.MAGENTA
 	var began:=Time.get_ticks_usec()
 	var ready:=false
+	var holes:=-1
 	while Time.get_ticks_usec()-began<90000000:
-		await physics_frame
-		if visible_ground(scene,cam):
+		await create_timer(0.25).timeout
+		await RenderingServer.frame_post_draw
+		holes=missing_pixels(root.get_texture().get_image())
+		if holes==0:
 			ready=true
 			break
 	if not ready:
-		visible_ground(scene,cam,true)
+		root.get_texture().get_image().save_png(out+"/"+tag+"-coverage-failed.png")
+		print("TAMU_TERRAIN_GRID_MISSING_PIXELS ",holes)
 		print("TAMU_TERRAIN_GRID_MISSING_STATS ",JSON.stringify(terrain.get_statistics()))
 		push_error("TAMU_TERRAIN_GRID_FAIL visible coverage "+tag)
 		return {}
@@ -165,9 +202,18 @@ func capture_view(scene: Node3D,terrain: VoxelTerrain,viewer: VoxelViewer,cam: C
 			push_error("TAMU_TERRAIN_GRID_FAIL native blocks did not settle "+tag)
 			return {}
 	await physics_frame
-	if not visible_ground(scene,cam,true):
-		push_error("TAMU_TERRAIN_GRID_FAIL lost visible coverage "+tag)
+	var oblique_rays_ok:=visible_ground(scene,cam,true)
+	var collision_facts:=collision_height_facts(scene,gen,step,at)
+	print("TAMU_TERRAIN_GRID_COLLISION ",tag," ",JSON.stringify(collision_facts)," oblique_rays_ok=",oblique_rays_ok)
+	await RenderingServer.frame_post_draw
+	var coverage_img:=root.get_texture().get_image()
+	holes=missing_pixels(coverage_img)
+	if holes!=0:
+		coverage_img.save_png(out+"/"+tag+"-coverage-failed.png")
+		push_error("TAMU_TERRAIN_GRID_FAIL lost visible coverage "+tag+" pixels="+str(holes))
 		return {}
+	environment.background_color=normal_background
+	await process_frame
 	await RenderingServer.frame_post_draw
 	var img:=root.get_texture().get_image()
 	if img==null or img.is_empty() or img.save_png(out+"/"+tag+".png")!=OK:
@@ -187,7 +233,7 @@ func capture_view(scene: Node3D,terrain: VoxelTerrain,viewer: VoxelViewer,cam: C
 		primitives+=metric(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)
 	times.sort()
 	var n:=times.size()
-	var result:={"view":tag,"focus":[at.x,at.y],"zoom":zoom,"ready_ms":ready_ms,"frames":n,"fps":float(n)*1000000.0/float(last-start),"p95_ms":times[clampi(ceili(float(n)*0.95)-1,0,n-1)],"p99_ms":times[clampi(ceili(float(n)*0.99)-1,0,n-1)],"draw_calls_mean":draws/float(n),"primitives_mean":primitives/float(n),"native_stats":terrain.get_statistics()}
+	var result:={"view":tag,"focus":[at.x,at.y],"zoom":zoom,"ready_ms":ready_ms,"missing_render_pixels":holes,"oblique_ray_coverage_ok":oblique_rays_ok,"collision_height_facts":collision_facts,"frames":n,"fps":float(n)*1000000.0/float(last-start),"p95_ms":times[clampi(ceili(float(n)*0.95)-1,0,n-1)],"p99_ms":times[clampi(ceili(float(n)*0.99)-1,0,n-1)],"draw_calls_mean":draws/float(n),"primitives_mean":primitives/float(n),"native_stats":terrain.get_statistics()}
 	print("TAMU_TERRAIN_GRID_VIEW ",JSON.stringify(result))
 	return result
 
@@ -220,6 +266,21 @@ func run() -> void:
 	sun.directional_shadow_mode=DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance=28.0
 	scene.add_child(sun)
+	var cam:=Camera3D.new()
+	cam.projection=Camera3D.PROJECTION_ORTHOGONAL
+	cam.keep_aspect=Camera3D.KEEP_HEIGHT
+	cam.far=160.0
+	scene.add_child(cam)
+	cam.current=true
+	# Verify the sentinel against an empty actual frame before any terrain.
+	var normal_background:=env.environment.background_color
+	env.environment.background_color=Color.MAGENTA
+	await process_frame
+	await RenderingServer.frame_post_draw
+	var empty_img:=root.get_texture().get_image()
+	if empty_img==null or missing_pixels(empty_img)<int(empty_img.get_width()*empty_img.get_height()*0.99):
+		push_error("TAMU_TERRAIN_GRID_FAIL coverage detector calibration"); quit(1); return
+	env.environment.background_color=normal_background
 	var palette:=VoxelColorPalette.new()
 	palette.set_color(0,Color(0,0,0,0))
 	for i: int in range(Rules.COLORS.size()):
@@ -252,19 +313,13 @@ func run() -> void:
 	viewer.view_distance=64
 	viewer.position=Vector3(0,22.4,0)
 	scene.add_child(viewer)
-	var cam:=Camera3D.new()
-	cam.projection=Camera3D.PROJECTION_ORTHOGONAL
-	cam.keep_aspect=Camera3D.KEEP_HEIGHT
-	cam.far=160.0
-	scene.add_child(cam)
-	cam.current=true
 	var height_facts:=facts(gen,step)
 	if cm==20 and (height_facts["mae_m"]!=0.0 or height_facts["height_step_mismatch"]!=0):
 		push_error("TAMU_TERRAIN_GRID_FAIL baseline facts"); quit(1); return
 	var views: Array=[]
 	for site: Dictionary in [{"name":"center","at":Vector2.ZERO},{"name":"rugged","at":rugged(gen)}]:
 		for zoom: float in [14.0,24.0]:
-			var result:=await capture_view(scene,terrain,viewer,cam,gen,site["at"],zoom,tag+"-"+str(site["name"])+"-"+str(int(zoom)),out)
+			var result:=await capture_view(scene,terrain,viewer,cam,gen,env.environment,step,site["at"],zoom,tag+"-"+str(site["name"])+"-"+str(int(zoom)),out)
 			if result.is_empty(): quit(1); return
 			views.append(result)
 	var result:={"cell_cm":cm,"seed":20261205,"original_generator_ms":gen_ms,"page_cells_horizontal":half*2,"height_facts":height_facts,"views":views,"scope":"surface native terrain only; no water, plants, animals, movement or save changes"}

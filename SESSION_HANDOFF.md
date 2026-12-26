@@ -1,5 +1,10 @@
 # Session handoff
 
+## 2026-12-26 — terrain raster coverage validation
+
+51979101211 ikinci coverage denemesi yine 24m center ray (270,672) miss; native dropped loads/meshes 0. 14m izole 47.28 FPS, fakat kıyas geçersiz. Yöntem değişti: gerçek boş framebuffer ile magenta sentinel kalibre edilir, her ölçüm öncesi tüm render piksellerinde sentinel sayısı sıfır olmalı, settle sonrası tekrar doğrulanır ve normal arkaplan geri gelir. Başarısız coverage PNG saklanır. Eski 25 oblique ray sonucu ayrı raporlanır; ayrıca 25 cell-interior dik ray beklenen quantized yükseklikle karşılaştırılır, miss/mismatch ve en büyük hata ayrı tutulur. Bunlar gameplay/navigation onayı değil. Render testi ile collision doğrulaması karıştırılmaz; collision hatası olan aday üretime alınmaz. Gerçek arazi/oynanış değişmedi.
+
+
 ## 2026-12-26 — terrain coverage recovery
 
 51978626490 import başarı, 20cm center-14 gerçek PNG açıldı; tüm ekran araziyle dolu ve orijinal basamaklar görünür. İlk izole ölçüm 44.23 FPS, 25.348 primitive, 79 draw; 24m coverage başarısız olduğundan karşılaştırma geçersiz. Yeni test tam 64m fiziksel page resident, viewer sabit merkez/yükseklik, native mesafe cell boyutuna göre, orthographic kamera aynı açı ve hedef boyunca daha uzakta (near ray'ın arazi içinde başlamasını önlemek için), rugged hedefler merkezden en fazla 8m; 25 ray kontrolü korunur ve settle sonrası tekrar, eksik ray ve native stats loglanır. Tam page resident maliyeti streaming/full game FPS değildir. Üretim değişmedi.
