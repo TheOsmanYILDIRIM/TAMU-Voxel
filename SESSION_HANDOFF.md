@@ -1,5 +1,10 @@
 # Session handoff
 
+## 2026-12-26 — terrain grid import recovery
+
+İlk izole grid CI 51977726439 exit 134; asset import ve editor layout tamamlandıktan sonra native editor shutdown abort. Asıl arazi testine ulaşmadı. İkinci deneme geçerli minimal main scene ve Xvfb GL editor import kullanır, exit code ve hata taraması korunur. aaef596 tam regresyon test job başarılı. Fiziksel cihaz, görsel ve arazi ölçümü açık.
+
+
 ## 2026-12-26 — 20/40/50/100 cm arazi karşılaştırması
 
 Gövde A/B aaef596 fast APK 51976321894 başarı; gerçek packaged lazy cache TAMU_WOOD_LAZY_OK ve probe lifecycle PERF_PROBE_FAILURES=0, fiziksel telefon ölçümü açık. Statik/dinamik directional shadow cache Godot GL Compatibility motor değişikliği gerektirir, mevcut stock Godot 4.7.2 + Voxel Tools GDExtension dağıtımında uygulanmadı. Kullanıcı sırayla optimizasyon istediği için arazi deneyine geçildi. İzole native VoxelTerrain + VoxelMesherCubes (greedy), orijinal 20cm generator ve üretim shader'ı, 40/50/100cm merkez örnekleme + yükseklik quantization, aynı seed, fiziksel alan ve kamera, iki site × iki zoom, 20cm başlangıç/son tekrar. Ölçümler: gerçek render FPS/p95/p99, draw/primitive, görünür terrain ready, native stats, 57.600 orijinal kolon yükseklik hatası ve 0.4m adım eşiği proxy. Su/bitki/hayvan/gerçek navigation ve save entegrasyonu yok; generator ön hesaplama aynı tutulduğundan yeni native generator hız kazancı iddia edilmez. Varsayılan 20cm lattice aynen durur. Sonuç/görsel doğrulama açık.
