@@ -145,6 +145,8 @@ func capture() -> void:
 			game.world.update_tree_light(game.clock.light_level(),original_sun)
 			print("TAMU_TREE_INCREMENTAL_OK")
 			if not await capture_gpu_shadow_pairs(game): quit(1); return
+			if OS.get_environment("TAMU_GRASS_OVERDRAW_AB")=="1":
+				if not await capture_grass_overdraw_pairs(game): quit(1); return
 			if OS.get_environment("TAMU_WOOD_IMPOSTOR_BAKE")=="1":
 				if not await capture_wood_occlusion_pairs(game): quit(1); return
 			for family: String in Trees.BAKE_FAMILIES:
@@ -480,4 +482,124 @@ func capture_wood_occlusion_pairs(game: Node3D) -> bool:
 	game.apply_lighting()
 	game.set_process(true)
 	print("TAMU_WOOD_OCCLUSION_AB_OK")
+	return true
+
+# Candidate-only static card crop; retain original texture and curved pool.
+func grass_crop_rects(atlas: Texture2D) -> PackedVector4Array:
+	var img:=atlas.get_image()
+	var rects:=PackedVector4Array()
+	if img==null or img.get_size()!=Vector2i(640,384): return rects
+	for id: int in range(15):
+		var origin:=Vector2i(id%5,floori(float(id)/5.0))*128+Vector2i(8,8)
+		var lo:=Vector2i(112,112)
+		var hi:=Vector2i(-1,-1)
+		for y: int in range(112):
+			for x: int in range(112):
+				if img.get_pixel(origin.x+x,origin.y+y).a>0.0:
+					lo=Vector2i(mini(lo.x,x),mini(lo.y,y))
+					hi=Vector2i(maxi(hi.x,x),maxi(hi.y,y))
+		if hi.x<0: return PackedVector4Array()
+		lo=Vector2i(maxi(0,lo.x-12),maxi(0,lo.y-12))
+		hi=Vector2i(mini(111,hi.x+12),mini(111,hi.y+12))
+		rects.append(Vector4(float(lo.x)/111.0,float(lo.y)/111.0,float(hi.x)/111.0,float(hi.y)/111.0))
+	return rects
+
+func grass_crop_material(original: ShaderMaterial,rects: PackedVector4Array) -> ShaderMaterial:
+	var code:=original.shader.code
+	code=code.replace("varying flat float family;","uniform vec4 crop_rects[15];\nvarying flat float family;")
+	code=code.replace("atlas_uv = (cell * 128.0 + vec2(8.5) + UV * 111.0)", "vec4 crop = crop_rects[int(clamp(id,0.0,14.0))];\n    vec2 source_uv = mix(crop.xy,crop.zw,UV);\n    vec3 across = abs(NORMAL.z)>0.5 ? vec3(1.0,0.0,0.0) : vec3(0.0,0.0,1.0);\n    VERTEX = across*(source_uv.x-0.5)+vec3(0.0,1.0-source_uv.y,0.0);\n    atlas_uv = (cell * 128.0 + vec2(8.5) + source_uv * 111.0)")
+	if not code.contains("source_uv"): return null
+	var shader:=Shader.new()
+	shader.code=code
+	var result:=ShaderMaterial.new()
+	result.shader=shader
+	result.set_shader_parameter("atlas",original.get_shader_parameter("atlas"))
+	result.set_shader_parameter("crop_rects",rects)
+	return result
+
+func capture_grass_overdraw_pairs(game: Node3D) -> bool:
+	var pages: Array=[game.world]
+	for target: Variant in game.stream_pages.values():
+		if is_instance_valid(target) and not pages.has(target): pages.append(target)
+	var entries: Array[Dictionary]=[]
+	var rects:=PackedVector4Array()
+	var instances:=0
+	var candidate_area:=0.0
+	for target: Variant in pages:
+		var plants: Variant=target.vegetation
+		if not is_instance_valid(plants) or plants.records.is_empty(): continue
+		var original: ShaderMaterial=plants.static_mesh.surface_get_material(0)
+		if rects.is_empty(): rects=grass_crop_rects(original.get_shader_parameter("atlas"))
+		if rects.size()!=15:
+			push_error("CAPTURE_FAILED grass atlas rects"); return false
+		var candidate:=grass_crop_material(original,rects)
+		if candidate==null:
+			push_error("CAPTURE_FAILED grass crop shader"); return false
+		entries.append({"mesh":plants.static_mesh,"original":original,"candidate":candidate})
+		for item: Dictionary in plants.records.values():
+			var rect:=rects[int(item.id)]
+			instances+=1
+			candidate_area+=(rect.z-rect.x)*(rect.w-rect.y)
+	if entries.is_empty() or instances==0:
+		push_error("CAPTURE_FAILED grass crop missing scene"); return false
+	print("TAMU_GRASS_RECT_AREA ",JSON.stringify({"instances":instances,"normalized_area":candidate_area/float(instances),"rects":str(rects)}))
+	var old_zoom: float=game.camera.size
+	var old_max:=Engine.max_fps
+	var old_vsync:=DisplayServer.window_get_vsync_mode()
+	Engine.max_fps=0
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	game.set_process(false)
+	var records: Array=[]
+	for zoom: float in [14.0,24.0]:
+		game.camera.size=zoom
+		var images: Dictionary={}
+		for phase: String in ["baseline","crop","crop-repeat","baseline-end"]:
+			var candidate_active:=phase.begins_with("crop")
+			for entry: Dictionary in entries:
+				entry["mesh"].surface_set_material(0,entry["candidate"] if candidate_active else entry["original"])
+			for frame: int in range(12): await RenderingServer.frame_post_draw
+			var img:=root.get_texture().get_image()
+			var label:=str(int(zoom))+"-"+phase
+			if img==null or img.is_empty() or img.save_png("res://voxel-captures/grass-overdraw-"+label+".png")!=OK:
+				push_error("CAPTURE_FAILED grass overdraw image"); return false
+			img.convert(Image.FORMAT_RGB8)
+			images[phase]=img.get_data()
+			var times: Array[float]=[]
+			var draws:=0.0
+			var prims:=0.0
+			var start:=Time.get_ticks_usec()
+			var last:=start
+			while Time.get_ticks_usec()-start<3500000:
+				await process_frame
+				var now:=Time.get_ticks_usec()
+				times.append(float(now-last)/1000.0)
+				last=now
+				draws+=Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)
+				prims+=Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)
+			times.sort()
+			var n:=times.size()
+			var row:={"zoom":zoom,"phase":phase,"frames":n,"fps":float(n)*1000000.0/float(last-start),"p95_ms":times[clampi(ceili(float(n)*0.95)-1,0,n-1)],"draws":draws/float(n),"primitives":prims/float(n)}
+			records.append(row)
+			print("TAMU_GRASS_OVERDRAW_STAGE ",JSON.stringify(row))
+		var original: PackedByteArray=images["baseline"]
+		for phase: String in ["crop","crop-repeat","baseline-end"]:
+			var pixels: PackedByteArray=images[phase]
+			var total:=0
+			var changed:=0
+			for i: int in range(original.size()):
+				var diff:=absi(int(original[i])-int(pixels[i]))
+				total+=diff
+				if diff>8: changed+=1
+			print("TAMU_GRASS_OVERDRAW_PAIR ",JSON.stringify({"zoom":zoom,"phase":phase,"mean_abs":float(total)/float(original.size()),"channels_gt8":float(changed)/float(original.size())}))
+	for entry: Dictionary in entries:
+		entry["mesh"].surface_set_material(0,entry["original"])
+	game.camera.size=old_zoom
+	Engine.max_fps=old_max
+	DisplayServer.window_set_vsync_mode(old_vsync)
+	game.set_process(true)
+	var file:=FileAccess.open("res://voxel-captures/grass-overdraw-report.json",FileAccess.WRITE)
+	if file==null: return false
+	file.store_string(JSON.stringify({"instances":instances,"normalized_area":candidate_area/float(instances),"stages":records,"default_changed":false},"  "))
+	file.close()
+	print("TAMU_GRASS_OVERDRAW_AB_OK")
 	return true

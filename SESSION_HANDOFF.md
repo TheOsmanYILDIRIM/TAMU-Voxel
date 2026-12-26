@@ -1,5 +1,12 @@
 # Session handoff
 
+## 2026-12-26 — native terrain grid sonuçları / çimen overdraw adayı
+
+Run 51980399868 başarı, artifact 17924237912 indirildi; 20 gerçek görüntü 5 sütun × 4 görünüm olarak açıldı. 20cm başlangıç/son ortalama 39.17 FPS; 40cm 50.92 (+30%), 50cm 55.76 (+42%), 100cm 64.62 (+65%). 57.600 kolon MAE 0/0.1023/0.1345/0.2413m, max 0/0.4/0.4/0.8m. 6272 yükseklik-adım proxy kenar farkı 0/5/1095/499; 100cm 2488 kolon >0.4m. Her görünümde 25 dik collision probe 0 miss, 0 mismatch; raster tek piksel kusurları her boyutta var. 40cm en dengeli fakat basamaklar büyüyor; 50/100 daha belirgin görsel/oynanış kaybı. Native surface-only llvmpipe, su/bitki/AI yok; Android FPS değil. Kullanıcı onayı olmadan 20cm değiştirilmedi.
+
+Çimen test-only aday: gerçek 15 atlas hücresinin nonzero alpha rect'i + 12px koruma, sadece statik crossed card vertex/UV aynı fiziksel koordinatta kırpılır, dört triangle, palette/texture/mip/placement/curved pool/contact shadow değişmez. Gerçek surface scene, 14/24m, baseline/crop/crop-repeat/baseline-end, 3.5s render örnekleri ve 8 görüntü, kaynak rect area metriği (GPU overdraw ölçümü değil) ve piksel farkı. Üretim shader'ı değişmedi. Fast CI artifact ve görsel sonuç açık; mips nedeniyle görünüş farkı varsa aday reddedilir. Fiziksel telefon ölçümü gerekir.
+
+
 ## 2026-12-26 — baseline raster kusurları ve ölçüm ayrımı
 
 51979773848: 20cm center-14 13 magenta pixel / 518400; artifact 17924572090 açıldı, 8-connected bileşen analizi 13 ayrı tek piksel, basamak kenarları ve düzlükte seyrek raster kusuru. Büyük eksik block değil. Sıfır kusur visual acceptance korunur ve rapor her aday için strict_visual_accepted=false; yalnız timing coverage en fazla %0.05 sentinel ve en büyük 8-connected bileşen <=4 piksel olduğunda ölçüm yapılır. Tüm kusurlu sentinel kareler kaydedilir ve exact sayı/bileşen/strict_zero raporlanır. Büyük delik/eksik coverage hâlâ fail. Bu ölçüm kararı üretim veya görsel onayı değildir. Oyun değişmedi.
