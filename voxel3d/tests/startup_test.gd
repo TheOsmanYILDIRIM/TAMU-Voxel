@@ -30,10 +30,11 @@ func run() -> void:
 	game.show_settings()
 	if not await screenshot("tamu-startup-settings"):
 		quit(1); return
-	var buttons:=game.overlay.find_children("*","Button",true,false)
+	var buttons: Array[Node]=game.overlay.find_children("*","Button",true,false)
 	var spawn_button: Button
 	for node: Node in buttons:
-		if node.text=="Test düşmanını çağır / yeniden doğur": spawn_button=node
+		var candidate:=node as Button
+		if candidate!=null and candidate.text=="Test düşmanını çağır / yeniden doğur": spawn_button=candidate
 	if not check(is_instance_valid(spawn_button),"test enemy button"):
 		quit(1); return
 	spawn_button.pressed.emit()
