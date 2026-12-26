@@ -1248,41 +1248,54 @@ func toggle_live_performance_probe() -> void:
 	message("3 × 65 sn: her aşamada benzer şekilde yürü ve savaş. Gölge ayarı geçici.")
 
 func finish_performance_probe() -> void:
-	if not perf_probe.download_path.is_empty():
-		message("Downloads/TAMU-performance.log kaydedildi.")
+	if OS.get_name()=="Android" and perf_probe.save_public():
+		message("LOG kaydedildi: "+perf_probe.download_path)
+		return
+	# No automatic file picker: the explicit button remains available for retries.
+	if OS.get_name()=="Android":
+		message("LOG dışa aktarılamadı. Ayarlardan tekrar kaydet: "+perf_probe.last_export_error)
 	else:
-		message("Tek LOG dosyasını Downloads klasörüne kaydet.")
-		export_performance_probe()
+		message("Ölçüm tamamlandı. Ayarlardan LOG dosyasını kaydet.")
 
 func export_performance_probe() -> void:
 	if perf_probe.running:
 		message("Önce tanıyı tamamla veya durdur.")
 		return
 	if perf_probe.report.is_empty():
-		var file := FileAccess.open(PerfProbe.OUTPUT,FileAccess.READ)
-		if file!=null:
-			var previous: Variant=JSON.parse_string(file.get_as_text())
-			file.close()
-			if previous is Dictionary:
-				perf_probe.report=previous
-				perf_probe.backup_saved=true
+		perf_probe.recover_backup()
 	if perf_probe.report.is_empty():
 		message("Henüz tanı raporu yok.")
 		return
-	var dialog := FileDialog.new()
+	if OS.get_name()=="Android":
+		if not perf_probe.download_path.is_empty():
+			message("LOG: "+perf_probe.download_path)
+			return
+		if perf_probe.save_public():
+			message("LOG kaydedildi: "+perf_probe.download_path)
+			return
+		# Native SAF as a fallback, not a cache-path success.
+		var err:=DisplayServer.file_dialog_show("LOG kaydet", "",perf_probe.next_public_name(),false,DisplayServer.FILE_DIALOG_MODE_SAVE_FILE,PackedStringArray(["*.log ; Log ; text/plain"]),func(ok: bool,paths: PackedStringArray,_filter: int):
+			if not ok or paths.is_empty():
+				message("LOG kaydetme iptal edildi.")
+				return
+			if perf_probe.write(paths[0]):
+				message("LOG seçtiğin konuma kaydedildi ve doğrulandı.")
+			else:
+				message("LOG dışa aktarılamadı: "+perf_probe.last_export_error))
+		if err!=OK: message("LOG seçici açılamadı: "+perf_probe.last_export_error)
+		return
+	var dialog:=FileDialog.new()
 	dialog.access=FileDialog.ACCESS_FILESYSTEM
 	dialog.file_mode=FileDialog.FILE_MODE_SAVE_FILE
 	dialog.use_native_dialog=true
 	dialog.filters=PackedStringArray(["*.log ; Log ; text/plain"])
-	dialog.current_file=PerfProbe.FILE_NAME
-	var downloads := OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)
+	dialog.current_file=perf_probe.next_public_name()
+	var downloads:=OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)
 	if not downloads.is_empty() and DirAccess.dir_exists_absolute(downloads): dialog.current_dir=downloads
 	add_child(dialog)
 	dialog.file_selected.connect(func(path: String):
-		var ok := perf_probe.write(path)
-		if ok: message("LOG kaydedildi.")
-		elif perf_probe.backup_saved: message("Dışa aktarma başarısız. Dahili LOG yedeği doğrulandı.")
-		else: message("LOG kaydedilemedi; rapor bellekte, yeniden dışa aktar.")
+		if perf_probe.write(path): message("LOG kaydedildi ve doğrulandı.")
+		else: message("LOG kaydedilemedi: "+perf_probe.last_export_error)
 		dialog.queue_free())
 	dialog.canceled.connect(dialog.queue_free)
 	dialog.popup_centered_ratio(0.85)

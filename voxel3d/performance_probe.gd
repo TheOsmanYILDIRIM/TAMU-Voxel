@@ -36,6 +36,8 @@ var report: Dictionary = {}
 var initial_position := Vector3.ZERO
 var download_path := ""
 var backup_saved := false
+var last_export_error := ""
+var public_name := ""
 var last_snapshot := 0
 var physics_ticks := 0
 
@@ -97,6 +99,7 @@ func start(game: Node3D,warm: float=2.5,duration: float=8.0,live: bool=false) ->
 	initial_position=game.player.global_position
 	warm_usec=int(warm*1000000.0); sample_usec=int(duration*1000000.0)
 	stages.clear(); index=0; running=true; download_path=""; backup_saved=false
+	last_export_error=""; public_name=""
 	report={"schema":1,"device":OS.get_model_name(),"os":OS.get_name(),"os_version":OS.get_version(),"cpu":OS.get_processor_name(),"gpu":RenderingServer.get_video_adapter_name(),"gpu_api":RenderingServer.get_video_adapter_api_version(),"renderer":RenderingServer.get_current_rendering_method(),"godot":Engine.get_version_info().get("string",""),"started":Time.get_datetime_string_from_system(),"window_px":str(DisplayServer.window_get_size()),"viewport_px":str(game.get_viewport().get_visible_rect().size),"fps_cap":Engine.max_fps,"vsync":int(DisplayServer.window_get_vsync_mode()),"warm_seconds":warm,"sample_seconds":duration,"tree_mode":str(game.tree_bake_ok)}
 	report["schema"]=2
 	report["profile"]="live_play_65s" if live_play else "short_diagnostic"
@@ -220,40 +223,184 @@ func stop(game: Node3D,completed: bool=false) -> void:
 	report["stream_events"]=game.stream_events.duplicate(true)
 	report["stream_summary"]={"hits":game.stream_cache_hits,"misses":game.stream_cache_misses,"parks":game.stream_cache_parks,"evictions":game.stream_cache_evictions,"warm_peak":game.stream_cache_peak,"reuse_peak_us":game.stream_cache_peak_reuse_usec,"provider_peak_us":game.stream_ecology_provider_peak.duplicate(),"static_stage_peak_us":game.preview_stage_peaks.duplicate(),"ecology_peak_us":game.stream_peak_ecology_usec,"prune_peak_us":game.stream_peak_prune_usec}
 	backup_saved=write(OUTPUT)
-	if OS.get_name()=="Android":
-		var dir := OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)
-		if not dir.is_empty():
-			var path := dir.path_join(FILE_NAME)
-			if write(path): download_path=path
-func write(path: String) -> bool:
-	if report.is_empty(): return false
-	if path.begins_with("content://") and OS.get_name()=="Android": return write_android_uri(path)
-	var file := FileAccess.open(path,FileAccess.WRITE)
-	if file==null: return false
-	file.store_string(JSON.stringify(report))
-	file.flush()
-	var ok := file.get_error()==OK
-	file.close()
-	return ok
 
-# SAF returns a content URI, not necessarily a POSIX filesystem path.
-# AndroidRuntime/JavaClassWrapper are optional platform singletons.
-func write_android_uri(path: String) -> bool:
-	if not Engine.has_singleton("AndroidRuntime") or not Engine.has_singleton("JavaClassWrapper"): return false
-	var runtime: Variant=Engine.get_singleton("AndroidRuntime")
+# Persist only after the measurement; never write during sampled frames.
+# A failed save cannot replace the last complete internal report.
+func write(path: String) -> bool:
+	last_export_error=""
+	if report.is_empty():
+		last_export_error="Rapor boş."
+		return false
+	var payload:=JSON.stringify(report)
+	if path.begins_with("content://") and OS.get_name()=="Android":
+		return write_android_uri(path,payload)
+	if OS.get_name()=="Android" and path!=OUTPUT:
+		var downloads:=OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS).simplify_path()
+		if downloads.is_empty() or not path.simplify_path().begins_with(downloads+"/"):
+			last_export_error="Android seçicisi erişilebilir bir dosya yerine geçici yol döndürdü."
+			return false
+	var temp:=path+".tmp"
+	var file:=FileAccess.open(temp,FileAccess.WRITE)
+	if file==null:
+		last_export_error="Dosya açılamadı: "+str(FileAccess.get_open_error())
+		return false
+	file.store_string(payload)
+	file.flush()
+	var ok:=file.get_error()==OK
+	file.close()
+	if not ok or FileAccess.get_file_as_string(temp)!=payload:
+		DirAccess.remove_absolute(temp)
+		last_export_error="Yazılan içerik doğrulanamadı."
+		return false
+	var err:=DirAccess.rename_absolute(temp,path)
+	if err!=OK:
+		DirAccess.remove_absolute(temp)
+		last_export_error="Dosya taşınamadı: "+str(err)
+		return false
+	if FileAccess.get_file_as_string(path)!=payload:
+		last_export_error="Son dosya doğrulanamadı."
+		return false
+	return true
+
+func recover_backup() -> bool:
+	var file:=FileAccess.open(OUTPUT,FileAccess.READ)
+	if file==null: return false
+	var previous: Variant=JSON.parse_string(file.get_as_text())
+	file.close()
+	if not previous is Dictionary or not previous.has("stages") or not previous["stages"] is Array: return false
+	report=previous
+	backup_saved=true
+	return true
+
+func next_public_name() -> String:
+	if public_name.is_empty():
+		var stamp:=Time.get_datetime_string_from_system().replace(":","-").replace("T","_")
+		public_name="TAMU-performance-"+stamp+"-"+str(Time.get_ticks_usec())+".log"
+	return public_name
+
+# Android 10+ scoped storage: write to our own MediaStore Downloads entry.
+# Never request broad storage permission or mistake an app cache path for a download.
+func save_public() -> bool:
+	last_export_error=""
+	if report.is_empty():
+		last_export_error="Rapor boş."
+		return false
+	if OS.get_name()!="Android": return false
+	if not Engine.has_singleton("AndroidRuntime") or not Engine.has_singleton("JavaClassWrapper"):
+		last_export_error="Android dosya servisi yok."
+		return false
 	var java: Variant=Engine.get_singleton("JavaClassWrapper")
+	var runtime: Variant=Engine.get_singleton("AndroidRuntime")
 	var activity: Variant=runtime.getActivity()
-	if activity==null: return false
-	var uri_class: Variant=java.wrap("android.net.Uri")
-	var uri: Variant=uri_class.parse(path)
-	if uri==null or java.get_exception()!=null: return false
+	if activity==null:
+		last_export_error="Android etkinliği yok."
+		return false
 	var resolver: Variant=activity.getContentResolver()
-	if resolver==null: return false
+	var downloads: Variant=java.wrap("android.provider.MediaStore$Downloads")
+	var values_class: Variant=java.wrap("android.content.ContentValues")
+	if resolver==null or downloads==null or values_class==null:
+		last_export_error="Downloads servisi kullanılamıyor."
+		return false
+	var collection: Variant=downloads.getContentUri("external_primary")
+	if java.get_exception()!=null or collection==null:
+		last_export_error="Downloads koleksiyonu açılamadı."
+		return false
+	var values: Variant=values_class.ContentValues()
+	if values==null or java.get_exception()!=null:
+		last_export_error="Dosya bilgileri oluşturulamadı."
+		return false
+	var filename:=next_public_name()
+	values.put("_display_name",filename)
+	values.put("mime_type","text/plain")
+	values.put("relative_path","Download/")
+	values.put("is_pending","1")
+	if java.get_exception()!=null:
+		last_export_error="Downloads dosya bilgileri reddedildi."
+		return false
+	var uri: Variant=resolver.insert(collection,values)
+	if java.get_exception()!=null or uri==null:
+		last_export_error="Downloads dosyası oluşturulamadı."
+		return false
+	var ok:=write_android_stream(java,resolver,uri,JSON.stringify(report))
+	if ok:
+		var published: Variant=values_class.ContentValues()
+		published.put("is_pending","0")
+		var count: Variant=resolver.update(uri,published,null,null)
+		ok=java.get_exception()==null and count!=null and int(count)==1
+		if not ok: last_export_error="Downloads dosyası yayımlanamadı."
+	if not ok:
+		# Delete only the pending entry created by this call, never existing reports.
+		resolver.delete(uri,null,null)
+		return false
+	download_path="Downloads/"+filename
+	print("TAMU_LOG_PUBLIC_OK ",download_path)
+	return true
+
+# Explicit native SAF fallback. Verify the bytes by reading the document through
+# its granted URI, not through the temporary filesystem cache.
+func write_android_uri(path: String,payload: String) -> bool:
+	if not Engine.has_singleton("AndroidRuntime") or not Engine.has_singleton("JavaClassWrapper"):
+		last_export_error="Android dosya servisi yok."
+		return false
+	var java: Variant=Engine.get_singleton("JavaClassWrapper")
+	var runtime: Variant=Engine.get_singleton("AndroidRuntime")
+	var activity: Variant=runtime.getActivity()
+	if activity==null:
+		last_export_error="Android etkinliği yok."
+		return false
+	var uri_class: Variant=java.wrap("android.net.Uri")
+	if uri_class==null:
+		last_export_error="Android belge adresi açılamadı."
+		return false
+	var uri: Variant=uri_class.parse(path)
+	if uri==null or java.get_exception()!=null:
+		last_export_error="Android belge adresi geçersiz."
+		return false
+	var resolver: Variant=activity.getContentResolver()
+	if resolver==null:
+		last_export_error="Android belge servisi yok."
+		return false
+	return write_android_stream(java,resolver,uri,payload)
+
+func write_android_stream(java: Variant,resolver: Variant,uri: Variant,payload: String) -> bool:
 	var stream: Variant=resolver.openOutputStream(uri,"wt")
-	if stream==null or java.get_exception()!=null: return false
-	stream.write(JSON.stringify(report).to_utf8_buffer())
+	if stream==null or java.get_exception()!=null:
+		last_export_error="Android yazma akışı açılamadı."
+		return false
+	stream.write(payload.to_utf8_buffer())
 	var ok: bool=java.get_exception()==null
 	stream.flush()
-	ok=ok and java.get_exception()==null
+	ok=(java.get_exception()==null) and ok
 	stream.close()
-	return ok and java.get_exception()==null
+	ok=(java.get_exception()==null) and ok
+	if not ok:
+		last_export_error="Android yazma işlemi başarısız."
+		return false
+	var input: Variant=resolver.openInputStream(uri)
+	if input==null or java.get_exception()!=null:
+		last_export_error="Kaydedilen belge geri okunamadı."
+		return false
+	var reader_class: Variant=java.wrap("java.io.InputStreamReader")
+	var buffer_class: Variant=java.wrap("java.io.BufferedReader")
+	if reader_class==null or buffer_class==null:
+		input.close()
+		last_export_error="Android okuyucu yok."
+		return false
+	var reader: Variant=reader_class.InputStreamReader(input,"UTF-8")
+	if reader==null or java.get_exception()!=null:
+		input.close()
+		last_export_error="Android okuyucu açılamadı."
+		return false
+	var buffer: Variant=buffer_class.BufferedReader(reader)
+	if buffer==null or java.get_exception()!=null:
+		reader.close()
+		last_export_error="Android tamponlu okuyucu açılamadı."
+		return false
+	var actual: Variant=buffer.readLine()
+	ok=java.get_exception()==null and actual==payload
+	var trailing: Variant=buffer.readLine()
+	ok=(java.get_exception()==null) and trailing==null and ok
+	buffer.close()
+	ok=(java.get_exception()==null) and ok
+	if not ok: last_export_error="Android dosya içeriği doğrulanamadı."
+	return ok

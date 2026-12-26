@@ -26,6 +26,17 @@ func run() -> void:
 	check(not probe.running and probe.report["stages"].size()==1 and probe.report["stages"][0]["summary"]["p95_ms"]==16.0,"completed stage summary")
 	check(probe.report["stages"][0]["summary"]["physics_ticks_total"]==2 and probe.report["stages"][0]["summary"]["catchup_frames"]==1 and is_equal_approx(float(probe.report["stages"][0]["summary"]["mean_cpu_ms_per_physics_tick"]["mob_simulation"]),3.0),"physics catch-up reported separately from per-tick CPU cost")
 	check(probe.backup_saved and FileAccess.file_exists(Probe.OUTPUT),"single LOG backup confirmed")
+	var disk:=FileAccess.get_file_as_string(Probe.OUTPUT)
+	check(disk==JSON.stringify(probe.report),"backup exact content readback")
+	var restored:=Probe.new()
+	check(restored.recover_backup() and JSON.stringify(restored.report)==disk,"recover report after restart")
+	check(not probe.write("user://missing-probe-directory/log.log") and not probe.last_export_error.is_empty(),"failed export reports actual error")
+	check(FileAccess.get_file_as_string(Probe.OUTPUT)==disk,"failed export preserves backup")
+	var target:="user://probe-export-test.log"
+	check(probe.write(target) and FileAccess.get_file_as_string(target)==disk,"explicit export exact content")
+	check(probe.write(target) and not FileAccess.file_exists(target+".tmp"),"atomic replacement and temp cleanup")
+	DirAccess.remove_absolute(target)
+	check(probe.next_public_name().begins_with("TAMU-performance-") and probe.next_public_name().ends_with(".log"),"unique downloadable log name")
 	var shadow_mode: int=game.sun.directional_shadow_mode
 	probe.start(game,0.0,65.0,true)
 	check(probe.active_modes.size()==3 and probe.mode=="live_baseline" and probe.sample_usec==65000000,"65 second live test configuration")

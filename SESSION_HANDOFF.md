@@ -1,5 +1,10 @@
 # Session handoff
 
+## 2026-12-26 — performans LOG kaydı onarımı
+
+Kullanıcı Android'de sürekli cache/yedek mesajı ve başarısız LOG dışa aktarımı bildirdi. Doğrudan sabit Downloads yolu ve otomatik FileDialog yerine Android 10+ MediaStore Downloads, benzersiz dosya adı, pending kayıt, yazma sonrası URI üzerinden içerik doğrulama ve publish; hata durumunda yalnız kendi oluşturduğu pending kayıt silinir. Açık kullanıcı eylemiyle native SAF fallback, cache yolu başarı sayılmaz. Dahili user:// raporu geçici dosya + geri okuma + rename ile korunur; yeniden başlatmada geri yüklenebilir. Ölçüm sırasında ek disk I/O yok. Regresyon testi içerik, yeniden açma, yazma hatası ve önceki raporun korunmasını kontrol eder. Android JNI/MediaStore gerçek cihaz testi gerekli; CI masaüstü testi bunu kanıtlamaz. Görsel ve simülasyon kalitesi değişmedi. Beyin tam DirectSync snapshot doğrulanmadığından yazılmadı.
+
+
 ## 2026-12-26 — açılış yükleme ekranı ve isteğe bağlı test düşmanı
 
 Kullanıcı Blazium gri ekranından sonra APK üzerinden denemek, açılışta gerçek hazırlık aşamalarını görmek ve eski başlangıç saldırganını yalnız Ayarlar üzerinden yeniden doğurmak istedi. V4 `core:legacy_enemy` otomatik oluşturulmaz; önceki V4 kaydındaki bu test aktörü açılışta geri getirilmez. Ayarlar düğmesi mevcut mobil runtime içinde tek, yakın, ulaşılabilir ve kuru hücrede aktör oluşturur; ölüm/yeniden çağırma oturumluk, XP ve kalıcı kayıt etkisi yok. V3 fixture ve doğal ekosistem değişmez. Hafif boot sahnesi önce yükleme UI'sini çizer, ardından gerçek ana sahne, terrain mesh ve ağaç hazırlığı tamamlanana kadar simülasyonu duraklatır; aşama logları ve gecikme uyarısı vardır. Native motor çökmesi UI ile garanti edilemez. Yeni startup grafik testi gerçek görüntü ve doğma/ölme/tekrar doğma kontrolü üretir. APK, CI, açılan görsel ve fiziksel cihaz doğrulaması ayrı; Beyin DirectSync snapshot doğrulanmadı, mükerrer görev açılmadı.
