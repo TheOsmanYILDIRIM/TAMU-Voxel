@@ -224,6 +224,66 @@ func hostile_query_parity() -> void:
 	for group: Dictionary in [hunters,enemies,prey]:
 		for member: Dictionary in group.values(): member["body"].queue_free()
 
+# Independent original query traversal (ordered, exact positions and health).
+func reference_nearby(index: R,at: Vector3,radius: float,category: String) -> Array[String]:
+	var result: Array[String]=[]
+	var lo:=index.spatial_key(at-Vector3.ONE*(radius+0.8))
+	var hi:=index.spatial_key(at+Vector3.ONE*(radius+0.8))
+	for z: int in range(lo.y,hi.y+1):
+		for x: int in range(lo.x,hi.x+1):
+			for id: String in index.buckets.get(Vector2i(x,z),[]):
+				var a: Dictionary=index.records[id]
+				if index.profiles[id]["category"]!=category or float(a.get("health",0.0))<=0.0: continue
+				var body: Node3D=a["body"]
+				if is_instance_valid(body) and index.distance_sq(at,body.position)<=radius*radius: result.append(id)
+	return result
+
+func spatial_query_parity() -> void:
+	var index:=R.new()
+	var prey: Dictionary={}
+	var hunters: Dictionary={}
+	for i: int in range(128):
+		var p:=Vector3(float(i%16)*1.3-10.0,0,float(i/16)*1.2-4.0)
+		var group:=hunters if i%5==0 else prey
+		group[str(i)]=actor(p,C.S.nav_at(p))
+	index.register_source(prey,"herbivore","prey")
+	index.register_source(hunters,"hunter","hunter")
+	index.begin_step(DT,Vector3.ZERO)
+	var parity:=true
+	for pass_id: int in range(3):
+		if pass_id==1:
+			prey["1"]["body"].position+=Vector3(0.2,0,0.2)
+			prey["2"]["health"]=0.0
+		if pass_id==2:
+			prey["1"]["body"].position=Vector3(17,0,8)
+			index.begin_step(DT,Vector3.ZERO)
+		for x: int in range(-12,13,2):
+			for radius: float in [0.0,2.0,6.0,12.0]:
+				for category: String in ["prey","hunter"]:
+					var p:=Vector3(float(x),0,1.0)
+					parity=parity and index.nearby_ids(p,radius,category)==reference_nearby(index,p,radius,category)
+	check(parity,"ordered spatial query parity across same-tick movement, death and next-tick bucket change")
+	check(index.spatial_query_cache_hits>0 and index.spatial_query_candidates.size()<=R.SPATIAL_QUERY_CACHE_LIMIT,"bounded spatial membership reuse")
+	index.begin_step(DT,Vector3.ZERO)
+	check(index.spatial_query_candidates.is_empty(),"spatial query cache invalidated at index refresh")
+	var samples: Array[Dictionary]=[]
+	for phase: String in ["reference","candidate","candidate","reference"]:
+		var began:=Time.get_ticks_usec()
+		var count:=0
+		for step: int in range(60):
+			index.spatial_query_candidates.clear()
+			for query: int in range(24):
+				var p:=Vector3(float(query%4)*0.2,0,float(query%3)*0.2)
+				var category:="hunter" if query%3==0 else "prey"
+				var found:=index.nearby_ids(p,8.0,category) if phase=="candidate" else reference_nearby(index,p,8.0,category)
+				count+=found.size()
+		samples.append({"phase":phase,"usec":Time.get_ticks_usec()-began,"matches":count})
+	for sample: Dictionary in samples:
+		check(sample["matches"]==samples[0]["matches"],"spatial benchmark result count parity")
+	print("MOB_SPATIAL_QUERY_AB ",JSON.stringify(samples))
+	for group: Dictionary in [prey,hunters]:
+		for member: Dictionary in group.values(): member["body"].queue_free()
+
 func incremental_index_parity() -> void:
 	var index:=R.new()
 	index.windowed=true
@@ -281,6 +341,7 @@ func incremental_index_parity() -> void:
 func run() -> void:
 	incremental_index_parity()
 	hostile_query_parity()
+	spatial_query_parity()
 	check(C.deer_escape_speed("adult",1.0)>C.C05_RUN and C.deer_escape_speed("adult",0.0)>C.C05_RUN and C.deer_escape_speed("juvenile",1.0)<C.C05_RUN and C.deer_escape_speed("old",1.0)<C.C05_RUN,"healthy and tired adult deer outrun predator; calf and elder remain vulnerable")
 	check(C.KABUK_DEFENSE>C.HUNT_REACH,"armored adult can counter a predator within bite range")
 	exercise_flight_and_defense()

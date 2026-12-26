@@ -39,6 +39,10 @@ var buckets: Dictionary = {}
 var hostile_buckets: Dictionary = {}
 var hostile_query_candidates: Dictionary = {}
 var hostile_query_cache_hits := 0
+# Cache only ordered bucket membership, never health, positions or query results.
+var spatial_query_candidates: Dictionary={}
+var spatial_query_cache_hits:=0
+const SPATIAL_QUERY_CACHE_LIMIT:=64
 var object_buckets: Dictionary = {}
 var actor_cell_buckets: Dictionary = {}
 # Stable source order is part of the old query contract. Only changed bucket
@@ -227,6 +231,7 @@ func interval(id: String) -> float:
 # and metadata are sampled at the same tick boundary as the previous index.
 func refresh_dynamic_index() -> void:
 	hostile_query_candidates.clear()
+	spatial_query_candidates.clear()
 	if records.size()!=indexed_order.size():
 		rebuild_dynamic_index(); return
 	var cursor_index:=0
@@ -278,6 +283,7 @@ func update_index_bucket(table: Dictionary,keys: Dictionary,id: String,next: Var
 
 func rebuild_dynamic_index() -> void:
 	hostile_query_candidates.clear()
+	spatial_query_candidates.clear()
 	# Membership changes also invalidate the static index even when the count
 	# is unchanged (e.g. one birth and one death in the same tick).
 	object_revision=-1
@@ -408,14 +414,27 @@ func nearby_hostile(at: Vector3,radius: float) -> bool:
 
 func nearby_ids(at: Vector3,radius: float,category: String) -> Array[String]:
 	var result: Array[String]=[]
+	if buckets.is_empty(): return result
 	var lo := spatial_key(at-Vector3.ONE*(radius+0.8)); var hi := spatial_key(at+Vector3.ONE*(radius+0.8))
-	for z: int in range(lo.y,hi.y+1):
-		for x: int in range(lo.x,hi.x+1):
-			for id: String in buckets.get(Vector2i(x,z),[]):
-				var a: Dictionary=records[id]
-				if profiles[id]["category"]!=category or float(a.get("health",0.0))<=0.0: continue
-				var body: Node3D=a["body"]
-				if is_instance_valid(body) and distance_sq(at,body.position)<=radius*radius: result.append(id)
+	var key:=Vector4i(lo.x,lo.y,hi.x,hi.y)
+	var candidates: Array
+	if spatial_query_candidates.has(key):
+		candidates=spatial_query_candidates[key]
+		spatial_query_cache_hits+=1
+	else:
+		candidates=[]
+		for z: int in range(lo.y,hi.y+1):
+			for x: int in range(lo.x,hi.x+1):
+				var cell:=Vector2i(x,z)
+				if buckets.has(cell): candidates.append_array(buckets[cell])
+		if spatial_query_candidates.size()<SPATIAL_QUERY_CACHE_LIMIT:
+			spatial_query_candidates[key]=candidates
+	var r2:=radius*radius
+	for id: String in candidates:
+		var a: Dictionary=records[id]
+		if profiles[id]["category"]!=category or float(a.get("health",0.0))<=0.0: continue
+		var body: Node3D=a["body"]
+		if is_instance_valid(body) and distance_sq(at,body.position)<=r2: result.append(id)
 	return result
 
 # Static resources are indexed only on world mutation, dynamic actors once

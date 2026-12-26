@@ -1,5 +1,12 @@
 # Session handoff
 
+## 2026-12-26 — discard-only grass result / spatial AI queries
+
+9718e7a fast 51983197207 başarı, artifact 17925449228 8 görüntü açıldı; belirgin çimen görünümü farkı yok. 14m baseline 14.21/14.30, discard 14.24/14.27 FPS; 24m baseline 12.02/12.00, discard 12.00/11.76. Ölçülebilir kazanç yok; ikinci aday da reddedildi, üretim shader aynen durur. Tam regresyon son kontrolde sürüyor. Android FPS doğrulanmadı.
+
+Sıradaki AI: nearby_ids aynı tick içindeki sıralı spatial bucket aday üyeliğini en fazla 64 rectangle için cache eder; category, HP, geçerli node ve exact güncel position her çağrıda tekrar okunur. Index refresh/rebuild invalidation, provider sırası, radius/AI cadence/attack/pose değişmez. 128 actor bağımsız eski traversal parity, aynı tick move/death ve sonraki index move, cache sınırı, 4x1440 query timing fixture eklendi. Gerçek oyun CI ve cihaz sonucu açık.
+
+
 ## 2026-12-26 — grass crop rejection / discard-only A/B
 
 ca33524 fast 51981748901 ve full 51981748907 başarılı. Artifact 17925576350 sekiz kare açıldı; görüntü farkı düşük ve baseline-end drift ile benzer. 8538 plant, tüm 15 rect=(0,0,1,1), güvenli alan tasarrufu sıfır. 14m baseline 15.87/15.94, crop 15.86/15.93; 24m baseline 13.15/13.10, crop 12.26/13.16 FPS. Aday reddedildi; üretim değişmedi. İkinci yöntem test-only shader ALPHA ve ALPHA_SCISSOR_THRESHOLD çıktılarını kaldırıp aynı 0.45 discard, atlas, vertex, palette, ışığı korur. Compatibility opaque pipeline kazanımı olası, görsel/depth/blend farkı varsa reddedilecek. Aynı 8 A/B kare, aynı benchmark; curved pool ve üretim shader'ı değiştirilmedi. Telefon FPS bilinmiyor.
