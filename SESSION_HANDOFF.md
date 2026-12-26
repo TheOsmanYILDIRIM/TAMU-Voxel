@@ -1,5 +1,10 @@
 # Session handoff
 
+## 2026-12-26 — ağaç batch artımlı güncelleme (P0, doğrulama açık)
+
+Kullanıcı FPS drop ve sabit render maliyeti tavsiyelerinin uygulanmasını istedi. İlk üretim adımı: aynı ışık yönünde sıfır buffer yazımı; ışık değiştiğinde yalnız değişen gölge transformları, texture layer ve renk verisi tekrar yazılmaz; gölge origin/scale cache; canopy occlusion yalnız dirty group; publish/harvest'te değişmeyen MultiMesh gruplarını koru. Mevcut güneş açısı, renk, shadow atlas, doku/mesh, görünürlük ve gameplay korunur; açı kuantalama yok. Gerçek Godot visual fixture unchanged/rebuild write sayacı, texture-layer korunumu ve eski formüle transform paritesi ekler. Canlı LOG resident transform/custom/group sayaçları ekler. P1 native directional atlas cache, GPU shadow basis, P2 noise lattice ve P3 provider scheduler henüz kabul edilmiş üretim değişikliği değil; ayrı ölçüm/görsel kapısı gerekli. Beyin DirectSync tam snapshot doğrulanmadı; mükerrer kayıt açılmadı.
+
+
 ## 2026-12-26 — performans LOG kaydı onarımı
 
 Kullanıcı Android'de sürekli cache/yedek mesajı ve başarısız LOG dışa aktarımı bildirdi. Doğrudan sabit Downloads yolu ve otomatik FileDialog yerine Android 10+ MediaStore Downloads, benzersiz dosya adı, pending kayıt, yazma sonrası URI üzerinden içerik doğrulama ve publish; hata durumunda yalnız kendi oluşturduğu pending kayıt silinir. Açık kullanıcı eylemiyle native SAF fallback, cache yolu başarı sayılmaz. Dahili user:// raporu geçici dosya + geri okuma + rename ile korunur; yeniden başlatmada geri yüklenebilir. Ölçüm sırasında ek disk I/O yok. Regresyon testi içerik, yeniden açma, yazma hatası ve önceki raporun korunmasını kontrol eder. Android JNI/MediaStore gerçek cihaz testi gerekli; CI masaüstü testi bunu kanıtlamaz. Görsel ve simülasyon kalitesi değişmedi. Beyin tam DirectSync snapshot doğrulanmadığından yazılmadı.

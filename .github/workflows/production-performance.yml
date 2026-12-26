@@ -11,6 +11,9 @@ on:
       - 'voxel3d/vegetation.gdshader'
       - 'voxel3d/game.gd'
       - 'voxel3d/mob_runtime.gd'
+      - 'voxel3d/world.gd'
+      - 'voxel3d/voxel_trees.gd'
+      - 'voxel3d/terrain.gdshader'
       - 'voxel3d/tests/bake_tree_source.gd'
   workflow_dispatch:
 permissions:

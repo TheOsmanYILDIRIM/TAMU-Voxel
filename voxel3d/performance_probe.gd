@@ -114,12 +114,15 @@ func snapshot(game: Node3D,elapsed_ms: float) -> void:
 	var bands := [0,0,0]
 	var index_rebuilds:=0; var index_edits:=0
 	var nav_last := 0; var nav_index := 0; var page_count := 0
+	var tree_transform_writes:=0; var tree_custom_writes:=0; var tree_group_creates:=0; var tree_group_syncs:=0
 	var native_stats: Array=[]
 	for target: Variant in pages(game):
 		page_count+=1
 		if is_instance_valid(target.terrain) and target.terrain.has_method("get_statistics"):
 			native_stats.append({"page":str(target.sector),"stats":target.terrain.call("get_statistics")})
 		trees+=int(target.tree_impostor_total); batches+=target.tree_batches.size()
+		tree_transform_writes+=int(target.tree_batch_transform_writes); tree_custom_writes+=int(target.tree_batch_custom_writes)
+		tree_group_creates+=int(target.tree_batch_group_creates); tree_group_syncs+=int(target.tree_batch_group_syncs)
 		if is_instance_valid(target.vegetation): plants+=int(target.vegetation.plant_count)
 		jobs+=target.nav_jobs.size(); pending+=target.nav_pending.size()
 		nav_last=maxi(nav_last,int(target.nav_last_usec)); nav_index=maxi(nav_index,int(target.nav_index_build_usec))
@@ -132,7 +135,7 @@ func snapshot(game: Node3D,elapsed_ms: float) -> void:
 				var body: Variant=actor.get("body")
 				if is_instance_valid(body) and float(actor.get("health",0.0))>0.0:
 					bands[runtime.simulation_band(body.position)]+=1
-	snapshots.append({"elapsed_ms":elapsed_ms,"process_ms":Performance.get_monitor(Performance.TIME_PROCESS)*1000.0,"physics_ms":Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)*1000.0,"draw_calls":monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),"primitives":monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),"objects":monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),"static_bytes":Performance.get_monitor(Performance.MEMORY_STATIC),"video_bytes":monitor(Performance.RENDER_VIDEO_MEM_USED),"texture_bytes":monitor(Performance.RENDER_TEXTURE_MEM_USED),"pages":page_count,"trees":trees,"tree_batches":batches,"plants":plants,"actors":actors,"live_simulation_bands":bands,"dynamic_index_rebuilds_resident":index_rebuilds,"dynamic_bucket_edits_resident":index_edits,"simulated_pages":game.window_simulated_pages,"nav_jobs":jobs,"nav_pending":pending,"nav_last_us":nav_last,"nav_index_us":nav_index,"ai_last_tick_us":ai_usec,"pose_last_frame_us":pose_usec,"paths_this_tick":game.window_paths,"decisions_this_tick":game.window_decisions,"poses_this_frame":game.window_poses,"stream_peak_us":game.stream_peak_pump_usec,"stream_cache_hits":game.stream_cache_hits,"stream_cache_misses":game.stream_cache_misses,"warm_pages":game.stream_warm_pages.size(),"stream_cache_evictions":game.stream_cache_evictions,"native_terrain":native_stats,"movement_m":game.player.global_position.distance_to(initial_position),"sector":str(game.active_sector),"position":str(game.player.global_position)})
+	snapshots.append({"elapsed_ms":elapsed_ms,"process_ms":Performance.get_monitor(Performance.TIME_PROCESS)*1000.0,"physics_ms":Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)*1000.0,"draw_calls":monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),"primitives":monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),"objects":monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),"static_bytes":Performance.get_monitor(Performance.MEMORY_STATIC),"video_bytes":monitor(Performance.RENDER_VIDEO_MEM_USED),"texture_bytes":monitor(Performance.RENDER_TEXTURE_MEM_USED),"pages":page_count,"trees":trees,"tree_batches":batches,"tree_transform_writes_resident":tree_transform_writes,"tree_custom_writes_resident":tree_custom_writes,"tree_group_creates_resident":tree_group_creates,"tree_group_syncs_resident":tree_group_syncs,"plants":plants,"actors":actors,"live_simulation_bands":bands,"dynamic_index_rebuilds_resident":index_rebuilds,"dynamic_bucket_edits_resident":index_edits,"simulated_pages":game.window_simulated_pages,"nav_jobs":jobs,"nav_pending":pending,"nav_last_us":nav_last,"nav_index_us":nav_index,"ai_last_tick_us":ai_usec,"pose_last_frame_us":pose_usec,"paths_this_tick":game.window_paths,"decisions_this_tick":game.window_decisions,"poses_this_frame":game.window_poses,"stream_peak_us":game.stream_peak_pump_usec,"stream_cache_hits":game.stream_cache_hits,"stream_cache_misses":game.stream_cache_misses,"warm_pages":game.stream_warm_pages.size(),"stream_cache_evictions":game.stream_cache_evictions,"native_terrain":native_stats,"movement_m":game.player.global_position.distance_to(initial_position),"sector":str(game.active_sector),"position":str(game.player.global_position)})
 func percentile(values: Array[float],fraction: float) -> float:
 	return values[clampi(ceili(float(values.size())*fraction)-1,0,values.size()-1)] if not values.is_empty() else 0.0
 func finish_stage() -> void:

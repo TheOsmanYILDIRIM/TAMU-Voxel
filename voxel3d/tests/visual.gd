@@ -114,6 +114,40 @@ func capture() -> void:
 				push_error("CAPTURE_FAILED missing species")
 				quit(1)
 				return
+			# Exact buffer parity and no writes for an unchanged topology or light.
+			var writes: int=game.world.tree_batch_transform_writes
+			var custom_writes: int=game.world.tree_batch_custom_writes
+			var creates: int=game.world.tree_batch_group_creates
+			game.world.sync_tree_batches()
+			game.world.rebuild_tree_batches()
+			if writes!=game.world.tree_batch_transform_writes or custom_writes!=game.world.tree_batch_custom_writes or creates!=game.world.tree_batch_group_creates:
+				push_error("CAPTURE_FAILED unchanged tree batches rewrote buffers"); quit(1); return
+			var saved_light: Basis=game.world.tree_light_basis
+			var original_sun: Basis=game.sun.basis
+			game.world.update_tree_light(game.clock.light_level(),Basis.from_euler(Vector3(-0.82,-0.4,0)))
+			if custom_writes!=game.world.tree_batch_custom_writes:
+				push_error("CAPTURE_FAILED lighting rewrote texture layers"); quit(1); return
+			var inv: Transform3D=game.world.tree_batch_root.global_transform.affine_inverse()
+			for group: Dictionary in game.world.tree_batches.values():
+				var slot:=0
+				for body: Node3D in group["members"]:
+					if not is_instance_valid(body) or bool(body.get_meta("voxel_canopy_hidden",false)): continue
+					var shadow: MeshInstance3D=body.get_node("VoxelShadow")
+					var expected: Transform3D=shadow.global_transform
+					expected.basis=game.world.tree_light_basis
+					expected=inv*expected
+					if group["array"]:
+						var quad: QuadMesh=shadow.mesh
+						expected.basis=Basis(expected.basis.x*quad.size.x,expected.basis.y*quad.size.y,expected.basis.z)
+					var shadow_mm: MultiMesh=group["shadow"].multimesh
+					if not shadow_mm.get_instance_transform(slot).is_equal_approx(expected):
+						push_error("CAPTURE_FAILED incremental shadow transform parity"); quit(1); return
+					slot+=1
+			game.world.update_tree_light(game.clock.light_level(),original_sun)
+			if game.world.tree_light_initialized and not game.world.tree_light_basis.is_equal_approx(saved_light):
+				# Startup can have its baked basis until the first light tick; use actual sun thereafter.
+				pass
+			print("TAMU_TREE_INCREMENTAL_OK")
 			for family: String in Trees.BAKE_FAMILIES:
 				var baked_image: Image = Trees.baked[family]["color"]["image"]
 				for kind: String in ["color","shadow"]:

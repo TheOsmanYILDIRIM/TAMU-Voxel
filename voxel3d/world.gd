@@ -106,6 +106,11 @@ var water: MeshInstance3D
 var grass_material: ShaderMaterial
 var tree_batch_root: Node3D
 var tree_batches: Dictionary = {}
+var tree_batch_membership: Dictionary = {}
+var tree_batch_transform_writes := 0
+var tree_batch_custom_writes := 0
+var tree_batch_group_creates := 0
+var tree_batch_group_syncs := 0
 var tree_impostor_count := 0
 var tree_impostor_total := 0
 var tree_light_basis := Basis.IDENTITY
@@ -1089,7 +1094,7 @@ func update_roofs(p: Vector2i) -> void:
 ## Only hide a canopy intersecting the camera-to-character sight line.
 ## The trunk, interaction collision and world state stay intact.
 func update_tree_visibility(camera_pos: Vector3, actor_pos: Vector3) -> void:
-	var changed := false
+	var dirty: Dictionary = {}
 	var focus := actor_pos+Vector3(0,0.8,0)
 	for value: Variant in tree_canopies.values():
 		var canopy := value as MeshInstance3D
@@ -1101,8 +1106,9 @@ func update_tree_visibility(camera_pos: Vector3, actor_pos: Vector3) -> void:
 			if canopy.global_position.distance_squared_to(focus) <= 25.0:
 				hidden = canopy.get_aabb().grow(0.25).intersects_segment(canopy.to_local(focus),canopy.to_local(camera_pos)) != null
 			if bool(body.get_meta("voxel_canopy_hidden",false)) != hidden:
-				changed = true
 				VoxelTrees.set_occluded(body,hidden)
+				var key: String=tree_batch_membership.get(body.get_instance_id(),"")
+				if not key.is_empty(): dirty[key]=true
 			continue
 		var offset := canopy.global_position-focus
 		if offset.length_squared()>25.0:
@@ -1114,8 +1120,8 @@ func update_tree_visibility(camera_pos: Vector3, actor_pos: Vector3) -> void:
 		# Test the actual canopy bounds, expanded for the projected radius of the Core.
 		var bounds := canopy.get_aabb().grow(0.25)
 		canopy.visible = bounds.intersects_segment(canopy.to_local(focus),canopy.to_local(camera_pos)) == null
-	if changed:
-		sync_tree_batches()
+	if not dirty.is_empty():
+		sync_tree_batches(false,dirty)
 
 func refresh_tree_impostors() -> void:
 	for value: Variant in objects.values():
@@ -1128,29 +1134,37 @@ func refresh_tree_impostors() -> void:
 # Only baked static trees are grouped; interaction bodies and approved voxel source
 # geometry are unchanged. Separate regions keep the culling bounds small.
 func rebuild_tree_batches() -> void:
-	if is_instance_valid(tree_batch_root):
-		tree_batch_root.free()
-	tree_batch_root = Node3D.new()
-	tree_batch_root.name = "TreeImpostorBatches"
-	add_child(tree_batch_root)
-	tree_batches.clear()
+	if not is_instance_valid(tree_batch_root):
+		tree_batch_root = Node3D.new()
+		tree_batch_root.name = "TreeImpostorBatches"
+		add_child(tree_batch_root)
+	var old := tree_batches
+	tree_batches = {}
+	tree_batch_membership.clear()
 	tree_impostor_total = 0
 	for value: Variant in objects.values():
 		var body := value as Node3D
 		if not is_instance_valid(body) or not body.has_node("VoxelImpostor"):
 			continue
-		var card := body.get_node("VoxelImpostor") as MeshInstance3D
-		var shadow := body.get_node("VoxelShadow") as MeshInstance3D
 		var sector := Vector2i(floori(body.position.x/TREE_BATCH_METRES),floori(body.position.z/TREE_BATCH_METRES))
 		var family:=str(body.get_meta("voxel_tree_v2"))
 		var key:=VoxelTrees.batch_key(family,sector)
 		if not tree_batches.has(key):
 			tree_batches[key]={"members":[],"color_mesh":VoxelTrees.batch_mesh(family,"color"),"shadow_mesh":VoxelTrees.batch_mesh(family,"shadow"),"array":VoxelTrees.has_array_pair(family)}
 		tree_batches[key]["members"].append(body)
+		tree_batch_membership[body.get_instance_id()]=key
 		tree_impostor_total += 1
-		body.set_meta("voxel_batched",true)
-		VoxelTrees.set_occluded(body,bool(body.get_meta("voxel_canopy_hidden",false)))
-	for group: Dictionary in tree_batches.values():
+		if not bool(body.get_meta("voxel_batched",false)):
+			body.set_meta("voxel_batched",true)
+			VoxelTrees.set_occluded(body,bool(body.get_meta("voxel_canopy_hidden",false)))
+	var dirty: Dictionary={}
+	for key: String in tree_batches.keys():
+		var group: Dictionary=tree_batches[key]
+		var previous: Dictionary=old.get(key,{})
+		if not previous.is_empty() and previous["members"]==group["members"] and previous["color_mesh"]==group["color_mesh"] and previous["shadow_mesh"]==group["shadow_mesh"] and previous["array"]==group["array"]:
+			tree_batches[key]=previous
+			old.erase(key)
+			continue
 		for kind: String in ["color","shadow"]:
 			var node := MultiMeshInstance3D.new()
 			var mm := MultiMesh.new()
@@ -1163,48 +1177,110 @@ func rebuild_tree_batches() -> void:
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if kind=="color" else GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 			tree_batch_root.add_child(node)
 			group[kind] = node
-	sync_tree_batches()
+			group[kind+"_transforms"]=[]
+			group[kind+"_layers"]=[]
+		group["shadow_sizes"]=[]
+		group["active_count"]=0
+		dirty[key]=true
+		tree_batch_group_creates+=1
+	# Never destroy/reallocate groups unaffected by publish or a harvested tree.
+	for group: Dictionary in old.values():
+		for kind: String in ["color","shadow"]:
+			var node: MultiMeshInstance3D=group[kind]
+			if is_instance_valid(node): node.free()
+	if not dirty.is_empty(): sync_tree_batches(false,dirty)
+	else: refresh_tree_batch_count()
 
-func sync_tree_batches(shadow_only: bool = false) -> void:
-	if not is_instance_valid(tree_batch_root):
-		return
+func refresh_tree_batch_count() -> void:
+	var total:=0
+	for group: Dictionary in tree_batches.values(): total+=int(group["active_count"])
+	tree_impostor_count=total
+
+# Compare against the last requested values, not a GPU readback. Hidden slots
+# keep their bytes, so a reappearing tree need not upload unchanged data.
+func write_tree_batch_slot(group: Dictionary,kind: String,slot: int,tr: Transform3D,layer: Color) -> void:
+	var node: MultiMeshInstance3D=group[kind]
+	var transforms: Array=group[kind+"_transforms"]
+	if slot>=transforms.size():
+		transforms.append(tr)
+		node.multimesh.set_instance_transform(slot,tr)
+		tree_batch_transform_writes+=1
+	elif transforms[slot]!=tr:
+		transforms[slot]=tr
+		node.multimesh.set_instance_transform(slot,tr)
+		tree_batch_transform_writes+=1
+	if not bool(group["array"]): return
+	var layers: Array=group[kind+"_layers"]
+	if slot>=layers.size():
+		layers.append(layer)
+		node.multimesh.set_instance_custom_data(slot,layer)
+		tree_batch_custom_writes+=1
+	elif layers[slot]!=layer:
+		layers[slot]=layer
+		node.multimesh.set_instance_custom_data(slot,layer)
+		tree_batch_custom_writes+=1
+
+func sync_tree_batches(shadow_only: bool = false,dirty: Dictionary = {}) -> void:
+	if not is_instance_valid(tree_batch_root): return
 	var inverse := tree_batch_root.global_transform.affine_inverse()
-	var total := 0
-	for group: Dictionary in tree_batches.values():
-		var color_node := group["color"] as MultiMeshInstance3D
-		var shadow_node := group["shadow"] as MultiMeshInstance3D
-		var count := 0
+	var local_light:=inverse.basis*tree_light_basis
+	# Lighting never changes membership or the texture layer. The packed
+	# origins/scales were collected at the last topology/occlusion update.
+	for key: String in tree_batches:
+		if not dirty.is_empty() and not dirty.has(key): continue
+		var group: Dictionary=tree_batches[key]
+		var shadow_node: MultiMeshInstance3D=group["shadow"]
+		if shadow_only:
+			var transforms: Array=group["shadow_transforms"]
+			var sizes: Array=group["shadow_sizes"]
+			for slot: int in range(int(group["active_count"])):
+				var tr: Transform3D=transforms[slot]
+				var size: Vector2=sizes[slot]
+				tr.basis=Basis(local_light.x*size.x,local_light.y*size.y,local_light.z)
+				if transforms[slot]!=tr:
+					transforms[slot]=tr
+					shadow_node.multimesh.set_instance_transform(slot,tr)
+					tree_batch_transform_writes+=1
+			continue
+		tree_batch_group_syncs+=1
+		var color_node: MultiMeshInstance3D=group["color"]
+		var count:=0
+		var sizes: Array=group["shadow_sizes"]
+		sizes.clear()
+		var array: bool=group["array"]
 		for body: Node3D in group["members"]:
-			if not is_instance_valid(body) or bool(body.get_meta("voxel_canopy_hidden",false)):
-				continue
+			if not is_instance_valid(body) or bool(body.get_meta("voxel_canopy_hidden",false)): continue
 			var shadow := body.get_node("VoxelShadow") as MeshInstance3D
-			var shadow_transform := shadow.global_transform
-			if tree_light_initialized:
-				shadow_transform.basis = tree_light_basis
-			var family:=str(body.get_meta("voxel_tree_v2"))
-			var tr:=inverse*shadow_transform
-			if group["array"]:
-				var quad: QuadMesh=shadow.mesh
-				tr.basis=Basis(tr.basis.x*quad.size.x,tr.basis.y*quad.size.y,tr.basis.z)
-				shadow_node.multimesh.set_instance_custom_data(count,Color(float(VoxelTrees.baked[family]["shadow"]["array_layer"])/255.0,0.0,0.0,1.0))
-			shadow_node.multimesh.set_instance_transform(count,tr)
-			if not shadow_only:
-				var card := body.get_node("VoxelImpostor") as MeshInstance3D
-				tr=inverse*card.global_transform
-				if group["array"]:
-					var quad: QuadMesh=card.mesh
-					tr.basis=Basis(tr.basis.x*quad.size.x,tr.basis.y*quad.size.y,tr.basis.z)
-					color_node.multimesh.set_instance_custom_data(count,Color(float(VoxelTrees.baked[family]["color"]["array_layer"])/255.0,0.0,0.0,1.0))
-				color_node.multimesh.set_instance_transform(count,tr)
-			count += 1
-		shadow_node.multimesh.visible_instance_count = count
-		if not shadow_only:
-			color_node.multimesh.visible_instance_count = count
-		total += count
-	tree_impostor_count = total
+			var card := body.get_node("VoxelImpostor") as MeshInstance3D
+			var shadow_transform:=shadow.global_transform
+			if tree_light_initialized: shadow_transform.basis=tree_light_basis
+			var shadow_tr:=inverse*shadow_transform
+			var color_tr:=inverse*card.global_transform
+			var shadow_size:=Vector2.ONE
+			var shadow_layer:=Color(0,0,0,1)
+			var color_layer:=Color(0,0,0,1)
+			if array:
+				var shadow_quad: QuadMesh=shadow.mesh
+				var color_quad: QuadMesh=card.mesh
+				shadow_size=shadow_quad.size
+				shadow_tr.basis=Basis(shadow_tr.basis.x*shadow_size.x,shadow_tr.basis.y*shadow_size.y,shadow_tr.basis.z)
+				color_tr.basis=Basis(color_tr.basis.x*color_quad.size.x,color_tr.basis.y*color_quad.size.y,color_tr.basis.z)
+				var family:=str(body.get_meta("voxel_tree_v2"))
+				shadow_layer.r=float(VoxelTrees.baked[family]["shadow"]["array_layer"])/255.0
+				color_layer.r=float(VoxelTrees.baked[family]["color"]["array_layer"])/255.0
+			sizes.append(shadow_size)
+			write_tree_batch_slot(group,"shadow",count,shadow_tr,shadow_layer)
+			write_tree_batch_slot(group,"color",count,color_tr,color_layer)
+			count+=1
+		if shadow_node.multimesh.visible_instance_count!=count: shadow_node.multimesh.visible_instance_count=count
+		if color_node.multimesh.visible_instance_count!=count: color_node.multimesh.visible_instance_count=count
+		group["active_count"]=count
+	if not shadow_only: refresh_tree_batch_count()
 
 func update_tree_light(daylight: float, sun_basis: Basis) -> void:
 	VoxelTrees.set_lighting(daylight)
-	tree_light_basis = Basis.looking_at(-sun_basis.z,Vector3.UP)
-	tree_light_initialized = true
+	var next_basis:=Basis.looking_at(-sun_basis.z,Vector3.UP)
+	if tree_light_initialized and tree_light_basis==next_basis: return
+	tree_light_basis=next_basis
+	tree_light_initialized=true
 	sync_tree_batches(true)
