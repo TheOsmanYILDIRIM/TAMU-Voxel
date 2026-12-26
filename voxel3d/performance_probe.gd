@@ -3,6 +3,8 @@ extends RefCounted
 const MODES := ["baseline","no_shadows","no_trees","no_vegetation","simple_terrain","no_nav_dispatch","no_mob_sim","no_mob_poses","no_stream_pump","baseline_end","walking_baseline"]
 const PLAY_MODES := ["live_baseline","live_single_shadow","live_baseline_end"]
 const NOISE_MODES := ["live_baseline","live_terrain_noise","live_baseline_end"]
+const WOOD_MODES := ["live_baseline","live_wood_impostor","live_baseline_end"]
+const Trees = preload("res://voxel3d/voxel_trees.gd")
 const OUTPUT := "user://TAMU-performance.log"
 const FILE_NAME := "TAMU-performance.log"
 var running := false
@@ -21,6 +23,8 @@ var saved_materials: Array = []
 var saved_shadow := true
 var saved_shadow_mode:=1
 var stage_noise_enabled:=false
+var stage_wood_enabled:=false
+var stage_wood_samples:=0
 var active_modes: Array=[]
 var live_play:=false
 var stage_motion:=0.0
@@ -71,6 +75,7 @@ func restore(game: Node3D) -> void:
 	game.sun.shadow_enabled=saved_shadow
 	game.sun.directional_shadow_mode=saved_shadow_mode
 	game.set_terrain_noise_trial(false)
+	game.set_tree_wood_trial(false)
 func set_mode(game: Node3D,name: String) -> void:
 	restore(game)
 	mode=name
@@ -78,6 +83,9 @@ func set_mode(game: Node3D,name: String) -> void:
 	if mode=="live_single_shadow": game.sun.directional_shadow_mode=DirectionalLight3D.SHADOW_ORTHOGONAL
 	stage_noise_enabled=false
 	if mode=="live_terrain_noise": stage_noise_enabled=game.set_terrain_noise_trial(true)
+	stage_wood_enabled=false
+	stage_wood_samples=0
+	if mode=="live_wood_impostor": stage_wood_enabled=game.set_tree_wood_trial(true)
 	for target: Variant in pages(game):
 		if mode=="no_trees":
 			hide_node(target.tree_batch_root)
@@ -100,14 +108,18 @@ func start(game: Node3D,warm: float=2.5,duration: float=8.0,live: bool=false,exp
 	saved_shadow=game.sun.shadow_enabled
 	saved_shadow_mode=game.sun.directional_shadow_mode
 	live_play=live
-	active_modes=(NOISE_MODES.duplicate() if experiment=="noise" else PLAY_MODES.duplicate()) if live else MODES.duplicate()
+	active_modes=PLAY_MODES.duplicate() if live else MODES.duplicate()
+	if live and experiment=="noise": active_modes=NOISE_MODES.duplicate()
+	if live and experiment=="wood": active_modes=WOOD_MODES.duplicate()
 	initial_position=game.player.global_position
 	warm_usec=int(warm*1000000.0); sample_usec=int(duration*1000000.0)
 	stages.clear(); index=0; running=true; download_path=""; backup_saved=false
 	last_export_error=""; public_name=""
 	report={"schema":1,"device":OS.get_model_name(),"os":OS.get_name(),"os_version":OS.get_version(),"cpu":OS.get_processor_name(),"gpu":RenderingServer.get_video_adapter_name(),"gpu_api":RenderingServer.get_video_adapter_api_version(),"renderer":RenderingServer.get_current_rendering_method(),"godot":Engine.get_version_info().get("string",""),"started":Time.get_datetime_string_from_system(),"window_px":str(DisplayServer.window_get_size()),"viewport_px":str(game.get_viewport().get_visible_rect().size),"fps_cap":Engine.max_fps,"vsync":int(DisplayServer.window_get_vsync_mode()),"warm_seconds":warm,"sample_seconds":duration,"tree_mode":str(game.tree_bake_ok)}
 	report["schema"]=2
-	report["profile"]=("live_noise_ab_65s" if experiment=="noise" else "live_play_65s") if live_play else "short_diagnostic"
+	report["profile"]="live_play_65s" if live_play else "short_diagnostic"
+	if live_play and experiment=="noise": report["profile"]="live_noise_ab_65s"
+	if live_play and experiment=="wood": report["profile"]="live_wood_ab_65s"
 	report["default_shadow_mode"]=saved_shadow_mode
 	set_mode(game,active_modes[0])
 func monitor(id: int) -> Variant:
@@ -115,6 +127,7 @@ func monitor(id: int) -> Variant:
 	return value if value>0.0 else null
 func snapshot(game: Node3D,elapsed_ms: float) -> void:
 	var actors := 0; var trees := 0; var batches := 0; var plants := 0
+	var occluded_trees:=0; var wood_cards:=0
 	var jobs := 0; var pending := 0; var ai_usec := 0; var pose_usec := 0
 	var bands := [0,0,0]
 	var index_rebuilds:=0; var index_edits:=0
@@ -126,6 +139,7 @@ func snapshot(game: Node3D,elapsed_ms: float) -> void:
 		if is_instance_valid(target.terrain) and target.terrain.has_method("get_statistics"):
 			native_stats.append({"page":str(target.sector),"stats":target.terrain.call("get_statistics")})
 		trees+=int(target.tree_impostor_total); batches+=target.tree_batches.size()
+		occluded_trees+=maxi(0,int(target.tree_impostor_total)-int(target.tree_impostor_count))
 		tree_transform_writes+=int(target.tree_batch_transform_writes); tree_custom_writes+=int(target.tree_batch_custom_writes)
 		tree_group_creates+=int(target.tree_batch_group_creates); tree_group_syncs+=int(target.tree_batch_group_syncs)
 		if is_instance_valid(target.vegetation): plants+=int(target.vegetation.plant_count)
@@ -140,7 +154,11 @@ func snapshot(game: Node3D,elapsed_ms: float) -> void:
 				var body: Variant=actor.get("body")
 				if is_instance_valid(body) and float(actor.get("health",0.0))>0.0:
 					bands[runtime.simulation_band(body.position)]+=1
-	snapshots.append({"elapsed_ms":elapsed_ms,"process_ms":Performance.get_monitor(Performance.TIME_PROCESS)*1000.0,"physics_ms":Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)*1000.0,"draw_calls":monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),"primitives":monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),"objects":monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),"static_bytes":Performance.get_monitor(Performance.MEMORY_STATIC),"video_bytes":monitor(Performance.RENDER_VIDEO_MEM_USED),"texture_bytes":monitor(Performance.RENDER_TEXTURE_MEM_USED),"pages":page_count,"trees":trees,"tree_batches":batches,"tree_transform_writes_resident":tree_transform_writes,"tree_custom_writes_resident":tree_custom_writes,"tree_group_creates_resident":tree_group_creates,"tree_group_syncs_resident":tree_group_syncs,"plants":plants,"actors":actors,"live_simulation_bands":bands,"dynamic_index_rebuilds_resident":index_rebuilds,"dynamic_bucket_edits_resident":index_edits,"simulated_pages":game.window_simulated_pages,"nav_jobs":jobs,"nav_pending":pending,"nav_last_us":nav_last,"nav_index_us":nav_index,"ai_last_tick_us":ai_usec,"pose_last_frame_us":pose_usec,"paths_this_tick":game.window_paths,"decisions_this_tick":game.window_decisions,"poses_this_frame":game.window_poses,"stream_peak_us":game.stream_peak_pump_usec,"stream_cache_hits":game.stream_cache_hits,"stream_cache_misses":game.stream_cache_misses,"warm_pages":game.stream_warm_pages.size(),"stream_cache_evictions":game.stream_cache_evictions,"native_terrain":native_stats,"movement_m":game.player.global_position.distance_to(initial_position),"sector":str(game.active_sector),"position":str(game.player.global_position)})
+	for ref: WeakRef in Trees.active_wood_shadows.values():
+		var node: Variant=ref.get_ref()
+		if is_instance_valid(node) and node.is_visible_in_tree(): wood_cards+=1
+	if wood_cards>0: stage_wood_samples+=1
+	snapshots.append({"wood_cards":wood_cards,"occluded_trees":occluded_trees,"wood_cache_families":Trees.wood_baked.size(),"elapsed_ms":elapsed_ms,"process_ms":Performance.get_monitor(Performance.TIME_PROCESS)*1000.0,"physics_ms":Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)*1000.0,"draw_calls":monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),"primitives":monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),"objects":monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),"static_bytes":Performance.get_monitor(Performance.MEMORY_STATIC),"video_bytes":monitor(Performance.RENDER_VIDEO_MEM_USED),"texture_bytes":monitor(Performance.RENDER_TEXTURE_MEM_USED),"pages":page_count,"trees":trees,"tree_batches":batches,"tree_transform_writes_resident":tree_transform_writes,"tree_custom_writes_resident":tree_custom_writes,"tree_group_creates_resident":tree_group_creates,"tree_group_syncs_resident":tree_group_syncs,"plants":plants,"actors":actors,"live_simulation_bands":bands,"dynamic_index_rebuilds_resident":index_rebuilds,"dynamic_bucket_edits_resident":index_edits,"simulated_pages":game.window_simulated_pages,"nav_jobs":jobs,"nav_pending":pending,"nav_last_us":nav_last,"nav_index_us":nav_index,"ai_last_tick_us":ai_usec,"pose_last_frame_us":pose_usec,"paths_this_tick":game.window_paths,"decisions_this_tick":game.window_decisions,"poses_this_frame":game.window_poses,"stream_peak_us":game.stream_peak_pump_usec,"stream_cache_hits":game.stream_cache_hits,"stream_cache_misses":game.stream_cache_misses,"warm_pages":game.stream_warm_pages.size(),"stream_cache_evictions":game.stream_cache_evictions,"native_terrain":native_stats,"movement_m":game.player.global_position.distance_to(initial_position),"sector":str(game.active_sector),"position":str(game.player.global_position)})
 func percentile(values: Array[float],fraction: float) -> float:
 	return values[clampi(ceili(float(values.size())*fraction)-1,0,values.size()-1)] if not values.is_empty() else 0.0
 func finish_stage() -> void:
@@ -182,7 +200,9 @@ func finish_stage() -> void:
 	summary["sampled_seconds"]=sum/1000.0
 	summary["complete_sample"]=sum>=sample_usec/1000.0
 	summary["noise_lattice_active"]=stage_noise_enabled
-	summary["valid_live_sample"]=live_play and sum>=sample_usec/1000.0 and stage_motion>=3.0 and stage_attacks>0 and (mode!="live_terrain_noise" or stage_noise_enabled)
+	summary["wood_impostor_active"]=stage_wood_enabled
+	summary["wood_card_snapshot_count"]=stage_wood_samples
+	summary["valid_live_sample"]=live_play and sum>=sample_usec/1000.0 and stage_motion>=3.0 and stage_attacks>0 and (mode!="live_terrain_noise" or stage_noise_enabled) and (mode!="live_wood_impostor" or (stage_wood_enabled and stage_wood_samples>0))
 	stages.append({"summary":summary,"frames":rows.duplicate(true),"snapshots":snapshots.duplicate(true)})
 	print("TAMU_PERF_STAGE ",JSON.stringify(summary))
 func tick(game: Node3D) -> void:

@@ -1,5 +1,10 @@
 # Session handoff
 
+## 2026-12-26 — gövde impostor V2 sonuç ve telefon A/B
+
+Run 51975114133 başarılı. 17922682309 artifact dört çift ve 14m crop gerçekten açıldı: 512px ince dalları iyileştiriyor, ama gerçek mesh'e göre düzleşmiş ışık/kenar farkı sürüyor. 8628→16 üçgen; tüm oyun FPS kazancı kanıtı değil. Varsayılan değiştirilmedi. Ayarlarda ayrı 3×65sn gövde impostor A/B; orta aşama packaged lazy yolunu etkinleştirir, baseline ve stop geri alır, snapshot gerçek görünür wood cards, occluded tree sayısı ve cache ailelerini kaydeder. Aday sahnede hiç kullanılmazsa test geçersiz; aynı rota ve ağacın altından geçme gerekli. Startup fixture gerçek paketlenmiş kaynağı, cache sınırını, görünürlük/mesh referans bırakma/yeniden edinme ve restore'u denetler. Fiziksel Android ve yeni CI açık. Native gölge cache sonraki iş; görsel ödün varsayılan olarak kabul edilmedi.
+
+
 ## 2026-12-26 — gövde impostor V2: yakın detay ve sınırlı cache
 
 İlk APK run 51973556770 başarı; 80 kaynak, dört ağaçta 8628→16 üçgen. 17921708199 A/B artifact'ının dört çifti ve 14 m orijinal piksel crop açıldı. 256px olgun gövdede ince dallar yumuşuyor; gölge farkları da var. İlk sürüm etkinleştirilmedi. V2 olgun color 512, genç/sapling 256, olgun shadow 256, küçük shadow 128. Packaged normal açılışta tüm gövde texture'ları yüklenmez; aday açılırsa en fazla 8 yakın zamanda kullanılmış aile artı aktif occluded aileler, gizlenince quad mesh referansı bırakılır. İlk kullanım disk yüklemesi kaynaklı spike riski hâlâ ölçülmeli. Görsel ve Android cihaz doğrulaması açık, varsayılan kapalı. Mevcut tam ağaç ve gameplay kaynakları değişmedi.

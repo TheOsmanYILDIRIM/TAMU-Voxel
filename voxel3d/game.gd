@@ -1246,9 +1246,33 @@ func toggle_live_performance_probe(experiment: String="shadow") -> void:
 	if experiment=="noise" and not World.prepare_terrain_noise_lattice():
 		message("Arazi A/B paketi bu derlemede yok.")
 		return
+	if experiment=="wood" and not VoxelTrees.wood_lazy and VoxelTrees.wood_baked.is_empty():
+		message("Gövde impostor paketi bu derlemede yok.")
+		return
 	performance_hud.visible=true
 	perf_probe.start(self,5.0,65.0,true,experiment)
-	message("3 × 65 sn: aynı rotada yürü ve savaş. "+("Orta aşama arazi noise deneyi." if experiment=="noise" else "Gölge ayarı geçici."))
+	var detail:="Gölge ayarı geçici."
+	if experiment=="noise": detail="Orta aşama arazi noise deneyi."
+	elif experiment=="wood": detail="Orta aşama gövde impostoru. Ağaçların altından geç."
+	message("3 × 65 sn: aynı rotada yürü ve savaş. "+detail)
+
+func set_tree_wood_trial(enabled: bool) -> bool:
+	if enabled and not VoxelTrees.wood_lazy and VoxelTrees.wood_baked.is_empty(): return false
+	if VoxelTrees.wood_impostor_enabled==enabled: return true
+	VoxelTrees.wood_impostor_enabled=enabled
+	var pages: Array=[world]
+	for target: World in stream_pages.values():
+		if is_instance_valid(target) and not pages.has(target): pages.append(target)
+	for target: World in stream_warm_pages.values():
+		if is_instance_valid(target) and not pages.has(target): pages.append(target)
+	for target: Variant in pages:
+		if not is_instance_valid(target): continue
+		for canopy: Variant in target.tree_canopies.values():
+			if not is_instance_valid(canopy): continue
+			var body:=canopy.get_parent() as Node3D
+			if body.has_meta("voxel_tree_v2") and bool(body.get_meta("voxel_canopy_hidden",false)):
+				VoxelTrees.set_occluded(body,true)
+	return true
 
 func set_terrain_noise_trial(enabled: bool) -> bool:
 	if enabled and not World.prepare_terrain_noise_lattice(): return false
@@ -1591,6 +1615,7 @@ func show_settings() -> void:
 	button(box,"Performans tanısı: başlat / durdur",toggle_performance_probe)
 	button(box,"65 sn canlı oyun testi: başlat / durdur",toggle_live_performance_probe)
 	button(box,"65 sn arazi noise A/B deneyi",func(): toggle_live_performance_probe("noise"))
+	button(box,"65 sn gövde impostor A/B deneyi",func(): toggle_live_performance_probe("wood"))
 	button(box,"Performans LOG dosyasını kaydet",export_performance_probe)
 	button(box,"Sesi aç / kapat",func(): AudioServer.set_bus_mute(0,not AudioServer.is_bus_mute(0)))
 
@@ -2685,6 +2710,7 @@ func advance_seam(delta: float) -> void:
 
 func _exit_tree() -> void:
 	World.terrain_noise_trial=false
+	VoxelTrees.wood_impostor_enabled=VoxelTrees.WOOD_TRIAL_DEFAULT
 	if is_instance_valid(stream_ecology_target): cancel_stream_ecology()
 	if stream_worker!=null:
 		stream_worker.wait_to_finish()

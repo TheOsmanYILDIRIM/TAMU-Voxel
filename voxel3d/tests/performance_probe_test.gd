@@ -62,6 +62,16 @@ func run() -> void:
 	probe.set_mode(game,"live_baseline_end")
 	check(game.world.grass_material.shader.resource_path.ends_with("/terrain.gdshader"),"exact original terrain shader restored")
 	probe.stop(game)
+	probe.start(game,0.0,65.0,true,"wood")
+	check(probe.active_modes==Probe.WOOD_MODES,"wood candidate isolated A/B plan")
+	probe.set_mode(game,"live_wood_impostor")
+	probe.rows.append({"frame_ms":65000.0,"cpu_us":{}})
+	probe.stage_motion=4.0; probe.stage_attacks=1
+	probe.finish_stage()
+	check(not probe.stages[0]["summary"]["valid_live_sample"],"wood sample without rendered card is invalid")
+	probe.set_mode(game,"live_baseline_end")
+	check(not game.VoxelTrees.wood_impostor_enabled,"wood baseline restored")
+	probe.stop(game)
 	game.queue_free()
 	await process_frame
 	print("PERF_PROBE_FAILURES=",failures)
