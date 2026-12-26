@@ -99,8 +99,8 @@ func facts(gen: Generator,step: float) -> Dictionary:
 func rugged(gen: Generator) -> Vector2:
 	var best:=Vector2(8,-8)
 	var max_range:=-1.0
-	for z: int in range(-12,13,4):
-		for x: int in range(-12,13,4):
+	for z: int in range(-8,9,4):
+		for x: int in range(-8,9,4):
 			if absi(x)+absi(z)<8: continue
 			var lo:=INF
 			var hi:=-INF
@@ -113,15 +113,18 @@ func rugged(gen: Generator) -> Vector2:
 				best=Vector2(x,z)
 	return best
 
-func visible_ground(scene: Node3D,cam: Camera3D) -> bool:
+func visible_ground(scene: Node3D,cam: Camera3D,diagnose: bool=false) -> bool:
 	var size:=root.get_visible_rect().size
 	for y: float in [0.08,0.3,0.5,0.7,0.92]:
 		for x: float in [0.08,0.3,0.5,0.7,0.92]:
 			var at:=Vector2(size.x*x,size.y*y)
 			var origin:=cam.project_ray_origin(at)
 			var direction:=cam.project_ray_normal(at)
-			var ray:=PhysicsRayQueryParameters3D.create(origin,origin+direction*120.0,1)
-			if scene.get_world_3d().direct_space_state.intersect_ray(ray).is_empty(): return false
+			var ray:=PhysicsRayQueryParameters3D.create(origin,origin+direction*160.0,1)
+			if scene.get_world_3d().direct_space_state.intersect_ray(ray).is_empty():
+				if diagnose:
+					print("TAMU_TERRAIN_GRID_MISSING_RAY pixel=",at," origin=",origin," direction=",direction)
+				return false
 	return true
 
 func metric(id: int) -> float:
@@ -129,9 +132,14 @@ func metric(id: int) -> float:
 
 func capture_view(scene: Node3D,terrain: VoxelTerrain,viewer: VoxelViewer,cam: Camera3D,gen: Generator,at: Vector2,zoom: float,tag: String,out: String) -> Dictionary:
 	var focus:=Vector3(at.x,fine_height(gen,at.x,at.y),at.y)
-	viewer.position=focus
+	# A full resident 64m page is identical in physical coverage for every
+	# cell size. The fixed orthographic view can move independently of viewer.
+	viewer.position=Vector3(0,22.4,0)
 	cam.size=zoom
-	cam.position=focus+Vector3(17,17.4,17)
+	# Move along the identical view axis to avoid starting top-screen rays
+	# inside a slope. Orthographic composition and pitch do not change.
+	var aim:=focus+Vector3(0,0.5,0)
+	cam.position=aim+Vector3(17,16.9,17)*2.0
 	cam.look_at(focus+Vector3(0,0.5,0),Vector3.UP)
 	var began:=Time.get_ticks_usec()
 	var ready:=false
@@ -141,12 +149,25 @@ func capture_view(scene: Node3D,terrain: VoxelTerrain,viewer: VoxelViewer,cam: C
 			ready=true
 			break
 	if not ready:
+		visible_ground(scene,cam,true)
+		print("TAMU_TERRAIN_GRID_MISSING_STATS ",JSON.stringify(terrain.get_statistics()))
 		push_error("TAMU_TERRAIN_GRID_FAIL visible coverage "+tag)
 		return {}
 	var ready_ms:=float(Time.get_ticks_usec()-began)/1000.0
-	# Allow non-visible blocks and renderer uploads to settle before timing.
-	var settle:=Time.get_ticks_msec()+2500
-	while Time.get_ticks_msec()<settle: await process_frame
+	# Allow the entire resident page to finish native block publication.
+	var settle_start:=Time.get_ticks_msec()
+	var quiet_since:=settle_start
+	while Time.get_ticks_msec()-quiet_since<2500:
+		await process_frame
+		var stats: Dictionary=terrain.get_statistics()
+		if int(stats.get("updated_blocks",0))>0: quiet_since=Time.get_ticks_msec()
+		if Time.get_ticks_msec()-settle_start>90000:
+			push_error("TAMU_TERRAIN_GRID_FAIL native blocks did not settle "+tag)
+			return {}
+	await physics_frame
+	if not visible_ground(scene,cam,true):
+		push_error("TAMU_TERRAIN_GRID_FAIL lost visible coverage "+tag)
+		return {}
 	await RenderingServer.frame_post_draw
 	var img:=root.get_texture().get_image()
 	if img==null or img.is_empty() or img.save_png(out+"/"+tag+".png")!=OK:
@@ -213,7 +234,7 @@ func run() -> void:
 	terrain.scale=Vector3.ONE*step
 	terrain.bounds=AABB(Vector3(-half,0,-half),Vector3(half*2,ceili(float(Rules.MAX_Y)*S.VOXEL_M/step),half*2))
 	terrain.mesh_block_size=S.MESH_SIZE
-	terrain.max_view_distance=208
+	terrain.max_view_distance=ceili(64.0/step)+16
 	terrain.mesher=mesher
 	terrain.stream=VoxelStreamMemory.new()
 	terrain.generate_collisions=true
@@ -228,11 +249,13 @@ func run() -> void:
 		terrain.generator=coarse
 	scene.add_child(terrain)
 	var viewer:=VoxelViewer.new()
-	viewer.view_distance=S.VIEW_M
+	viewer.view_distance=64
+	viewer.position=Vector3(0,22.4,0)
 	scene.add_child(viewer)
 	var cam:=Camera3D.new()
 	cam.projection=Camera3D.PROJECTION_ORTHOGONAL
-	cam.far=120.0
+	cam.keep_aspect=Camera3D.KEEP_HEIGHT
+	cam.far=160.0
 	scene.add_child(cam)
 	cam.current=true
 	var height_facts:=facts(gen,step)

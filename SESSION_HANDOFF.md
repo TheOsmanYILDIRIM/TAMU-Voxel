@@ -1,5 +1,10 @@
 # Session handoff
 
+## 2026-12-26 — terrain coverage recovery
+
+51978626490 import başarı, 20cm center-14 gerçek PNG açıldı; tüm ekran araziyle dolu ve orijinal basamaklar görünür. İlk izole ölçüm 44.23 FPS, 25.348 primitive, 79 draw; 24m coverage başarısız olduğundan karşılaştırma geçersiz. Yeni test tam 64m fiziksel page resident, viewer sabit merkez/yükseklik, native mesafe cell boyutuna göre, orthographic kamera aynı açı ve hedef boyunca daha uzakta (near ray'ın arazi içinde başlamasını önlemek için), rugged hedefler merkezden en fazla 8m; 25 ray kontrolü korunur ve settle sonrası tekrar, eksik ray ve native stats loglanır. Tam page resident maliyeti streaming/full game FPS değildir. Üretim değişmedi.
+
+
 ## 2026-12-26 — terrain grid dependency isolation
 
 İkinci import denemesi 51978251342 başarısız: Xvfb GL editor çalıştı ancak bütün addons kopyalanınca ilgisiz gohud script'i eksik res://scripts/tamu_gui_source_assets.gd nedeniyle parse error verdi. Yalnız doğrulanmış addons/zylann.voxel kopyalanacak; mevcut test ve hata kontrolleri korunur. Henüz arazi sonucu yok.
