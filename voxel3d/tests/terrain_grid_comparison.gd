@@ -138,6 +138,47 @@ func missing_pixels(img: Image) -> int:
 		if bytes[i]>200 and bytes[i+1]<40 and bytes[i+2]>200: holes+=1
 	return holes
 
+# Separate structural coverage for a timing experiment from strict zero-defect
+# visual acceptance. The unmodified 20cm baseline has 13 isolated raster cracks.
+# Never hide them: retain the sentinel frame, count, component and strict flag.
+func raster_facts(img: Image) -> Dictionary:
+	if img==null or img.is_empty(): return {"missing":-1,"largest_component":-1,"timing_coverage":false,"strict_zero":false}
+	img.convert(Image.FORMAT_RGBA8)
+	var bytes:=img.get_data()
+	var width:=img.get_width()
+	var height:=img.get_height()
+	var limit:=floori(float(width*height)*0.0005)
+	var points: Dictionary={}
+	var holes:=0
+	for i: int in range(0,bytes.size(),4):
+		if bytes[i]>200 and bytes[i+1]<40 and bytes[i+2]>200:
+			holes+=1
+			if holes<=limit: points[i>>2]=true
+	if holes>limit:
+		return {"missing":holes,"largest_component":-1,"timing_coverage":false,"strict_zero":false}
+	var largest:=0
+	while not points.is_empty():
+		var seed: int=points.keys()[0]
+		points.erase(seed)
+		var pending: Array[int]=[seed]
+		var count:=0
+		while not pending.is_empty():
+			var index: int=pending.pop_back()
+			count+=1
+			var x:=index%width
+			var y:=floori(float(index)/float(width))
+			for dy: int in [-1,0,1]:
+				for dx: int in [-1,0,1]:
+					var nx:=x+dx
+					var ny:=y+dy
+					if nx<0 or nx>=width or ny<0 or ny>=height: continue
+					var next:=ny*width+nx
+					if points.has(next):
+						points.erase(next)
+						pending.append(next)
+		largest=maxi(largest,count)
+	return {"missing":holes,"largest_component":largest,"timing_coverage":largest<=4,"strict_zero":holes==0}
+
 func collision_height_facts(scene: Node3D,gen: Generator,step: float,at: Vector2) -> Dictionary:
 	var misses:=0
 	var mismatches:=0
@@ -176,12 +217,14 @@ func capture_view(scene: Node3D,terrain: VoxelTerrain,viewer: VoxelViewer,cam: C
 	environment.background_color=Color.MAGENTA
 	var began:=Time.get_ticks_usec()
 	var ready:=false
+	var coverage: Dictionary={}
 	var holes:=-1
 	while Time.get_ticks_usec()-began<90000000:
 		await create_timer(0.25).timeout
 		await RenderingServer.frame_post_draw
-		holes=missing_pixels(root.get_texture().get_image())
-		if holes==0:
+		coverage=raster_facts(root.get_texture().get_image())
+		holes=int(coverage["missing"])
+		if bool(coverage["timing_coverage"]):
 			ready=true
 			break
 	if not ready:
@@ -207,11 +250,17 @@ func capture_view(scene: Node3D,terrain: VoxelTerrain,viewer: VoxelViewer,cam: C
 	print("TAMU_TERRAIN_GRID_COLLISION ",tag," ",JSON.stringify(collision_facts)," oblique_rays_ok=",oblique_rays_ok)
 	await RenderingServer.frame_post_draw
 	var coverage_img:=root.get_texture().get_image()
-	holes=missing_pixels(coverage_img)
-	if holes!=0:
+	coverage=raster_facts(coverage_img)
+	holes=int(coverage["missing"])
+	if not bool(coverage["timing_coverage"]):
 		coverage_img.save_png(out+"/"+tag+"-coverage-failed.png")
-		push_error("TAMU_TERRAIN_GRID_FAIL lost visible coverage "+tag+" pixels="+str(holes))
+		push_error("TAMU_TERRAIN_GRID_FAIL lost structural coverage "+tag+" "+JSON.stringify(coverage))
 		return {}
+	if not bool(coverage["strict_zero"]):
+		if coverage_img.save_png(out+"/"+tag+"-raster-defects.png")!=OK:
+			push_error("TAMU_TERRAIN_GRID_FAIL defect evidence save "+tag)
+			return {}
+		print("TAMU_TERRAIN_GRID_RASTER_DEFECTS ",tag," ",JSON.stringify(coverage))
 	environment.background_color=normal_background
 	await process_frame
 	await RenderingServer.frame_post_draw
@@ -233,7 +282,7 @@ func capture_view(scene: Node3D,terrain: VoxelTerrain,viewer: VoxelViewer,cam: C
 		primitives+=metric(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)
 	times.sort()
 	var n:=times.size()
-	var result:={"view":tag,"focus":[at.x,at.y],"zoom":zoom,"ready_ms":ready_ms,"missing_render_pixels":holes,"oblique_ray_coverage_ok":oblique_rays_ok,"collision_height_facts":collision_facts,"frames":n,"fps":float(n)*1000000.0/float(last-start),"p95_ms":times[clampi(ceili(float(n)*0.95)-1,0,n-1)],"p99_ms":times[clampi(ceili(float(n)*0.99)-1,0,n-1)],"draw_calls_mean":draws/float(n),"primitives_mean":primitives/float(n),"native_stats":terrain.get_statistics()}
+	var result:={"view":tag,"focus":[at.x,at.y],"zoom":zoom,"ready_ms":ready_ms,"missing_render_pixels":holes,"raster_quality":coverage,"oblique_ray_coverage_ok":oblique_rays_ok,"collision_height_facts":collision_facts,"frames":n,"fps":float(n)*1000000.0/float(last-start),"p95_ms":times[clampi(ceili(float(n)*0.95)-1,0,n-1)],"p99_ms":times[clampi(ceili(float(n)*0.99)-1,0,n-1)],"draw_calls_mean":draws/float(n),"primitives_mean":primitives/float(n),"native_stats":terrain.get_statistics()}
 	print("TAMU_TERRAIN_GRID_VIEW ",JSON.stringify(result))
 	return result
 
@@ -322,7 +371,7 @@ func run() -> void:
 			var result:=await capture_view(scene,terrain,viewer,cam,gen,env.environment,step,site["at"],zoom,tag+"-"+str(site["name"])+"-"+str(int(zoom)),out)
 			if result.is_empty(): quit(1); return
 			views.append(result)
-	var result:={"cell_cm":cm,"seed":20261205,"original_generator_ms":gen_ms,"page_cells_horizontal":half*2,"height_facts":height_facts,"views":views,"scope":"surface native terrain only; no water, plants, animals, movement or save changes"}
+	var result:={"cell_cm":cm,"seed":20261205,"original_generator_ms":gen_ms,"page_cells_horizontal":half*2,"height_facts":height_facts,"views":views,"strict_visual_accepted":false,"scope":"surface native terrain timing only; isolated raster defects are reported, not accepted; no water, plants, animals, movement or save changes"}
 	var file:=FileAccess.open(out+"/"+tag+".json",FileAccess.WRITE)
 	if file==null:
 		push_error("TAMU_TERRAIN_GRID_FAIL report"); quit(1); return

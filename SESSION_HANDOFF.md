@@ -1,5 +1,10 @@
 # Session handoff
 
+## 2026-12-26 — baseline raster kusurları ve ölçüm ayrımı
+
+51979773848: 20cm center-14 13 magenta pixel / 518400; artifact 17924572090 açıldı, 8-connected bileşen analizi 13 ayrı tek piksel, basamak kenarları ve düzlükte seyrek raster kusuru. Büyük eksik block değil. Sıfır kusur visual acceptance korunur ve rapor her aday için strict_visual_accepted=false; yalnız timing coverage en fazla %0.05 sentinel ve en büyük 8-connected bileşen <=4 piksel olduğunda ölçüm yapılır. Tüm kusurlu sentinel kareler kaydedilir ve exact sayı/bileşen/strict_zero raporlanır. Büyük delik/eksik coverage hâlâ fail. Bu ölçüm kararı üretim veya görsel onayı değildir. Oyun değişmedi.
+
+
 ## 2026-12-26 — terrain raster coverage validation
 
 51979101211 ikinci coverage denemesi yine 24m center ray (270,672) miss; native dropped loads/meshes 0. 14m izole 47.28 FPS, fakat kıyas geçersiz. Yöntem değişti: gerçek boş framebuffer ile magenta sentinel kalibre edilir, her ölçüm öncesi tüm render piksellerinde sentinel sayısı sıfır olmalı, settle sonrası tekrar doğrulanır ve normal arkaplan geri gelir. Başarısız coverage PNG saklanır. Eski 25 oblique ray sonucu ayrı raporlanır; ayrıca 25 cell-interior dik ray beklenen quantized yükseklikle karşılaştırılır, miss/mismatch ve en büyük hata ayrı tutulur. Bunlar gameplay/navigation onayı değil. Render testi ile collision doğrulaması karıştırılmaz; collision hatası olan aday üretime alınmaz. Gerçek arazi/oynanış değişmedi.
