@@ -32,7 +32,9 @@ jobs:
           set -euo pipefail
           mini="$RUNNER_TEMP/terrain-grid"
           mkdir -p "$mini/voxel3d/tests" "$RUNNER_TEMP/terrain-grid-results"
-          cp -a addons "$mini/"
+          mkdir -p "$mini/addons"
+          cp -a addons/zylann.voxel "$mini/addons/"
+          test -f "$mini/addons/zylann.voxel/voxel.gdextension"
           cp voxel3d/{terrain.gd,scale.gd,world_rules.gd,terrain.gdshader,grass_detail.png,rock_detail.png,soil_detail.png,sand_detail.png,mud_detail.png,gravel_detail.png,moss_detail.png,ore_mask.png,snow_detail.png,ice_detail.png} "$mini/voxel3d/"
           cp voxel3d/tests/terrain_grid_comparison.gd "$mini/voxel3d/tests/"
           printf 'config_version=5\n[application]\nconfig/name="TAMU terrain grid test"\nrun/main_scene="res://terrain_grid_root.tscn"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\nlights_and_shadows/directional_shadow/size=1024\n' > "$mini/project.godot"

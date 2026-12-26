@@ -1,5 +1,10 @@
 # Session handoff
 
+## 2026-12-26 — terrain grid dependency isolation
+
+İkinci import denemesi 51978251342 başarısız: Xvfb GL editor çalıştı ancak bütün addons kopyalanınca ilgisiz gohud script'i eksik res://scripts/tamu_gui_source_assets.gd nedeniyle parse error verdi. Yalnız doğrulanmış addons/zylann.voxel kopyalanacak; mevcut test ve hata kontrolleri korunur. Henüz arazi sonucu yok.
+
+
 ## 2026-12-26 — terrain grid import recovery
 
 İlk izole grid CI 51977726439 exit 134; asset import ve editor layout tamamlandıktan sonra native editor shutdown abort. Asıl arazi testine ulaşmadı. İkinci deneme geçerli minimal main scene ve Xvfb GL editor import kullanır, exit code ve hata taraması korunur. aaef596 tam regresyon test job başarılı. Fiziksel cihaz, görsel ve arazi ölçümü açık.
