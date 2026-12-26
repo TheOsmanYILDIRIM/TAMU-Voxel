@@ -24,6 +24,8 @@ static var baked: Dictionary = {}
 static var bake_origin := "none"
 static var array_batch_meshes: Dictionary={}
 static var last_light_factor: float=-1.0
+static var gpu_shadow_materials: Dictionary={}
+static var gpu_shadow_basis:=Basis.IDENTITY
 
 static func source(family: String) -> Dictionary:
 	assert(family in BAKE_FAMILIES)
@@ -353,6 +355,30 @@ static func make_array_group(key: String,images: Array[Image]) -> Texture2DArray
 	print("TAMU_TREE_ARRAY_PACKED ",key," layers=",images.size())
 	return tex
 
+# Opt-in shared material for GPU-rotated array shadow cards only. Color cards,
+# source meshes and the non-array fallback retain their original shader.
+static func gpu_shadow_material(mesh: Mesh) -> ShaderMaterial:
+	var key:=mesh.get_instance_id()
+	if gpu_shadow_materials.has(key): return gpu_shadow_materials[key]
+	var quad:=mesh as QuadMesh
+	var original:=quad.material as ShaderMaterial
+	var mat:=ShaderMaterial.new()
+	mat.shader=preload("res://voxel3d/voxel_tree_gpu_shadow.gdshader")
+	mat.set_shader_parameter("tree_images",original.get_shader_parameter("tree_images"))
+	apply_gpu_shadow_basis(mat)
+	gpu_shadow_materials[key]=mat
+	return mat
+
+static func apply_gpu_shadow_basis(mat: ShaderMaterial) -> void:
+	mat.set_shader_parameter("shadow_x",gpu_shadow_basis.x)
+	mat.set_shader_parameter("shadow_y",gpu_shadow_basis.y)
+	mat.set_shader_parameter("shadow_z",gpu_shadow_basis.z)
+
+static func set_gpu_shadow_basis(basis: Basis) -> void:
+	if gpu_shadow_basis==basis: return
+	gpu_shadow_basis=basis
+	for mat: ShaderMaterial in gpu_shadow_materials.values(): apply_gpu_shadow_basis(mat)
+
 static func individual_material(img: Image,tex: Texture2DArray,layer: int) -> ShaderMaterial:
 	var mat:=ShaderMaterial.new()
 	if tex!=null:
@@ -370,6 +396,7 @@ static func load_packaged() -> bool:
 	var bounds_by_family: Dictionary={}
 	var light_basis:=Basis.from_euler(BAKE_LIGHT*PI/180.0)
 	array_batch_meshes.clear()
+	gpu_shadow_materials.clear()
 	last_light_factor=-1.0
 	for family: String in BAKE_FAMILIES:
 		bounds_by_family[family]=source(family)["full"].get_aabb() if family in Hybrid.VARIANTS else Hybrid.bounds(family)
@@ -418,6 +445,7 @@ static func load_packaged() -> bool:
 static func group_runtime_bakes() -> void:
 	var groups: Dictionary={}
 	array_batch_meshes.clear()
+	gpu_shadow_materials.clear()
 	last_light_factor=-1.0
 	for family: String in baked:
 		for kind: String in ["color","shadow"]:

@@ -111,6 +111,8 @@ var tree_batch_transform_writes := 0
 var tree_batch_custom_writes := 0
 var tree_batch_group_creates := 0
 var tree_batch_group_syncs := 0
+# Candidate remains off outside explicit A/B tests until rendered parity is accepted.
+var tree_gpu_shadow := false
 var tree_impostor_count := 0
 var tree_impostor_total := 0
 var tree_light_basis := Basis.IDENTITY
@@ -1231,6 +1233,7 @@ func sync_tree_batches(shadow_only: bool = false,dirty: Dictionary = {}) -> void
 		var group: Dictionary=tree_batches[key]
 		var shadow_node: MultiMeshInstance3D=group["shadow"]
 		if shadow_only:
+			if tree_gpu_shadow and bool(group["array"]): continue
 			var transforms: Array=group["shadow_transforms"]
 			var sizes: Array=group["shadow_sizes"]
 			for slot: int in range(int(group["active_count"])):
@@ -1248,12 +1251,16 @@ func sync_tree_batches(shadow_only: bool = false,dirty: Dictionary = {}) -> void
 		var sizes: Array=group["shadow_sizes"]
 		sizes.clear()
 		var array: bool=group["array"]
+		var gpu:=tree_gpu_shadow and array
+		shadow_node.material_override=VoxelTrees.gpu_shadow_material(shadow_node.multimesh.mesh) if gpu else null
+		var margin:=0.0
 		for body: Node3D in group["members"]:
 			if not is_instance_valid(body) or bool(body.get_meta("voxel_canopy_hidden",false)): continue
 			var shadow := body.get_node("VoxelShadow") as MeshInstance3D
 			var card := body.get_node("VoxelImpostor") as MeshInstance3D
 			var shadow_transform:=shadow.global_transform
-			if tree_light_initialized: shadow_transform.basis=tree_light_basis
+			if gpu: shadow_transform.basis=Basis.IDENTITY
+			elif tree_light_initialized: shadow_transform.basis=tree_light_basis
 			var shadow_tr:=inverse*shadow_transform
 			var color_tr:=inverse*card.global_transform
 			var shadow_size:=Vector2.ONE
@@ -1263,6 +1270,7 @@ func sync_tree_batches(shadow_only: bool = false,dirty: Dictionary = {}) -> void
 				var shadow_quad: QuadMesh=shadow.mesh
 				var color_quad: QuadMesh=card.mesh
 				shadow_size=shadow_quad.size
+				if gpu: margin=maxf(margin,shadow_size.length())
 				shadow_tr.basis=Basis(shadow_tr.basis.x*shadow_size.x,shadow_tr.basis.y*shadow_size.y,shadow_tr.basis.z)
 				color_tr.basis=Basis(color_tr.basis.x*color_quad.size.x,color_tr.basis.y*color_quad.size.y,color_tr.basis.z)
 				var family:=str(body.get_meta("voxel_tree_v2"))
@@ -1272,6 +1280,9 @@ func sync_tree_batches(shadow_only: bool = false,dirty: Dictionary = {}) -> void
 			write_tree_batch_slot(group,"shadow",count,shadow_tr,shadow_layer)
 			write_tree_batch_slot(group,"color",count,color_tr,color_layer)
 			count+=1
+		# A shader can rotate a card outside its CPU-computed AABB. A full
+		# diagonal margin conservatively preserves every possible orientation.
+		shadow_node.extra_cull_margin=margin
 		if shadow_node.multimesh.visible_instance_count!=count: shadow_node.multimesh.visible_instance_count=count
 		if color_node.multimesh.visible_instance_count!=count: color_node.multimesh.visible_instance_count=count
 		group["active_count"]=count
@@ -1283,4 +1294,13 @@ func update_tree_light(daylight: float, sun_basis: Basis) -> void:
 	if tree_light_initialized and tree_light_basis==next_basis: return
 	tree_light_basis=next_basis
 	tree_light_initialized=true
+	if tree_gpu_shadow: VoxelTrees.set_gpu_shadow_basis(next_basis)
 	sync_tree_batches(true)
+
+func set_tree_gpu_shadow(enabled: bool) -> void:
+	if tree_gpu_shadow==enabled: return
+	tree_gpu_shadow=enabled
+	if enabled:
+		var basis:=tree_light_basis if tree_light_initialized else Basis.looking_at(-Basis.from_euler(VoxelTrees.BAKE_LIGHT*PI/180.0).z,Vector3.UP)
+		VoxelTrees.set_gpu_shadow_basis(basis)
+	sync_tree_batches()

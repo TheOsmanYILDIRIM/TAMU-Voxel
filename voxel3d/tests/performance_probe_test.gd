@@ -29,7 +29,7 @@ func run() -> void:
 	var disk:=FileAccess.get_file_as_string(Probe.OUTPUT)
 	check(disk==JSON.stringify(probe.report),"backup exact content readback")
 	var restored:=Probe.new()
-	check(restored.recover_backup() and JSON.stringify(restored.report)==disk,"recover report after restart")
+	check(restored.recover_backup() and restored.report==JSON.parse_string(disk),"recover complete parsed report after restart")
 	check(not probe.write("user://missing-probe-directory/log.log") and not probe.last_export_error.is_empty(),"failed export reports actual error")
 	check(FileAccess.get_file_as_string(Probe.OUTPUT)==disk,"failed export preserves backup")
 	var target:="user://probe-export-test.log"

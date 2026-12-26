@@ -122,7 +122,6 @@ func capture() -> void:
 			game.world.rebuild_tree_batches()
 			if writes!=game.world.tree_batch_transform_writes or custom_writes!=game.world.tree_batch_custom_writes or creates!=game.world.tree_batch_group_creates:
 				push_error("CAPTURE_FAILED unchanged tree batches rewrote buffers"); quit(1); return
-			var saved_light: Basis=game.world.tree_light_basis
 			var original_sun: Basis=game.sun.basis
 			game.world.update_tree_light(game.clock.light_level(),Basis.from_euler(Vector3(-0.82,-0.4,0)))
 			if custom_writes!=game.world.tree_batch_custom_writes:
@@ -144,10 +143,8 @@ func capture() -> void:
 						push_error("CAPTURE_FAILED incremental shadow transform parity"); quit(1); return
 					slot+=1
 			game.world.update_tree_light(game.clock.light_level(),original_sun)
-			if game.world.tree_light_initialized and not game.world.tree_light_basis.is_equal_approx(saved_light):
-				# Startup can have its baked basis until the first light tick; use actual sun thereafter.
-				pass
 			print("TAMU_TREE_INCREMENTAL_OK")
+			if not await capture_gpu_shadow_pairs(game): quit(1); return
 			for family: String in Trees.BAKE_FAMILIES:
 				var baked_image: Image = Trees.baked[family]["color"]["image"]
 				for kind: String in ["color","shadow"]:
@@ -343,3 +340,61 @@ func capture() -> void:
 			print("CAPTURE_OK all canopies")
 	game.free()
 	quit(0)
+
+# Keep actual camera/terrain/shadow atlas and alpha textures identical. Exercise
+# two lighting angles and two zooms, and capture original and candidate pixels.
+func capture_gpu_shadow_pairs(game: Node3D) -> bool:
+	if Trees.array_batch_meshes.is_empty(): return true
+	var old_size: float=game.camera.size
+	var old_time: float=game.clock.time_of_day
+	var pages: Array=[game.world]
+	for target: Variant in game.stream_pages.values():
+		if is_instance_valid(target) and not pages.has(target): pages.append(target)
+	game.set_process(false)
+	for zoom: float in [14.0,24.0]:
+		game.camera.size=zoom
+		for hour: float in [0.30,0.48]:
+			game.clock.time_of_day=hour
+			for target: Variant in pages: target.set_tree_gpu_shadow(false)
+			game.apply_lighting()
+			for frame: int in range(4): await RenderingServer.frame_post_draw
+			var cpu:=root.get_texture().get_image()
+			for target: Variant in pages: target.set_tree_gpu_shadow(true)
+			game.apply_lighting()
+			for frame: int in range(4): await RenderingServer.frame_post_draw
+			var gpu:=root.get_texture().get_image()
+			var label:=str(int(zoom))+"-"+str(int(hour*100))
+			if cpu==null or gpu==null or cpu.get_size()!=gpu.get_size():
+				push_error("CAPTURE_FAILED GPU shadow image"); return false
+			if cpu.save_png("res://voxel-captures/shadow-cpu-"+label+".png")!=OK or gpu.save_png("res://voxel-captures/shadow-gpu-"+label+".png")!=OK:
+				push_error("CAPTURE_FAILED GPU shadow files"); return false
+			cpu.convert(Image.FORMAT_RGB8); gpu.convert(Image.FORMAT_RGB8)
+			var original:=cpu.get_data(); var candidate:=gpu.get_data()
+			var total:=0; var changed:=0
+			for j: int in range(original.size()):
+				var diff:=absi(int(original[j])-int(candidate[j]))
+				total+=diff
+				if diff>8: changed+=1
+			var mean:=float(total)/float(original.size())
+			var fraction:=float(changed)/float(original.size())
+			print("TAMU_GPU_SHADOW_PAIR ",label," mean_abs=",mean," channels_gt8=",fraction)
+			# An explicit candidate gate, not a default production path.
+			if mean>0.5 or fraction>0.01:
+				push_warning("TAMU_GPU_SHADOW_CANDIDATE_REJECTED "+label)
+			var writes: int=game.world.tree_batch_transform_writes
+			var layers: int=game.world.tree_batch_custom_writes
+			game.world.update_tree_light(game.clock.light_level(),Basis.from_euler(Vector3(-0.71,-0.4,0)))
+			if layers!=game.world.tree_batch_custom_writes:
+				push_error("CAPTURE_FAILED GPU shadow layer rewrite"); return false
+			var cpu_groups:=0
+			for group: Dictionary in game.world.tree_batches.values():
+				if not group["array"]: cpu_groups+=1
+			if cpu_groups==0 and writes!=game.world.tree_batch_transform_writes:
+				push_error("CAPTURE_FAILED GPU shadow transform rewrite"); return false
+			for target: Variant in pages: target.set_tree_gpu_shadow(false)
+	game.camera.size=old_size
+	game.clock.time_of_day=old_time
+	game.apply_lighting()
+	game.set_process(true)
+	print("TAMU_GPU_SHADOW_AB_CAPTURED")
+	return true

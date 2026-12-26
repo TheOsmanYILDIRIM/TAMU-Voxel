@@ -1,5 +1,10 @@
 # Session handoff
 
+## 2026-12-26 — P1 GPU gölge yönü adayı ve P2 önceki deney kararı
+
+Ağaçların array shadow kartı için tek paylaşılan shader basis adayı: sabit world center/scale, GPU vertex dönüşü, muhafazakâr culling margin; non-array fallback aynı CPU yolunda. Varsayılan kapalı. Gerçek Godot A/B dört görüntü çifti (14/24 m ve iki güneş açısı), kanal farkı ve ışıkta sıfır transform/custom rewrite kontrolü. Bu yöntem directional atlas'ın her kare render edilmesini kaldırmaz; stock motorun native cache çalışması ayrı. Önceki noise lattice run 51822028552: 14.52→13.98 FPS wide, 18.89→18.25 near llvmpipe; ikinci baseline 14.56/18.87. İki mesafe, iki rota karesi açıldı; doku/renk görünümü yakın fakat hız kazancı yok, varsayılan hash korunuyor. LOG geri yükleme testi gerçek disk byte doğrulamasını korur, JSON sayı biçimi yerine parse edilen raporun eşitliğini denetler. Bu commit henüz CI/görsel/cihaz onayı değil.
+
+
 ## 2026-12-26 — ağaç batch artımlı güncelleme (P0, doğrulama açık)
 
 Kullanıcı FPS drop ve sabit render maliyeti tavsiyelerinin uygulanmasını istedi. İlk üretim adımı: aynı ışık yönünde sıfır buffer yazımı; ışık değiştiğinde yalnız değişen gölge transformları, texture layer ve renk verisi tekrar yazılmaz; gölge origin/scale cache; canopy occlusion yalnız dirty group; publish/harvest'te değişmeyen MultiMesh gruplarını koru. Mevcut güneş açısı, renk, shadow atlas, doku/mesh, görünürlük ve gameplay korunur; açı kuantalama yok. Gerçek Godot visual fixture unchanged/rebuild write sayacı, texture-layer korunumu ve eski formüle transform paritesi ekler. Canlı LOG resident transform/custom/group sayaçları ekler. P1 native directional atlas cache, GPU shadow basis, P2 noise lattice ve P3 provider scheduler henüz kabul edilmiş üretim değişikliği değil; ayrı ölçüm/görsel kapısı gerekli. Beyin DirectSync tam snapshot doğrulanmadı; mükerrer kayıt açılmadı.

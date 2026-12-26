@@ -192,6 +192,11 @@ jobs:
           grep -F 'CAPTURE_OK surface' "$RUNNER_TEMP/fast-trees.log"
           grep -F 'CAPTURE_OK cave' "$RUNNER_TEMP/fast-trees.log"
           if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|CAPTURE_FAILED|CAPTURE_TERRAIN_NOT_READY' "$RUNNER_TEMP/fast-trees.log"; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TAMU-tree-shadow-ab
+          path: voxel-captures/shadow-*.png
+          if-no-files-found: error
       - name: Install packaged impostor resources
         run: |
           set -euo pipefail
