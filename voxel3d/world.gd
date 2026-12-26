@@ -1323,6 +1323,7 @@ func apply_terrain_noise_trial() -> void:
 func update_tree_light(daylight: float, sun_basis: Basis) -> void:
 	VoxelTrees.set_lighting(daylight)
 	var next_basis:=Basis.looking_at(-sun_basis.z,Vector3.UP)
+	VoxelTrees.set_wood_shadow_basis(next_basis)
 	if tree_light_initialized and tree_light_basis==next_basis: return
 	tree_light_basis=next_basis
 	tree_light_initialized=true

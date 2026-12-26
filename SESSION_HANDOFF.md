@@ -1,5 +1,10 @@
 # Session handoff
 
+## 2026-12-26 — occlusion sırasında gerçek gövde yerine impostor adayı
+
+Kullanıcı yakın ağaçlarda yaprak gizlenince gerçek mesh'e dönüşü gereksiz buldu ve sırayla optimizasyon istedi. Normal 80 tam ağaç color/shadow kaynakları, batching, hasat, collider, konum ve yaprak gizleme koşulu aynen korunur. Yalnız occluded ağaç için onaylı wood mesh'ten ayrı 128/256 color + 128 shadow, gerçek oyun kamera/ışık çerçevesi; iki quad yalnız ihtiyaçta oluşturulur, görünür gövde geometrisi devre dışı kalır. Dünya ışığı yalnız aktif wood shadow'ları yönlendirir. Aday varsayılan kapalı, debug APK kaynakları paketlenir, normal açılış ek texture yüklemez; dört in-game A/B çifti ve gerçek kaynak triangle sayıları CI'da. Görsel inceleme sonrası varsayılan kararı; fiziksel cihaz kazancı ölçülmedi. Doku GPU belleği yüklenirse teorik yaklaşık 23.3 MiB ek (mip'li RGBA8); gerçek ölçüm gerekli. Native statik shadow cache, terrain voxel alternatifleri ve çimen sonraki adımlar. Beyin kanonik snapshot önceki oturumlarda doğrulanmadığı için mükerrer görev açılmadı.
+
+
 ## 2026-12-26 — P2 telefon A/B ve P3 mevcut coarse scheduler maliyeti
 
 Noise lattice önceki CI'da kalite yakın ancak %3–4 yavaş; üretim hash shader'ı aynen kalır. Mevcut ayarlara ayrı 3×65 sn arazi A/B (baseline/lattice/baseline) eklendi; generated R8 4 MiB sadece debug dağıtımına, ortak shader/texture cache, uzak sayfalar ve restore dahil; veri yoksa test çalışmaz. P3'te 5 Hz coarse movement zaten vardı. Bu commit tekrar hostile bucket adaylarını aynı tick içinde cache'ler, sağlık/konumu anlık doğrular; yakın bandın sıfır birikimli tam-rate fast path'i ve hunter Top-K grant listesi eski sıralamayla korunur. Coarse zaman/tehdit/temas, 60 Hz oyuncu ve savaş değişmez. Provider tüm döngülerini daha seyrek çağırmak henüz güvenli/parite kanıtlı değil; bu commit tam scheduler rewrite değildir. Native directional atlas cache stock Godot API ile statik/dinamik ayrı katman olarak yapılamaz; motor renderer patch'i ayrı açık. CI ve fiziksel cihaz doğrulaması açık.

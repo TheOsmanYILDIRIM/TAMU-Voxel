@@ -145,6 +145,8 @@ func capture() -> void:
 			game.world.update_tree_light(game.clock.light_level(),original_sun)
 			print("TAMU_TREE_INCREMENTAL_OK")
 			if not await capture_gpu_shadow_pairs(game): quit(1); return
+			if OS.get_environment("TAMU_WOOD_IMPOSTOR_BAKE")=="1":
+				if not await capture_wood_occlusion_pairs(game): quit(1); return
 			for family: String in Trees.BAKE_FAMILIES:
 				var baked_image: Image = Trees.baked[family]["color"]["image"]
 				for kind: String in ["color","shadow"]:
@@ -203,6 +205,16 @@ func capture() -> void:
 						push_error("CAPTURE_FAILED packaged texture")
 						quit(1)
 						return
+			if OS.get_environment("TAMU_WOOD_IMPOSTOR_BAKE")=="1":
+				if Trees.wood_baked.size()!=Trees.BAKE_FAMILIES.size():
+					push_error("CAPTURE_FAILED wood bake population"); quit(1); return
+				for family: String in Trees.BAKE_FAMILIES:
+					for kind: String in ["wood_color","wood_shadow"]:
+						var pixels: Image=Trees.wood_baked[family][kind]["image"]
+						var size:=Trees.wood_bake_size(family,kind)
+						if pixels.get_size()!=Vector2i(size,size) or not pixels.has_mipmaps() or ResourceSaver.save(pixels,"res://voxel-captures/baked/"+family+"-"+kind+".res")!=OK:
+							push_error("CAPTURE_FAILED wood packed texture "+family+" "+kind); quit(1); return
+				print("TAMU_WOOD_PACKED_OK 80 color/shadow pairs")
 			print("TAMU_WORLD_IMPOSTORS ",active,"/",installed," batches=",game.world.tree_batches.size()," origin=",Trees.bake_origin)
 			if hybrid_count==0 or pine_count==0:
 				push_error("CAPTURE_FAILED missing hybrid family")
@@ -397,4 +409,75 @@ func capture_gpu_shadow_pairs(game: Node3D) -> bool:
 	game.apply_lighting()
 	game.set_process(true)
 	print("TAMU_GPU_SHADOW_AB_CAPTURED")
+	return true
+
+# Compare exactly the same real game camera, actual authored geometry and
+# current world lighting, with only the hidden trunk representation changed.
+func capture_wood_occlusion_pairs(game: Node3D) -> bool:
+	if Trees.wood_baked.size()!=Trees.BAKE_FAMILIES.size():
+		push_error("CAPTURE_FAILED missing wood-only resources"); return false
+	var old_size: float=game.camera.size
+	var old_time: float=game.clock.time_of_day
+	var old_trial: bool=Trees.wood_impostor_enabled
+	var selected: Array[Node3D]=[]
+	var old_hidden: Dictionary={}
+	var center: Vector2=root.get_visible_rect().size*0.5
+	for body: Node3D in game.world.objects.values():
+		if not body.has_meta("voxel_tree_v2"): continue
+		var wood: MeshInstance3D=body.get_node("VoxelWood")
+		var at:=wood.to_global(wood.get_aabb().get_center())
+		if game.camera.is_position_behind(at): continue
+		var screen: Vector2=game.camera.unproject_position(at)
+		if absf(screen.x-center.x)>center.x*0.62 or absf(screen.y-center.y)>center.y*0.65: continue
+		selected.append(body)
+	selected.sort_custom(func(a: Node3D,b: Node3D)->bool: return a.global_position.distance_squared_to(game.player.global_position)<b.global_position.distance_squared_to(game.player.global_position))
+	if selected.size()<2:
+		push_error("CAPTURE_FAILED insufficient visible wood occlusion candidates"); return false
+	selected.resize(mini(4,selected.size()))
+	for body: Node3D in selected: old_hidden[body]=bool(body.get_meta("voxel_canopy_hidden",false))
+	game.set_process(false)
+	for zoom: float in [14.0,24.0]:
+		game.camera.size=zoom
+		for hour: float in [0.30,0.48]:
+			game.clock.time_of_day=hour
+			game.apply_lighting()
+			var tag:=str(int(zoom))+"-"+str(int(hour*100))
+			for trial: bool in [false,true]:
+				Trees.wood_impostor_enabled=trial
+				var triangles:=0
+				for body: Node3D in selected:
+					Trees.set_occluded(body,true)
+					var wood: MeshInstance3D=body.get_node("VoxelWood")
+					var card:=body.get_node_or_null("VoxelWoodImpostor") as MeshInstance3D
+					var shadow:=body.get_node_or_null("VoxelWoodShadow") as MeshInstance3D
+					if trial:
+						if wood.visible or card==null or shadow==null or not card.visible or not shadow.visible or not card.mesh is QuadMesh or not shadow.mesh is QuadMesh:
+							push_error("CAPTURE_FAILED wood geometry was not replaced"); return false
+						triangles+=4
+					else:
+						if not wood.visible:
+							push_error("CAPTURE_FAILED old trunk baseline"); return false
+						for surface: int in range(wood.mesh.get_surface_count()):
+							var arrays:=wood.mesh.surface_get_arrays(surface)
+							var indices: PackedInt32Array=arrays[Mesh.ARRAY_INDEX]
+							var vertices: PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
+							triangles+=(indices.size() if not indices.is_empty() else vertices.size())/3
+				game.world.sync_tree_batches()
+				for frame: int in range(5): await RenderingServer.frame_post_draw
+				var image:=root.get_texture().get_image()
+				var mode:="card" if trial else "mesh"
+				if image==null or image.is_empty() or image.save_png("res://voxel-captures/wood-occlusion-"+mode+"-"+tag+".png")!=OK:
+					push_error("CAPTURE_FAILED wood occlusion pair"); return false
+				print("TAMU_WOOD_OCCLUSION ",tag," ",mode," count=",selected.size()," triangles=",triangles)
+	Trees.wood_impostor_enabled=old_trial
+	for body: Node3D in selected:
+		Trees.set_occluded(body,old_hidden[body])
+		if not old_hidden[body] and (body.get_node("VoxelWoodImpostor").visible or body.get_node("VoxelWoodShadow").visible):
+			push_error("CAPTURE_FAILED duplicate wood on canopy restore"); return false
+	game.world.sync_tree_batches()
+	game.camera.size=old_size
+	game.clock.time_of_day=old_time
+	game.apply_lighting()
+	game.set_process(true)
+	print("TAMU_WOOD_OCCLUSION_AB_OK")
 	return true

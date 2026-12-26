@@ -82,8 +82,10 @@ static func add_quad(tool: SurfaceTool, points: Array[Vector3], normal: Vector3,
 
 # Analytic AABB uses the same source coordinates and card math as source(),
 # avoiding allocation of all 40 large mesh arrays during packaged startup.
-static func bounds(family: String) -> AABB:
-	var data := read_source(family)
+static func wood_bounds(family: String) -> AABB:
+	return wood_bounds_from_data(read_source(family))
+
+static func wood_bounds_from_data(data: Dictionary) -> AABB:
 	var first := true
 	var box := AABB()
 	for row: Array in data["wood_voxels"]:
@@ -91,6 +93,11 @@ static func bounds(family: String) -> AABB:
 		var cell_box := AABB(pos-Vector3(0,0,UNIT),Vector3.ONE*UNIT)
 		box = cell_box if first else box.merge(cell_box)
 		first = false
+	return box
+
+static func bounds(family: String) -> AABB:
+	var data := read_source(family)
+	var box:=wood_bounds_from_data(data)
 	for cluster: Dictionary in data["leaf_clusters"]:
 		var anchor := v3(cluster["anchor_m"])
 		var axis := v3(cluster["axis"]).normalized()

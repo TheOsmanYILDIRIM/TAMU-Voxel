@@ -187,9 +187,11 @@ jobs:
       - name: Bake required tree resources from current source
         run: |
           set -euo pipefail
-          TAMU_REQUIRE_TREE_SOURCE=1 timeout 480 xvfb-run -a -s "-screen 0 540x960x24" godot --path . --resolution 540x960 --windowed --audio-driver Dummy -s res://voxel3d/tests/visual.gd 2>&1 | tee "$RUNNER_TEMP/fast-trees.log"
+          TAMU_WOOD_IMPOSTOR_BAKE=1 TAMU_REQUIRE_TREE_SOURCE=1 timeout 480 xvfb-run -a -s "-screen 0 540x960x24" godot --path . --resolution 540x960 --windowed --audio-driver Dummy -s res://voxel3d/tests/visual.gd 2>&1 | tee "$RUNNER_TEMP/fast-trees.log"
           grep -F 'TAMU_TREE_SOURCE_RUNTIME_OK' "$RUNNER_TEMP/fast-trees.log"
           grep -F 'TAMU_TREE_TEXTURE_QUALITY_OK 80 color/shadow pairs' "$RUNNER_TEMP/fast-trees.log"
+          grep -F 'TAMU_WOOD_OCCLUSION_AB_OK' "$RUNNER_TEMP/fast-trees.log"
+          grep -F 'TAMU_WOOD_PACKED_OK 80 color/shadow pairs' "$RUNNER_TEMP/fast-trees.log"
           grep -F 'CAPTURE_OK surface' "$RUNNER_TEMP/fast-trees.log"
           grep -F 'CAPTURE_OK cave' "$RUNNER_TEMP/fast-trees.log"
           if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|CAPTURE_FAILED|CAPTURE_TERRAIN_NOT_READY' "$RUNNER_TEMP/fast-trees.log"; then exit 1; fi
@@ -198,12 +200,17 @@ jobs:
           name: TAMU-tree-shadow-ab
           path: voxel-captures/shadow-*.png
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TAMU-wood-occlusion-ab
+          path: voxel-captures/wood-occlusion-*.png
+          if-no-files-found: error
       - name: Install packaged impostor resources
         run: |
           set -euo pipefail
           mkdir -p voxel3d/baked
           for family in oak_hybrid_06 oak_hybrid_07 oak_hybrid_08 oak_hybrid_09 oak_hybrid_10 pine_hybrid_01 pine_hybrid_02 pine_hybrid_03 pine_hybrid_04 pine_hybrid_05 willow_01_age0 willow_01_age1 willow_01_age2 willow_01_age3 willow_02_age0 willow_02_age1 willow_02_age2 willow_02_age3 willow_03_age0 willow_03_age1 willow_03_age2 willow_03_age3 willow_04_age0 willow_04_age1 willow_04_age2 willow_04_age3 willow_05_age0 willow_05_age1 willow_05_age2 willow_05_age3 birch_01_age0 birch_01_age1 birch_01_age2 birch_01_age3 birch_02_age0 birch_02_age1 birch_02_age2 birch_02_age3 birch_03_age0 birch_03_age1 birch_03_age2 birch_03_age3 birch_04_age0 birch_04_age1 birch_04_age2 birch_04_age3 birch_05_age0 birch_05_age1 birch_05_age2 birch_05_age3 oak_01_age0 oak_01_age1 oak_01_age3 oak_02_age0 oak_02_age1 oak_02_age3 oak_03_age0 oak_03_age1 oak_03_age3 oak_04_age0 oak_04_age1 oak_04_age3 oak_05_age0 oak_05_age1 oak_05_age3 pine_01_age0 pine_01_age1 pine_01_age3 pine_02_age0 pine_02_age1 pine_02_age3 pine_03_age0 pine_03_age1 pine_03_age3 pine_04_age0 pine_04_age1 pine_04_age3 pine_05_age0 pine_05_age1 pine_05_age3; do
-            for kind in color shadow; do
+            for kind in color shadow wood_color wood_shadow; do
               test -s "voxel-captures/baked/$family-$kind.res"
               cp "voxel-captures/baked/$family-$kind.res" voxel3d/baked/
             done
@@ -254,7 +261,7 @@ jobs:
           fi
           echo "TAMU_APK_RETIRED_TREES_ABSENT"
           for family in oak_hybrid_06 oak_hybrid_07 oak_hybrid_08 oak_hybrid_09 oak_hybrid_10 pine_hybrid_01 pine_hybrid_02 pine_hybrid_03 pine_hybrid_04 pine_hybrid_05 willow_01_age0 willow_01_age1 willow_01_age2 willow_01_age3 willow_02_age0 willow_02_age1 willow_02_age2 willow_02_age3 willow_03_age0 willow_03_age1 willow_03_age2 willow_03_age3 willow_04_age0 willow_04_age1 willow_04_age2 willow_04_age3 willow_05_age0 willow_05_age1 willow_05_age2 willow_05_age3 birch_01_age0 birch_01_age1 birch_01_age2 birch_01_age3 birch_02_age0 birch_02_age1 birch_02_age2 birch_02_age3 birch_03_age0 birch_03_age1 birch_03_age2 birch_03_age3 birch_04_age0 birch_04_age1 birch_04_age2 birch_04_age3 birch_05_age0 birch_05_age1 birch_05_age2 birch_05_age3 oak_01_age0 oak_01_age1 oak_01_age3 oak_02_age0 oak_02_age1 oak_02_age3 oak_03_age0 oak_03_age1 oak_03_age3 oak_04_age0 oak_04_age1 oak_04_age3 oak_05_age0 oak_05_age1 oak_05_age3 pine_01_age0 pine_01_age1 pine_01_age3 pine_02_age0 pine_02_age1 pine_02_age3 pine_03_age0 pine_03_age1 pine_03_age3 pine_04_age0 pine_04_age1 pine_04_age3 pine_05_age0 pine_05_age1 pine_05_age3; do
-            for kind in color shadow; do
+            for kind in color shadow wood_color wood_shadow; do
               resource="voxel3d/baked/$family-$kind.res"
               unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" "assets/$resource" | cmp - "$resource"
               echo "TAMU_APK_BAKED_RESOURCE_OK $resource"
