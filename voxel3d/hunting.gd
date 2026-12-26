@@ -448,8 +448,11 @@ func tick(dt: float,player_at: Vector3,player_health: float) -> float:
 			for id: String in hunters: due.append(id)
 			pack_targets_cache.clear()
 	else:
-		for id: String in hunters:
-			if runtime.granted.has(id): due.append(id)
+		# At most the shared Top-K grants, not a full hunter scan. Preserve
+		# the old provider insertion order for contests and combat.
+		for id: String in runtime.granted:
+			if hunters.has(id): due.append(id)
+		due.sort_custom(func(a: String,b: String) -> bool: return int(runtime.index_rank[a])<int(runtime.index_rank[b]))
 	if not due.is_empty():
 		var live_by_id: Dictionary={}
 		for id: String in due:

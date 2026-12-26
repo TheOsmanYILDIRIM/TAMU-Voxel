@@ -37,6 +37,8 @@ var frustum_signs := PackedFloat32Array()
 var frustum_rejected := 0
 var buckets: Dictionary = {}
 var hostile_buckets: Dictionary = {}
+var hostile_query_candidates: Dictionary = {}
+var hostile_query_cache_hits := 0
 var object_buckets: Dictionary = {}
 var actor_cell_buckets: Dictionary = {}
 # Stable source order is part of the old query contract. Only changed bucket
@@ -224,6 +226,7 @@ func interval(id: String) -> float:
 # The providers still own every mutable actor dictionary. Positions, health
 # and metadata are sampled at the same tick boundary as the previous index.
 func refresh_dynamic_index() -> void:
+	hostile_query_candidates.clear()
 	if records.size()!=indexed_order.size():
 		rebuild_dynamic_index(); return
 	var cursor_index:=0
@@ -274,6 +277,7 @@ func update_index_bucket(table: Dictionary,keys: Dictionary,id: String,next: Var
 	keys[id]=next
 
 func rebuild_dynamic_index() -> void:
+	hostile_query_candidates.clear()
 	# Membership changes also invalidate the static index even when the count
 	# is unchanged (e.g. one birth and one death in the same tick).
 	object_revision=-1
@@ -381,15 +385,25 @@ func nearby_hostile(at: Vector3,radius: float) -> bool:
 	var lo := spatial_key(at-Vector3.ONE*(radius+0.8))
 	var hi := spatial_key(at+Vector3.ONE*(radius+0.8))
 	var r2 := radius*radius
-	for z: int in range(lo.y,hi.y+1):
-		for x: int in range(lo.x,hi.x+1):
-			var key := Vector2i(x,z)
-			if not hostile_buckets.has(key): continue
-			for id: String in hostile_buckets[key]:
-				var a: Dictionary=records[id]
-				if float(a.get("health",0.0))<=0.0: continue
-				var body: Node3D=a["body"]
-				if is_instance_valid(body) and distance_sq(at,body.position)<=r2: return true
+	var key:=Vector4i(lo.x,lo.y,hi.x,hi.y)
+	# Cache only bucket membership within this index step. Health and exact
+	# moving positions are still read at the instant of each query.
+	var candidates: Array
+	if hostile_query_candidates.has(key):
+		candidates=hostile_query_candidates[key]
+		hostile_query_cache_hits+=1
+	else:
+		candidates=[]
+		for z: int in range(lo.y,hi.y+1):
+			for x: int in range(lo.x,hi.x+1):
+				var cell:=Vector2i(x,z)
+				if hostile_buckets.has(cell): candidates.append_array(hostile_buckets[cell])
+		hostile_query_candidates[key]=candidates
+	for id: String in candidates:
+		var a: Dictionary=records[id]
+		if float(a.get("health",0.0))<=0.0: continue
+		var body: Node3D=a["body"]
+		if is_instance_valid(body) and distance_sq(at,body.position)<=r2: return true
 	return false
 
 func nearby_ids(at: Vector3,radius: float,category: String) -> Array[String]:
@@ -551,7 +565,7 @@ func finish_pose() -> void:
 		pose_usec+=Time.get_ticks_usec()-pose_start; pose_start=0
 
 func metrics() -> Dictionary:
-	return {"actors":records.size(),"visible":visible_count,"hidden":hidden_count,"decisions":decisions,"paths":paths,"poses":pose_updates,"total_decisions":total_decisions,"total_paths":total_paths,"peak_decisions":peak_decisions,"peak_poses":peak_poses,"static_index_builds":static_index_builds,"dynamic_index_rebuilds":dynamic_index_rebuilds,"dynamic_bucket_edits":dynamic_bucket_edits,"ai_usec":ai_usec,"pose_usec":pose_usec,"ai_quota":ai_quota,"pose_quota":pose_quota,"coarse":coarse_count,"coarse_steps":coarse_steps,"full_steps":full_steps,"frustum_rejected":frustum_rejected}
+	return {"actors":records.size(),"visible":visible_count,"hidden":hidden_count,"decisions":decisions,"paths":paths,"poses":pose_updates,"total_decisions":total_decisions,"total_paths":total_paths,"peak_decisions":peak_decisions,"peak_poses":peak_poses,"static_index_builds":static_index_builds,"dynamic_index_rebuilds":dynamic_index_rebuilds,"dynamic_bucket_edits":dynamic_bucket_edits,"hostile_query_cache_hits":hostile_query_cache_hits,"ai_usec":ai_usec,"pose_usec":pose_usec,"ai_quota":ai_quota,"pose_quota":pose_quota,"coarse":coarse_count,"coarse_steps":coarse_steps,"full_steps":full_steps,"frustum_rejected":frustum_rejected}
 
 # One contact list for vegetation and future local environmental reactions.
 func contact_positions() -> Dictionary:
@@ -647,6 +661,12 @@ func motion_delta(id: String,dt: float,critical: bool=false) -> float:
 	if windowed and d>C.SIM_FAR*C.SIM_FAR:
 		coarse_accum[i]=0.0; coarse_flags[i]=0
 		return 0.0
+	# The near band is always full-rate. Avoid priority and hostile queries
+	# and preserve any accumulated coarse time on an exact wake.
+	if windowed and d<=C.SIM_NEAR*C.SIM_NEAR and coarse_accum[i]==0.0:
+		coarse_flags[i]=0
+		full_steps+=1
+		return dt
 	var limit := C.SIM_NEAR if windowed else (C.COARSE_EXIT if coarse_flags[i]!=0 else C.COARSE_ENTER)
 	var coarse: bool = not critical and d>limit*limit and not urgent_at_distance(id,d) and (windowed or profiles[id]["category"]=="prey")
 	if coarse:

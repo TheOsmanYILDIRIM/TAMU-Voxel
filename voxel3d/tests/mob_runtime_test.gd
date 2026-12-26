@@ -208,6 +208,19 @@ func hostile_query_parity() -> void:
 				var point := Vector3(float(x),0,0)
 				var expected := not index.nearby_ids(point,radius,"hunter").is_empty() or not index.nearby_ids(point,radius,"enemy").is_empty()
 				check(index.nearby_hostile(point,radius)==expected,"hostile query parity "+str(alive)+" "+str(x)+" "+str(radius))
+	# Repeated same-range queries may reuse membership but not stale health
+	# or the previous exact position. No gameplay-distance relaxation.
+	hunters["hunter"]["health"]=100.0
+	index.begin_step(DT,Vector3.ZERO)
+	check(index.nearby_hostile(Vector3(-8.0,0,0),0.3),"initial cached hostile hit")
+	var hits:=index.hostile_query_cache_hits
+	hunters["hunter"]["body"].position=Vector3(-7.5,0,0)
+	check(not index.nearby_hostile(Vector3(-8.0,0,0),0.3) and index.hostile_query_cache_hits>hits,"cached membership reads current position")
+	hunters["hunter"]["body"].position=Vector3(-8.1,0,0)
+	hunters["hunter"]["health"]=0.0
+	check(not index.nearby_hostile(Vector3(-8.0,0,0),0.3),"cached membership reads current health")
+	index.begin_step(DT,Vector3.ZERO)
+	check(index.hostile_query_candidates.is_empty(),"new step invalidates query cache")
 	for group: Dictionary in [hunters,enemies,prey]:
 		for member: Dictionary in group.values(): member["body"].queue_free()
 

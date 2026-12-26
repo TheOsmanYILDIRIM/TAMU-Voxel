@@ -126,6 +126,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install numpy scipy numba Pillow opencv-python-headless
+          python tools/bake_terrain_noise.py
           python tools/bake_o01.py
           test -s voxel3d/data/o01_actions.zip
           python tools/bake_defense.py --check
@@ -230,6 +231,7 @@ jobs:
           test -s "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk"
           unzip -Z1 "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" > "$RUNNER_TEMP/tamu-apk-files.txt"
           grep -F "assets/voxel3d/vegetation_atlas.png.import" "$RUNNER_TEMP/tamu-apk-files.txt"
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/terrain_noise_lattice.bin | cmp - voxel3d/data/terrain_noise_lattice.bin
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/taskabuk_animation.zip | cmp - voxel3d/data/taskabuk_animation.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/taskabuk_v5.zip | cmp - voxel3d/data/taskabuk_v5.zip
           for clip in idle walk run attack feed death; do

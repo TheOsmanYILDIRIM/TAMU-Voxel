@@ -2,6 +2,7 @@ extends RefCounted
 # Opt-in, real game A/B diagnosis. Never change default quality settings.
 const MODES := ["baseline","no_shadows","no_trees","no_vegetation","simple_terrain","no_nav_dispatch","no_mob_sim","no_mob_poses","no_stream_pump","baseline_end","walking_baseline"]
 const PLAY_MODES := ["live_baseline","live_single_shadow","live_baseline_end"]
+const NOISE_MODES := ["live_baseline","live_terrain_noise","live_baseline_end"]
 const OUTPUT := "user://TAMU-performance.log"
 const FILE_NAME := "TAMU-performance.log"
 var running := false
@@ -19,6 +20,7 @@ var saved_nodes: Array = []
 var saved_materials: Array = []
 var saved_shadow := true
 var saved_shadow_mode:=1
+var stage_noise_enabled:=false
 var active_modes: Array=[]
 var live_play:=false
 var stage_motion:=0.0
@@ -68,11 +70,14 @@ func restore(game: Node3D) -> void:
 	saved_materials.clear()
 	game.sun.shadow_enabled=saved_shadow
 	game.sun.directional_shadow_mode=saved_shadow_mode
+	game.set_terrain_noise_trial(false)
 func set_mode(game: Node3D,name: String) -> void:
 	restore(game)
 	mode=name
 	if mode=="no_shadows": game.sun.shadow_enabled=false
 	if mode=="live_single_shadow": game.sun.directional_shadow_mode=DirectionalLight3D.SHADOW_ORTHOGONAL
+	stage_noise_enabled=false
+	if mode=="live_terrain_noise": stage_noise_enabled=game.set_terrain_noise_trial(true)
 	for target: Variant in pages(game):
 		if mode=="no_trees":
 			hide_node(target.tree_batch_root)
@@ -90,19 +95,19 @@ func set_mode(game: Node3D,name: String) -> void:
 	stage_motion=0.0; stage_attacks=0; stage_damage_events=0; stage_seam_changes=0; stage_paused_us=0; sampled_us=0
 	last_position=game.player.global_position; last_hp=game.hp; last_attack_cooldown=game.attack_cooldown
 	last_sector=game.active_sector; last_region=game.region
-func start(game: Node3D,warm: float=2.5,duration: float=8.0,live: bool=false) -> void:
+func start(game: Node3D,warm: float=2.5,duration: float=8.0,live: bool=false,experiment: String="shadow") -> void:
 	if running: stop(game)
 	saved_shadow=game.sun.shadow_enabled
 	saved_shadow_mode=game.sun.directional_shadow_mode
 	live_play=live
-	active_modes=PLAY_MODES.duplicate() if live else MODES.duplicate()
+	active_modes=(NOISE_MODES.duplicate() if experiment=="noise" else PLAY_MODES.duplicate()) if live else MODES.duplicate()
 	initial_position=game.player.global_position
 	warm_usec=int(warm*1000000.0); sample_usec=int(duration*1000000.0)
 	stages.clear(); index=0; running=true; download_path=""; backup_saved=false
 	last_export_error=""; public_name=""
 	report={"schema":1,"device":OS.get_model_name(),"os":OS.get_name(),"os_version":OS.get_version(),"cpu":OS.get_processor_name(),"gpu":RenderingServer.get_video_adapter_name(),"gpu_api":RenderingServer.get_video_adapter_api_version(),"renderer":RenderingServer.get_current_rendering_method(),"godot":Engine.get_version_info().get("string",""),"started":Time.get_datetime_string_from_system(),"window_px":str(DisplayServer.window_get_size()),"viewport_px":str(game.get_viewport().get_visible_rect().size),"fps_cap":Engine.max_fps,"vsync":int(DisplayServer.window_get_vsync_mode()),"warm_seconds":warm,"sample_seconds":duration,"tree_mode":str(game.tree_bake_ok)}
 	report["schema"]=2
-	report["profile"]="live_play_65s" if live_play else "short_diagnostic"
+	report["profile"]=("live_noise_ab_65s" if experiment=="noise" else "live_play_65s") if live_play else "short_diagnostic"
 	report["default_shadow_mode"]=saved_shadow_mode
 	set_mode(game,active_modes[0])
 func monitor(id: int) -> Variant:
@@ -176,7 +181,8 @@ func finish_stage() -> void:
 	summary["paused_seconds"]=float(stage_paused_us)/1000000.0
 	summary["sampled_seconds"]=sum/1000.0
 	summary["complete_sample"]=sum>=sample_usec/1000.0
-	summary["valid_live_sample"]=live_play and sum>=sample_usec/1000.0 and stage_motion>=3.0 and stage_attacks>0
+	summary["noise_lattice_active"]=stage_noise_enabled
+	summary["valid_live_sample"]=live_play and sum>=sample_usec/1000.0 and stage_motion>=3.0 and stage_attacks>0 and (mode!="live_terrain_noise" or stage_noise_enabled)
 	stages.append({"summary":summary,"frames":rows.duplicate(true),"snapshots":snapshots.duplicate(true)})
 	print("TAMU_PERF_STAGE ",JSON.stringify(summary))
 func tick(game: Node3D) -> void:

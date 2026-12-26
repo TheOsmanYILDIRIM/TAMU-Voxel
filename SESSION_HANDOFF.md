@@ -1,5 +1,10 @@
 # Session handoff
 
+## 2026-12-26 — P2 telefon A/B ve P3 mevcut coarse scheduler maliyeti
+
+Noise lattice önceki CI'da kalite yakın ancak %3–4 yavaş; üretim hash shader'ı aynen kalır. Mevcut ayarlara ayrı 3×65 sn arazi A/B (baseline/lattice/baseline) eklendi; generated R8 4 MiB sadece debug dağıtımına, ortak shader/texture cache, uzak sayfalar ve restore dahil; veri yoksa test çalışmaz. P3'te 5 Hz coarse movement zaten vardı. Bu commit tekrar hostile bucket adaylarını aynı tick içinde cache'ler, sağlık/konumu anlık doğrular; yakın bandın sıfır birikimli tam-rate fast path'i ve hunter Top-K grant listesi eski sıralamayla korunur. Coarse zaman/tehdit/temas, 60 Hz oyuncu ve savaş değişmez. Provider tüm döngülerini daha seyrek çağırmak henüz güvenli/parite kanıtlı değil; bu commit tam scheduler rewrite değildir. Native directional atlas cache stock Godot API ile statik/dinamik ayrı katman olarak yapılamaz; motor renderer patch'i ayrı açık. CI ve fiziksel cihaz doğrulaması açık.
+
+
 ## 2026-12-26 — P1 GPU gölge yönü adayı ve P2 önceki deney kararı
 
 Ağaçların array shadow kartı için tek paylaşılan shader basis adayı: sabit world center/scale, GPU vertex dönüşü, muhafazakâr culling margin; non-array fallback aynı CPU yolunda. Varsayılan kapalı. Gerçek Godot A/B dört görüntü çifti (14/24 m ve iki güneş açısı), kanal farkı ve ışıkta sıfır transform/custom rewrite kontrolü. Bu yöntem directional atlas'ın her kare render edilmesini kaldırmaz; stock motorun native cache çalışması ayrı. Önceki noise lattice run 51822028552: 14.52→13.98 FPS wide, 18.89→18.25 near llvmpipe; ikinci baseline 14.56/18.87. İki mesafe, iki rota karesi açıldı; doku/renk görünümü yakın fakat hız kazancı yok, varsayılan hash korunuyor. LOG geri yükleme testi gerçek disk byte doğrulamasını korur, JSON sayı biçimi yerine parse edilen raporun eşitliğini denetler. Bu commit henüz CI/görsel/cihaz onayı değil.

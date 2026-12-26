@@ -38,6 +38,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install numpy scipy numba Pillow opencv-python-headless
+          python tools/bake_terrain_noise.py
           python tools/bake_o01.py
           test -s voxel3d/data/o01_actions.zip
           python tools/bake_defense.py --check
@@ -397,6 +398,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install numpy scipy numba Pillow opencv-python-headless
+          python tools/bake_terrain_noise.py
           python tools/bake_o01.py
           test -s voxel3d/data/o01_actions.zip
           python tools/bake_defense.py --check

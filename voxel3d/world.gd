@@ -104,6 +104,9 @@ var decor_build_changed := Vector2i(999,999)
 var decor_build_extent := 0
 var water: MeshInstance3D
 var grass_material: ShaderMaterial
+static var terrain_noise_trial := false
+static var terrain_noise_texture: Texture2D
+static var terrain_noise_shader: Shader
 var tree_batch_root: Node3D
 var tree_batches: Dictionary = {}
 var tree_batch_membership: Dictionary = {}
@@ -159,6 +162,7 @@ func setup(seed_number: int, is_cave: bool, delta: Dictionary, legacy: bool = fa
 	grass_material.set_shader_parameter("ice_detail",preload("res://voxel3d/ice_detail.png"))
 	grass_material.set_shader_parameter("terrain_v4",not legacy)
 	grass_material.set_shader_parameter("diagnostic_simple",false)
+	apply_terrain_noise_trial()
 	var palette := VoxelColorPalette.new()
 	palette.set_color(0,Color(0,0,0,0))
 	var colors: Array[Color] = Rules.COLORS.duplicate()
@@ -1287,6 +1291,34 @@ func sync_tree_batches(shadow_only: bool = false,dirty: Dictionary = {}) -> void
 		if color_node.multimesh.visible_instance_count!=count: color_node.multimesh.visible_instance_count=count
 		group["active_count"]=count
 	if not shadow_only: refresh_tree_batch_count()
+
+# The candidate was slower on desktop software GL. It is shipped only as an
+# explicit A/B diagnostic, and the original shader stays the default.
+static func prepare_terrain_noise_lattice() -> bool:
+	if terrain_noise_shader!=null and terrain_noise_texture!=null: return true
+	var shader_path:="res://voxel3d/terrain_noise_candidate.gdshader"
+	var data_path:="res://voxel3d/data/terrain_noise_lattice.bin"
+	if not ResourceLoader.exists(shader_path) or not FileAccess.file_exists(data_path): return false
+	var bytes:=FileAccess.get_file_as_bytes(data_path)
+	if bytes.size()!=2048*2048: return false
+	terrain_noise_shader=load(shader_path) as Shader
+	if terrain_noise_shader==null: return false
+	var image:=Image.create_from_data(2048,2048,false,Image.FORMAT_R8,bytes)
+	terrain_noise_texture=ImageTexture.create_from_image(image)
+	return terrain_noise_texture!=null
+
+func apply_terrain_noise_trial() -> void:
+	if grass_material==null: return
+	var enabled:=terrain_noise_trial and prepare_terrain_noise_lattice()
+	var selected: Shader=terrain_noise_shader if enabled else preload("res://voxel3d/terrain.gdshader")
+	if grass_material.shader==selected: return
+	var values: Dictionary={}
+	for parameter: String in ["grass_detail","rock_detail","soil_detail","sand_detail","mud_detail","gravel_detail","moss_detail","ore_mask","snow_detail","ice_detail","terrain_v4","diagnostic_simple","grass_detail_strength","grass_tile_metres"]:
+		values[parameter]=grass_material.get_shader_parameter(parameter)
+	grass_material.shader=selected
+	for parameter: String in values:
+		if values[parameter]!=null: grass_material.set_shader_parameter(parameter,values[parameter])
+	if enabled: grass_material.set_shader_parameter("noise_lattice",terrain_noise_texture)
 
 func update_tree_light(daylight: float, sun_basis: Basis) -> void:
 	VoxelTrees.set_lighting(daylight)

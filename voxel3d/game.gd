@@ -1234,7 +1234,7 @@ func toggle_performance_probe() -> void:
 	perf_probe.start(self)
 	message("Tanı başladı. Son yürüme aşamasına kadar aynı yerde kal.")
 
-func toggle_live_performance_probe() -> void:
+func toggle_live_performance_probe(experiment: String="shadow") -> void:
 	clear_panel()
 	if perf_probe.running:
 		perf_probe.stop(self)
@@ -1243,9 +1243,22 @@ func toggle_live_performance_probe() -> void:
 	if not ready_world or paused_game or death or not tree_bake_finished:
 		message("Ölçüm için yüklenmiş ve duraklatılmamış canlı dünya gerekli.")
 		return
+	if experiment=="noise" and not World.prepare_terrain_noise_lattice():
+		message("Arazi A/B paketi bu derlemede yok.")
+		return
 	performance_hud.visible=true
-	perf_probe.start(self,5.0,65.0,true)
-	message("3 × 65 sn: her aşamada benzer şekilde yürü ve savaş. Gölge ayarı geçici.")
+	perf_probe.start(self,5.0,65.0,true,experiment)
+	message("3 × 65 sn: aynı rotada yürü ve savaş. "+("Orta aşama arazi noise deneyi." if experiment=="noise" else "Gölge ayarı geçici."))
+
+func set_terrain_noise_trial(enabled: bool) -> bool:
+	if enabled and not World.prepare_terrain_noise_lattice(): return false
+	World.terrain_noise_trial=enabled
+	if is_instance_valid(world): world.apply_terrain_noise_trial()
+	for target: World in stream_pages.values():
+		if is_instance_valid(target): target.apply_terrain_noise_trial()
+	for target: World in stream_warm_pages.values():
+		if is_instance_valid(target): target.apply_terrain_noise_trial()
+	return true
 
 func finish_performance_probe() -> void:
 	if OS.get_name()=="Android" and perf_probe.save_public():
@@ -1577,6 +1590,7 @@ func show_settings() -> void:
 	button(box,"FPS / performans aç-kapat",toggle_performance)
 	button(box,"Performans tanısı: başlat / durdur",toggle_performance_probe)
 	button(box,"65 sn canlı oyun testi: başlat / durdur",toggle_live_performance_probe)
+	button(box,"65 sn arazi noise A/B deneyi",func(): toggle_live_performance_probe("noise"))
 	button(box,"Performans LOG dosyasını kaydet",export_performance_probe)
 	button(box,"Sesi aç / kapat",func(): AudioServer.set_bus_mute(0,not AudioServer.is_bus_mute(0)))
 
@@ -2670,6 +2684,7 @@ func advance_seam(delta: float) -> void:
 	if S.valid_nav(after) and after!=destination: request_player_path([after])
 
 func _exit_tree() -> void:
+	World.terrain_noise_trial=false
 	if is_instance_valid(stream_ecology_target): cancel_stream_ecology()
 	if stream_worker!=null:
 		stream_worker.wait_to_finish()

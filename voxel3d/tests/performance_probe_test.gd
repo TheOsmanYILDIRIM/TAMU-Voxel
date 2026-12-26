@@ -54,6 +54,14 @@ func run() -> void:
 	probe.rows.append({"frame_ms":30.0,"cpu_us":{"fixture":100}})
 	probe.stop(game)
 	check(not probe.report["completed"] and probe.report["stages"].size()==1 and not probe.report["stages"][0]["summary"]["complete_sample"],"manual stop retains partial frame data")
+	probe.start(game,0.0,65.0,true,"noise")
+	check(probe.active_modes==Probe.NOISE_MODES,"terrain candidate isolated A/B plan")
+	probe.set_mode(game,"live_terrain_noise")
+	if FileAccess.file_exists("res://voxel3d/data/terrain_noise_lattice.bin"):
+		check(probe.stage_noise_enabled and game.world.grass_material.shader.resource_path.ends_with("terrain_noise_candidate.gdshader"),"actual terrain candidate activated")
+	probe.set_mode(game,"live_baseline_end")
+	check(game.world.grass_material.shader.resource_path.ends_with("/terrain.gdshader"),"exact original terrain shader restored")
+	probe.stop(game)
 	game.queue_free()
 	await process_frame
 	print("PERF_PROBE_FAILURES=",failures)
