@@ -1,0 +1,61 @@
+name: TAMU - isolated native terrain grid comparison
+on:
+  push:
+    branches: ['main']
+    paths:
+      - '.github/workflows/terrain-grid-comparison.yml'
+      - 'voxel3d/tests/terrain_grid_comparison.gd'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  terrain-grid:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install exact game engine and native Voxel Tools
+        run: |
+          set -euo pipefail
+          archive=Godot_v4.7.2-stable_linux.x86_64.zip
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          echo "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  $RUNNER_TEMP/$archive" | sha512sum -c
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot-bin"
+          mv "$RUNNER_TEMP/godot-bin/Godot_v4.7.2-stable_linux.x86_64" "$RUNNER_TEMP/godot-bin/godot"
+          chmod +x "$RUNNER_TEMP/godot-bin/godot"
+          echo "$RUNNER_TEMP/godot-bin" >> "$GITHUB_PATH"
+          bash voxel3d/install_voxel.sh
+      - name: Isolate original generator, mesher and production shader
+        run: |
+          set -euo pipefail
+          mini="$RUNNER_TEMP/terrain-grid"
+          mkdir -p "$mini/voxel3d/tests" "$RUNNER_TEMP/terrain-grid-results"
+          cp -a addons "$mini/"
+          cp voxel3d/{terrain.gd,scale.gd,world_rules.gd,terrain.gdshader,grass_detail.png,rock_detail.png,soil_detail.png,sand_detail.png,mud_detail.png,gravel_detail.png,moss_detail.png,ore_mask.png,snow_detail.png,ice_detail.png} "$mini/voxel3d/"
+          cp voxel3d/tests/terrain_grid_comparison.gd "$mini/voxel3d/tests/"
+          printf 'config_version=5\n[application]\nconfig/name="TAMU terrain grid test"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\nlights_and_shadows/directional_shadow/size=1024\n' > "$mini/project.godot"
+          timeout 90 godot --headless --editor --path "$mini" --import 2>&1 | tee "$RUNNER_TEMP/terrain-grid-results/import.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed loading resource' "$RUNNER_TEMP/terrain-grid-results/import.log"; then exit 1; fi
+      - name: Render same physical terrain at four resolutions and repeat baseline
+        run: |
+          set -euo pipefail
+          export TAMU_TERRAIN_OUTPUT="$RUNNER_TEMP/terrain-grid-results"
+          for entry in 20-start 40 50 100 20-end; do
+            export TAMU_TERRAIN_CM="${entry%%-*}"
+            export TAMU_TERRAIN_TAG="$entry"
+            timeout 480 xvfb-run -a -s "-screen 0 540x960x24" godot --path "$RUNNER_TEMP/terrain-grid" --resolution 540x960 --windowed --audio-driver Dummy --disable-vsync -s res://voxel3d/tests/terrain_grid_comparison.gd 2>&1 | tee "$TAMU_TERRAIN_OUTPUT/$entry.log"
+            grep -F "TAMU_TERRAIN_GRID_OK $TAMU_TERRAIN_CM" "$TAMU_TERRAIN_OUTPUT/$entry.log"
+            test -s "$TAMU_TERRAIN_OUTPUT/$entry.json"
+            for site in center rugged; do
+              for zoom in 14 24; do test -s "$TAMU_TERRAIN_OUTPUT/$entry-$site-$zoom.png"; done
+            done
+            if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|TAMU_TERRAIN_GRID_FAIL' "$TAMU_TERRAIN_OUTPUT/$entry.log"; then exit 1; fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TAMU-native-terrain-grid
+          path: ${{ runner.temp }}/terrain-grid-results/
+          if-no-files-found: error

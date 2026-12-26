@@ -1,5 +1,10 @@
 # Session handoff
 
+## 2026-12-26 — 20/40/50/100 cm arazi karşılaştırması
+
+Gövde A/B aaef596 fast APK 51976321894 başarı; gerçek packaged lazy cache TAMU_WOOD_LAZY_OK ve probe lifecycle PERF_PROBE_FAILURES=0, fiziksel telefon ölçümü açık. Statik/dinamik directional shadow cache Godot GL Compatibility motor değişikliği gerektirir, mevcut stock Godot 4.7.2 + Voxel Tools GDExtension dağıtımında uygulanmadı. Kullanıcı sırayla optimizasyon istediği için arazi deneyine geçildi. İzole native VoxelTerrain + VoxelMesherCubes (greedy), orijinal 20cm generator ve üretim shader'ı, 40/50/100cm merkez örnekleme + yükseklik quantization, aynı seed, fiziksel alan ve kamera, iki site × iki zoom, 20cm başlangıç/son tekrar. Ölçümler: gerçek render FPS/p95/p99, draw/primitive, görünür terrain ready, native stats, 57.600 orijinal kolon yükseklik hatası ve 0.4m adım eşiği proxy. Su/bitki/hayvan/gerçek navigation ve save entegrasyonu yok; generator ön hesaplama aynı tutulduğundan yeni native generator hız kazancı iddia edilmez. Varsayılan 20cm lattice aynen durur. Sonuç/görsel doğrulama açık.
+
+
 ## 2026-12-26 — gövde impostor V2 sonuç ve telefon A/B
 
 Run 51975114133 başarılı. 17922682309 artifact dört çift ve 14m crop gerçekten açıldı: 512px ince dalları iyileştiriyor, ama gerçek mesh'e göre düzleşmiş ışık/kenar farkı sürüyor. 8628→16 üçgen; tüm oyun FPS kazancı kanıtı değil. Varsayılan değiştirilmedi. Ayarlarda ayrı 3×65sn gövde impostor A/B; orta aşama packaged lazy yolunu etkinleştirir, baseline ve stop geri alır, snapshot gerçek görünür wood cards, occluded tree sayısı ve cache ailelerini kaydeder. Aday sahnede hiç kullanılmazsa test geçersiz; aynı rota ve ağacın altından geçme gerekli. Startup fixture gerçek paketlenmiş kaynağı, cache sınırını, görünürlük/mesh referans bırakma/yeniden edinme ve restore'u denetler. Fiziksel Android ve yeni CI açık. Native gölge cache sonraki iş; görsel ödün varsayılan olarak kabul edilmedi.
