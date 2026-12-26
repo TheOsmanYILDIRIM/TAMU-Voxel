@@ -1,5 +1,10 @@
 # Session handoff
 
+## 2026-12-26 — grass crop rejection / discard-only A/B
+
+ca33524 fast 51981748901 ve full 51981748907 başarılı. Artifact 17925576350 sekiz kare açıldı; görüntü farkı düşük ve baseline-end drift ile benzer. 8538 plant, tüm 15 rect=(0,0,1,1), güvenli alan tasarrufu sıfır. 14m baseline 15.87/15.94, crop 15.86/15.93; 24m baseline 13.15/13.10, crop 12.26/13.16 FPS. Aday reddedildi; üretim değişmedi. İkinci yöntem test-only shader ALPHA ve ALPHA_SCISSOR_THRESHOLD çıktılarını kaldırıp aynı 0.45 discard, atlas, vertex, palette, ışığı korur. Compatibility opaque pipeline kazanımı olası, görsel/depth/blend farkı varsa reddedilecek. Aynı 8 A/B kare, aynı benchmark; curved pool ve üretim shader'ı değiştirilmedi. Telefon FPS bilinmiyor.
+
+
 ## 2026-12-26 — native terrain grid sonuçları / çimen overdraw adayı
 
 Run 51980399868 başarı, artifact 17924237912 indirildi; 20 gerçek görüntü 5 sütun × 4 görünüm olarak açıldı. 20cm başlangıç/son ortalama 39.17 FPS; 40cm 50.92 (+30%), 50cm 55.76 (+42%), 100cm 64.62 (+65%). 57.600 kolon MAE 0/0.1023/0.1345/0.2413m, max 0/0.4/0.4/0.8m. 6272 yükseklik-adım proxy kenar farkı 0/5/1095/499; 100cm 2488 kolon >0.4m. Her görünümde 25 dik collision probe 0 miss, 0 mismatch; raster tek piksel kusurları her boyutta var. 40cm en dengeli fakat basamaklar büyüyor; 50/100 daha belirgin görsel/oynanış kaybı. Native surface-only llvmpipe, su/bitki/AI yok; Android FPS değil. Kullanıcı onayı olmadan 20cm değiştirilmedi.
