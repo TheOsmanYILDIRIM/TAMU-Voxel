@@ -2,7 +2,8 @@ config_version=5
 [application]
 config/name="TAMU Voxel 3D Wilderness"
 config/icon="res://voxel3d/icon.svg"
-run/main_scene="res://voxel3d/main.tscn"
+run/main_scene="res://voxel3d/boot.tscn"
+boot_splash/bg_color=Color(0.075, 0.105, 0.09, 1)
 run/max_fps=60
 config/features=PackedStringArray("4.7", "GL Compatibility")
 [autoload]

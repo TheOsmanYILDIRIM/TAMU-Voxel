@@ -202,6 +202,17 @@ jobs:
               cp "voxel-captures/baked/$family-$kind.res" voxel3d/baked/
             done
           done
+      - name: Verify actual startup screen and optional test enemy
+        run: |
+          set -euo pipefail
+          timeout 120 xvfb-run -a -s "-screen 0 540x960x24" godot --path . --resolution 540x960 --windowed --audio-driver Dummy -s res://voxel3d/tests/startup_test.gd 2>&1 | tee "$RUNNER_TEMP/tamu-startup.log"
+          grep -F TAMU_STARTUP_TEST_OK "$RUNNER_TEMP/tamu-startup.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|FAIL:|TAMU_BOOT_FAILED' "$RUNNER_TEMP/tamu-startup.log"; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TAMU-startup-visual
+          path: ${{ runner.temp }}/tamu-startup-*.png
+          if-no-files-found: error
       - name: Export and verify Android debug APK
         run: |
           set -euo pipefail

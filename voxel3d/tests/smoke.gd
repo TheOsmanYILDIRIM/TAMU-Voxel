@@ -431,6 +431,8 @@ func verify_v4(scene: PackedScene) -> void:
 	check(game.player_character.position==Vector3.ZERO,"ambient preserves visual host root")
 	check(game.world.swim_profile(game.player.position).y<game.SWIM_DEPTH,"dry starter is not swimming")
 	# Test the real damage path and render hook, without changing HP rules.
+	check(not is_instance_valid(game.enemy),"V4 starts without the old test enemy")
+	check(game.spawn_test_enemy(),"explicit V4 test enemy spawn")
 	if is_instance_valid(game.enemy):
 		game.enemy.position=game.player.position+Vector3(0,0,1)
 		game.hp=100.0

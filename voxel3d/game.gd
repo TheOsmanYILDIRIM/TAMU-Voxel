@@ -337,7 +337,6 @@ func retire_active_page() -> World:
 		retired.ecology["population"]=capture_population_context()
 		var id := MobConfig.initial_id("core:legacy_enemy",0,region)
 		if is_instance_valid(enemy):
-			if enemy_hp>0: dormant_mobs[id]=MobConfig.capture_actor(id,{"cell":enemy_nav_cell,"health":enemy_hp},region)
 			retired.objects.erase(id)
 			enemy.free()
 		var runtime: MobRuntime=retired.ecology["runtime"]
@@ -392,6 +391,8 @@ func switch_region(next: String, spawn: Vector2i,preserve_population: bool=true,
 	region = next
 	active_sector=Vector2i.ZERO if legacy_generation else page
 	dormant_mobs=state().get("mob_state",{}).get("actors",{}).duplicate(true) if not legacy_generation else {}
+	# Old V4 automatic test enemies are retired on entry; test actors are session-local.
+	if not legacy_generation: dormant_mobs.erase(MobConfig.initial_id("core:legacy_enemy",0,region))
 	var saved_actors: Variant=dormant_mobs if not legacy_generation and state().has("mob_state") else null
 	if is_instance_valid(prepared_world):
 		world=prepared_world
@@ -760,6 +761,8 @@ func populate_random_resource(target: World,page_record: Dictionary,layer: Strin
 	spawn_resource_in(target,page_record,layer,p, kind)
 
 func populate_enemy() -> void:
+	# Preserve the explicit V3 regression fixture, never auto-spawn in live V4.
+	if not legacy_generation: return
 	var enemy_id := MobConfig.initial_id("core:legacy_enemy",0,region)
 	enemy_hp = MobConfig.ENEMY_HEALTH
 	enemy_mode = "roam"
@@ -770,7 +773,57 @@ func populate_enemy() -> void:
 		enemy_nav_cell = world.cell_at(enemy.position)
 		enemy_target_cell = enemy_nav_cell
 
+# Explicit test-only actor, no auto-spawn, save record, duplicate or permanent XP.
+func spawn_test_enemy() -> bool:
+	if legacy_generation or not ready_world or death or mob_runtime==null:
+		message("Test düşmanı için canlı dünya gerekli.")
+		return false
+	if is_instance_valid(enemy):
+		message("Test düşmanı zaten canlı.")
+		return false
+	var id := MobConfig.initial_id("core:legacy_enemy",0,region)
+	if world.objects.has(id):
+		message("Önceki düşman henüz temizlenmedi.")
+		return false
+	# Bounded connected search: reachable dry position within alert range,
+	# never inside the player, a resource or another actor.
+	var origin := world.player_cell
+	var queue: Array[Vector2i]=[origin]
+	var seen: Dictionary={origin:true}
+	var cursor := 0
+	while cursor<queue.size():
+		var p := queue[cursor]
+		cursor+=1
+		var distance := Vector2(p-origin).length()*S.NAV_M
+		if distance>=3.0 and distance<=6.0 and world.dry(p) and not world.reserved.has(p) and not mob_runtime.mob_occupied(world,p,"core:legacy_enemy",id):
+			world.cancel_path("enemy")
+			enemy_path_token=-1
+			enemy_route.clear()
+			enemy_repath=0.0
+			enemy_nav_revision=-1
+			enemy_hp=MobConfig.ENEMY_HEALTH
+			enemy_mode="roam"
+			enemy_timer=0.0
+			enemy=world.spawn_object(id,"enemy",p,false)
+			enemy_visual=enemy.get_node("EnemyVisual") as Node3D
+			enemy_nav_cell=p
+			enemy_target_cell=p
+			enemy_previous=enemy.position
+			enemy_visual_height=enemy.position.y
+			enemy_records[id]={"body":enemy,"health":enemy_hp}
+			mob_runtime.begin_step(0.0,player.position)
+			message("Test düşmanı çağrıldı.")
+			return true
+		for d: Vector2i in [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]:
+			var q := p+d
+			if seen.has(q) or Vector2(q-origin).length()*S.NAV_M>6.0 or not world.can_step(p,q): continue
+			seen[q]=true
+			queue.append(q)
+	message("Yakında güvenli doğma noktası bulunamadı.")
+	return false
+
 func restore_saved_enemy() -> void:
+	if not legacy_generation: return
 	var id := MobConfig.initial_id("core:legacy_enemy",0,region)
 	if not dormant_mobs.has(id): return
 	var record: Dictionary=dormant_mobs[id]
@@ -1498,6 +1551,9 @@ func show_map() -> void:
 func show_settings() -> void:
 	var box := panel("Ayarlar / Kayıt")
 	if not legacy_generation:
+		button(box,"Test düşmanını çağır / yeniden doğur",func():
+			if spawn_test_enemy(): clear_panel())
+	if not legacy_generation:
 		button(box,"Karakter kişiselleştirme",show_customization)
 		button(box,"Taşkabuk modelini incele",show_taskabuk_preview)
 		button(box,"Taşkabuk impostor deneyi",show_taskabuk_impostor_preview)
@@ -1691,7 +1747,7 @@ func attack() -> void:
 	enemy_hp -= 10 + strength*2
 	if enemy_hp <= 0:
 		var id := String(enemy.get_meta("id"))
-		state()["removed"][id] = true
+		if legacy_generation: state()["removed"][id] = true
 		world.remove_object(id)
 		world.cancel_path("enemy")
 		enemy_path_token=-1
@@ -1699,7 +1755,7 @@ func attack() -> void:
 		enemy_visual = null
 		enemy_records.erase(id)
 		selected = ""
-		award_xp(15)
+		if legacy_generation: award_xp(15)
 	message("Saldırı")
 
 func tick_enemy(delta: float) -> void:
@@ -2804,9 +2860,8 @@ func capture_mob_state() -> Dictionary:
 	for provider: Node in prey_groups:
 		if is_instance_valid(provider): actors.merge(provider.save_live_records(),true)
 	if is_instance_valid(hunting): actors.merge(hunting.save_live_records(),true)
-	if is_instance_valid(enemy) and enemy_hp>0:
-		var id := MobConfig.initial_id("core:legacy_enemy",0,region)
-		actors[id]=MobConfig.capture_actor(id,{"cell":enemy_nav_cell,"health":enemy_hp},region)
+	# Test enemy is deliberately not persisted in V4.
+	actors.erase(MobConfig.initial_id("core:legacy_enemy",0,region))
 	for id: Variant in actors.keys():
 		if state()["removed"].has(id): actors.erase(id)
 	return {"version":1,"actors":actors}
