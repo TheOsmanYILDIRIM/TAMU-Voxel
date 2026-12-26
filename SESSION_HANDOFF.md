@@ -1,5 +1,10 @@
 # Session handoff
 
+## 2026-12-26 — gövde impostor V2: yakın detay ve sınırlı cache
+
+İlk APK run 51973556770 başarı; 80 kaynak, dört ağaçta 8628→16 üçgen. 17921708199 A/B artifact'ının dört çifti ve 14 m orijinal piksel crop açıldı. 256px olgun gövdede ince dallar yumuşuyor; gölge farkları da var. İlk sürüm etkinleştirilmedi. V2 olgun color 512, genç/sapling 256, olgun shadow 256, küçük shadow 128. Packaged normal açılışta tüm gövde texture'ları yüklenmez; aday açılırsa en fazla 8 yakın zamanda kullanılmış aile artı aktif occluded aileler, gizlenince quad mesh referansı bırakılır. İlk kullanım disk yüklemesi kaynaklı spike riski hâlâ ölçülmeli. Görsel ve Android cihaz doğrulaması açık, varsayılan kapalı. Mevcut tam ağaç ve gameplay kaynakları değişmedi.
+
+
 ## 2026-12-26 — occlusion sırasında gerçek gövde yerine impostor adayı
 
 Kullanıcı yakın ağaçlarda yaprak gizlenince gerçek mesh'e dönüşü gereksiz buldu ve sırayla optimizasyon istedi. Normal 80 tam ağaç color/shadow kaynakları, batching, hasat, collider, konum ve yaprak gizleme koşulu aynen korunur. Yalnız occluded ağaç için onaylı wood mesh'ten ayrı 128/256 color + 128 shadow, gerçek oyun kamera/ışık çerçevesi; iki quad yalnız ihtiyaçta oluşturulur, görünür gövde geometrisi devre dışı kalır. Dünya ışığı yalnız aktif wood shadow'ları yönlendirir. Aday varsayılan kapalı, debug APK kaynakları paketlenir, normal açılış ek texture yüklemez; dört in-game A/B çifti ve gerçek kaynak triangle sayıları CI'da. Görsel inceleme sonrası varsayılan kararı; fiziksel cihaz kazancı ölçülmedi. Doku GPU belleği yüklenirse teorik yaklaşık 23.3 MiB ek (mip'li RGBA8); gerçek ölçüm gerekli. Native statik shadow cache, terrain voxel alternatifleri ve çimen sonraki adımlar. Beyin kanonik snapshot önceki oturumlarda doğrulanmadığı için mükerrer görev açılmadı.

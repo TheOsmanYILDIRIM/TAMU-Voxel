@@ -31,6 +31,9 @@ static var gpu_shadow_basis:=Basis.IDENTITY
 const WOOD_TRIAL_DEFAULT := false
 static var wood_impostor_enabled := WOOD_TRIAL_DEFAULT
 static var wood_baked: Dictionary={}
+const WOOD_CACHE_LIMIT := 8
+static var wood_lazy := false
+static var wood_recent: Array[String]=[]
 static var active_wood_shadows: Dictionary={}
 static var wood_light_basis := Basis.IDENTITY
 static var wood_light_ready := false
@@ -539,7 +542,11 @@ static func set_occluded(root: Node3D, hidden: bool) -> void:
 	var individual := not bool(root.get_meta("voxel_batched",false))
 	card.visible = individual and not hidden
 	shadow.visible = individual and not hidden
-	var use_wood_card:=hidden and wood_impostor_enabled and wood_baked.has(str(root.get_meta("voxel_tree_v2")))
+	var family:=str(root.get_meta("voxel_tree_v2"))
+	var use_wood_card:=hidden and wood_impostor_enabled
+	if use_wood_card and wood_lazy:
+		use_wood_card=ensure_wood_family(family,wood.mesh.get_aabb())
+	else: use_wood_card=use_wood_card and wood_baked.has(family)
 	if use_wood_card: install_wood_cards(root)
 	var wood_card:=root.get_node_or_null("VoxelWoodImpostor") as MeshInstance3D
 	var wood_shadow:=root.get_node_or_null("VoxelWoodShadow") as MeshInstance3D
@@ -551,7 +558,12 @@ static func set_occluded(root: Node3D, hidden: bool) -> void:
 			var mat:=wood_card.mesh.material as ShaderMaterial
 			mat.set_shader_parameter("light_factor",clampf(last_light_factor,0.4,1.0) if last_light_factor>=0.0 else 1.0)
 			active_wood_shadows[root.get_instance_id()]=weakref(wood_shadow)
-		else: active_wood_shadows.erase(root.get_instance_id())
+		else:
+			active_wood_shadows.erase(root.get_instance_id())
+			if wood_lazy:
+				wood_card.mesh=null
+				wood_shadow.mesh=null
+				trim_wood_cache()
 	else: use_wood_card=false
 	wood.visible = hidden and not use_wood_card
 	crown.visible = false
@@ -582,14 +594,66 @@ static func set_lighting(daylight: float) -> void:
 		touched[mat.get_instance_id()]=true
 		mat.set_shader_parameter("light_factor",factor)
 
-# Wood-only frames use the same authored source, camera, light and alpha
-# threshold. A smaller capture is sufficient for the narrow hidden trunk.
+# The first 256px mature trial softened fine branches at 14m zoom.
+# Higher resolution is limited to occlusion-only resources; the full canopy
+# resources and their approved filtering remain unchanged.
 static func wood_bake_size(family: String,kind: String) -> int:
-	if kind=="wood_shadow" or family.ends_with("_age0") or family.ends_with("_age1"): return 128
-	return 256
+	var small:=family.ends_with("_age0") or family.ends_with("_age1")
+	if kind=="wood_shadow": return 128 if small else 256
+	return 256 if small else 512
+
+static func load_wood_fit(family: String,kind: String,bounds: AABB) -> Dictionary:
+	var direction:=Basis.from_euler(BAKE_LIGHT*PI/180.0).z if kind=="wood_shadow" else VIEW_DIR
+	var resolution:=wood_bake_size(family,kind)
+	var path:="res://voxel3d/baked/"+family+"-"+kind+".res"
+	if not ResourceLoader.exists(path): return {}
+	var pixels:=ResourceLoader.load(path,"Image",ResourceLoader.CACHE_MODE_IGNORE) as Image
+	if pixels==null or pixels.is_empty() or pixels.get_size()!=Vector2i(resolution,resolution) or not pixels.has_mipmaps(): return {}
+	var used:=pixels.get_used_rect()
+	if used.size.x<6 or used.size.y<6 or used.position.x<=0 or used.position.y<=0 or used.end.x>=resolution or used.end.y>=resolution: return {}
+	var fit:=frame_bounds(bounds,direction)
+	var quad:=QuadMesh.new()
+	quad.size=Vector2.ONE*float(fit["span"])
+	quad.material=individual_material(pixels,null,0)
+	fit["mesh"]=quad
+	if not wood_lazy and not OS.has_feature("android"): fit["image"]=pixels
+	return fit
+
+# In normal packaged play, do not allocate all 160 images at startup.
+# Keep up to eight recent families plus any that are actually visible.
+static func ensure_wood_family(family: String,bounds: AABB) -> bool:
+	if not wood_baked.has(family):
+		var pair: Dictionary={}
+		for kind: String in ["wood_color","wood_shadow"]:
+			var fit:=load_wood_fit(family,kind,bounds)
+			if fit.is_empty(): return false
+			pair[kind]=fit
+		wood_baked[family]=pair
+	wood_recent.erase(family)
+	wood_recent.append(family)
+	trim_wood_cache(family)
+	return true
+
+static func trim_wood_cache(keep: String="") -> void:
+	if not wood_lazy: return
+	var active: Dictionary={}
+	for id: int in active_wood_shadows.keys():
+		var node: Variant=active_wood_shadows[id].get_ref()
+		if not is_instance_valid(node):
+			active_wood_shadows.erase(id); continue
+		active[str(node.get_parent().get_meta("voxel_tree_v2"))]=true
+	for family: String in wood_recent.duplicate():
+		if wood_baked.size()<=WOOD_CACHE_LIMIT: break
+		if family==keep or active.has(family): continue
+		wood_baked.erase(family)
+		wood_recent.erase(family)
 
 static func prepare_wood_if_requested(host: Node) -> bool:
-	if not WOOD_TRIAL_DEFAULT and OS.get_environment("TAMU_WOOD_IMPOSTOR_BAKE")!="1": return true
+	var review:=OS.get_environment("TAMU_WOOD_IMPOSTOR_BAKE")=="1"
+	if not review:
+		wood_lazy=ResourceLoader.exists("res://voxel3d/baked/"+str(BAKE_FAMILIES[0])+"-wood_color.res")
+		return true
+	wood_lazy=false
 	if wood_baked.size()==BAKE_FAMILIES.size(): return true
 	var loaded: Dictionary={}
 	var light_basis:=Basis.from_euler(BAKE_LIGHT*PI/180.0)
@@ -604,17 +668,8 @@ static func prepare_wood_if_requested(host: Node) -> bool:
 			var resolution:=wood_bake_size(family,kind)
 			var fit: Dictionary
 			if packaged:
-				var path:="res://voxel3d/baked/"+family+"-"+kind+".res"
-				var pixels:=ResourceLoader.load(path,"Image",ResourceLoader.CACHE_MODE_IGNORE) as Image
-				if pixels==null or pixels.is_empty() or pixels.get_size()!=Vector2i(resolution,resolution) or not pixels.has_mipmaps(): return false
-				var used:=pixels.get_used_rect()
-				if used.size.x<6 or used.size.y<6 or used.position.x<=0 or used.position.y<=0 or used.end.x>=resolution or used.end.y>=resolution: return false
-				fit=frame_bounds(bounds,direction)
-				var quad:=QuadMesh.new()
-				quad.size=Vector2.ONE*float(fit["span"])
-				quad.material=individual_material(pixels,null,0)
-				fit["mesh"]=quad
-				fit["image"]=pixels
+				fit=load_wood_fit(family,kind,bounds)
+				if fit.is_empty(): return false
 			else:
 				var had_source:=sources.has(family)
 				var had_hybrid:=Hybrid.cache.has(family)
@@ -638,19 +693,21 @@ static func prepare_wood_if_requested(host: Node) -> bool:
 # Allocate two individual cards only when this tree first hides its canopy.
 # The normal full-tree MultiMesh, collision and authored mesh remain untouched.
 static func install_wood_cards(root: Node3D) -> void:
-	if root.has_node("VoxelWoodImpostor"): return
 	var family:=str(root.get_meta("voxel_tree_v2"))
 	if not wood_baked.has(family): return
 	for kind: String in ["wood_color","wood_shadow"]:
 		var data: Dictionary=wood_baked[family][kind]
-		var node:=MeshInstance3D.new()
-		node.name="VoxelWoodImpostor" if kind=="wood_color" else "VoxelWoodShadow"
+		var name:="VoxelWoodImpostor" if kind=="wood_color" else "VoxelWoodShadow"
+		var node:=root.get_node_or_null(name) as MeshInstance3D
+		if node==null:
+			node=MeshInstance3D.new()
+			node.name=name
+			node.visible=false
+			node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if kind=="wood_color" else GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			root.add_child(node)
 		node.mesh=data["mesh"]
 		node.position=data["center"]
 		node.basis=data["basis"]
-		node.visible=false
-		node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if kind=="wood_color" else GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
-		root.add_child(node)
 
 static func set_wood_shadow_basis(basis: Basis) -> void:
 	if wood_light_ready and wood_light_basis==basis: return
