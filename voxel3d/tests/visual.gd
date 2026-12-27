@@ -147,6 +147,8 @@ func capture() -> void:
 			if not await capture_gpu_shadow_pairs(game): quit(1); return
 			if OS.get_environment("TAMU_GRASS_OVERDRAW_AB")=="1":
 				if not await capture_grass_overdraw_pairs(game): quit(1); return
+			if OS.get_environment("TAMU_TERRAIN_HASH_AB")=="1":
+				if not await capture_terrain_hash_pairs(game): quit(1); return
 			if OS.get_environment("TAMU_WOOD_IMPOSTOR_BAKE")=="1":
 				if not await capture_wood_occlusion_pairs(game): quit(1); return
 			for family: String in Trees.BAKE_FAMILIES:
@@ -575,4 +577,97 @@ func capture_grass_overdraw_pairs(game: Node3D) -> bool:
 	file.store_string(JSON.stringify({"instances":instances,"candidate":"discard-only","stages":records,"default_changed":false},"  "))
 	file.close()
 	print("TAMU_GRASS_OVERDRAW_AB_OK")
+	return true
+
+func capture_terrain_hash_pairs(game: Node3D) -> bool:
+	var pages: Array=[game.world]
+	for target: Variant in game.stream_pages.values():
+		if is_instance_valid(target) and not pages.has(target): pages.append(target)
+	var entries: Array[Dictionary]=[]
+	var candidate: Shader=load("res://voxel3d/tests/terrain_hash_vector.gdshader") as Shader
+	var baseline: Shader=preload("res://voxel3d/terrain.gdshader")
+	if candidate==null:
+		push_error("CAPTURE_FAILED terrain hash shader"); return false
+	for target: Variant in pages:
+		var mat: ShaderMaterial=target.grass_material
+		if mat==null or mat.shader!=baseline: continue
+		var values: Dictionary={}
+		for parameter: String in ["grass_detail","rock_detail","soil_detail","sand_detail","mud_detail","gravel_detail","moss_detail","ore_mask","snow_detail","ice_detail","terrain_v4","diagnostic_simple","grass_detail_strength","grass_tile_metres"]:
+			values[parameter]=mat.get_shader_parameter(parameter)
+		entries.append({"material":mat,"values":values})
+	if entries.is_empty():
+		push_error("CAPTURE_FAILED terrain hash missing scene"); return false
+	print("TAMU_TERRAIN_HASH pages=",entries.size())
+	var old_zoom: float=game.camera.size
+	var old_max:=Engine.max_fps
+	var old_vsync:=DisplayServer.window_get_vsync_mode()
+	Engine.max_fps=0
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	game.set_process(false)
+	var records: Array=[]
+	for zoom: float in [14.0,24.0]:
+		game.camera.size=zoom
+		var images: Dictionary={}
+		for phase: String in ["baseline","vector","vector-repeat","baseline-end"]:
+			var candidate_active:=phase.begins_with("vector")
+			for entry: Dictionary in entries:
+				var mat: ShaderMaterial=entry["material"]
+				mat.shader=candidate if candidate_active else baseline
+				for parameter: String in entry["values"]:
+					var value: Variant=entry["values"][parameter]
+					if value!=null:
+						mat.set_shader_parameter(parameter,value)
+						if mat.get_shader_parameter(parameter)!=value:
+							push_error("CAPTURE_FAILED terrain hash uniform parity"); return false
+				if mat.shader!=(candidate if candidate_active else baseline):
+					push_error("CAPTURE_FAILED terrain hash shader switch"); return false
+			for frame: int in range(12): await RenderingServer.frame_post_draw
+			var img:=root.get_texture().get_image()
+			var label:=str(int(zoom))+"-"+phase
+			if img==null or img.is_empty() or img.save_png("res://voxel-captures/terrain-hash-"+label+".png")!=OK:
+				push_error("CAPTURE_FAILED terrain hash image"); return false
+			img.convert(Image.FORMAT_RGB8)
+			images[phase]=img.get_data()
+			var times: Array[float]=[]
+			var draws:=0.0
+			var prims:=0.0
+			var start:=Time.get_ticks_usec()
+			var last:=start
+			while Time.get_ticks_usec()-start<3500000:
+				await process_frame
+				var now:=Time.get_ticks_usec()
+				times.append(float(now-last)/1000.0)
+				last=now
+				draws+=Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)
+				prims+=Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)
+			times.sort()
+			var n:=times.size()
+			var row:={"zoom":zoom,"phase":phase,"frames":n,"fps":float(n)*1000000.0/float(last-start),"p95_ms":times[clampi(ceili(float(n)*0.95)-1,0,n-1)],"draws":draws/float(n),"primitives":prims/float(n)}
+			records.append(row)
+			print("TAMU_TERRAIN_HASH_STAGE ",JSON.stringify(row))
+		var original: PackedByteArray=images["baseline"]
+		for phase: String in ["vector","vector-repeat","baseline-end"]:
+			var pixels: PackedByteArray=images[phase]
+			var total:=0
+			var changed:=0
+			for i: int in range(original.size()):
+				var diff:=absi(int(original[i])-int(pixels[i]))
+				total+=diff
+				if diff>8: changed+=1
+			print("TAMU_TERRAIN_HASH_PAIR ",JSON.stringify({"zoom":zoom,"phase":phase,"mean_abs":float(total)/float(original.size()),"channels_gt8":float(changed)/float(original.size())}))
+	for entry: Dictionary in entries:
+		var mat: ShaderMaterial=entry["material"]
+		mat.shader=baseline
+		for parameter: String in entry["values"]:
+			var value: Variant=entry["values"][parameter]
+			if value!=null: mat.set_shader_parameter(parameter,value)
+	game.camera.size=old_zoom
+	Engine.max_fps=old_max
+	DisplayServer.window_set_vsync_mode(old_vsync)
+	game.set_process(true)
+	var file:=FileAccess.open("res://voxel-captures/terrain-hash-report.json",FileAccess.WRITE)
+	if file==null: return false
+	file.store_string(JSON.stringify({"pages":entries.size(),"candidate":"four-corner-vector-hash","stages":records,"default_changed":false},"  "))
+	file.close()
+	print("TAMU_TERRAIN_HASH_AB_OK")
 	return true

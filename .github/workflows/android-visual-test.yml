@@ -1,7 +1,7 @@
 name: TAMU Android - fast visual test APK
 on:
   push:
-    branches: ['main', 'experiment/voxel-3d', 'asset/kirikdis-v6-integration']
+    branches: ['main', 'experiment/voxel-3d', 'asset/kirikdis-v6-integration', 'experiment/gpu-hash-equivalence-20261227']
     paths:
       - 'voxel3d/**'
       - 'project.godot'
@@ -187,11 +187,12 @@ jobs:
       - name: Bake required tree resources from current source
         run: |
           set -euo pipefail
-          TAMU_GRASS_OVERDRAW_AB=1 TAMU_WOOD_IMPOSTOR_BAKE=1 TAMU_REQUIRE_TREE_SOURCE=1 timeout 600 xvfb-run -a -s "-screen 0 540x960x24" godot --path . --resolution 540x960 --windowed --audio-driver Dummy -s res://voxel3d/tests/visual.gd 2>&1 | tee "$RUNNER_TEMP/fast-trees.log"
+          TAMU_TERRAIN_HASH_AB=1 TAMU_GRASS_OVERDRAW_AB=1 TAMU_WOOD_IMPOSTOR_BAKE=1 TAMU_REQUIRE_TREE_SOURCE=1 timeout 600 xvfb-run -a -s "-screen 0 540x960x24" godot --path . --resolution 540x960 --windowed --audio-driver Dummy -s res://voxel3d/tests/visual.gd 2>&1 | tee "$RUNNER_TEMP/fast-trees.log"
           grep -F 'TAMU_TREE_SOURCE_RUNTIME_OK' "$RUNNER_TEMP/fast-trees.log"
           grep -F 'TAMU_TREE_TEXTURE_QUALITY_OK 80 color/shadow pairs' "$RUNNER_TEMP/fast-trees.log"
           grep -F 'TAMU_WOOD_OCCLUSION_AB_OK' "$RUNNER_TEMP/fast-trees.log"
           grep -F 'TAMU_GRASS_OVERDRAW_AB_OK' "$RUNNER_TEMP/fast-trees.log"
+          grep -F 'TAMU_TERRAIN_HASH_AB_OK' "$RUNNER_TEMP/fast-trees.log"
           grep -F 'TAMU_WOOD_PACKED_OK 80 color/shadow pairs' "$RUNNER_TEMP/fast-trees.log"
           grep -F 'CAPTURE_OK surface' "$RUNNER_TEMP/fast-trees.log"
           grep -F 'CAPTURE_OK cave' "$RUNNER_TEMP/fast-trees.log"
@@ -210,6 +211,11 @@ jobs:
         with:
           name: TAMU-grass-overdraw-ab
           path: voxel-captures/grass-overdraw-*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TAMU-terrain-hash-ab
+          path: voxel-captures/terrain-hash-*
           if-no-files-found: error
       - name: Install packaged impostor resources
         run: |

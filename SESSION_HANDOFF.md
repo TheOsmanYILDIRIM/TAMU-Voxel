@@ -1,5 +1,9 @@
 # Session handoff
 
+## 2026-12-27 — GPU four-corner hash candidate (isolated branch)
+
+Baseline main 462e58b. Previous noise lattice and grass crop/discard trials did not improve software-render FPS; production unchanged. New CI-only terrain shader groups the same four corner hash operations in vec4 lanes; retains cubic interpolation, textures, lighting, geometry and gameplay. Floating-point rounding may differ; 14/24m baseline/vector/repeat/baseline-end full scene PNGs, FPS/p95/draw/primitive counters, shader and uniform checks required before any promotion. Existing grass/wood/tree tests and full regression remain. Physical Android performance not measured; DirectSync full snapshot unavailable, official IO context succeeded with empty result and existing receipt integrity warning. No duplicate task.
+
 ## 2026-12-26 — discard-only grass result / spatial AI queries
 
 9718e7a fast 51983197207 başarı, artifact 17925449228 8 görüntü açıldı; belirgin çimen görünümü farkı yok. 14m baseline 14.21/14.30, discard 14.24/14.27 FPS; 24m baseline 12.02/12.00, discard 12.00/11.76. Ölçülebilir kazanç yok; ikinci aday da reddedildi, üretim shader aynen durur. Tam regresyon son kontrolde sürüyor. Android FPS doğrulanmadı.

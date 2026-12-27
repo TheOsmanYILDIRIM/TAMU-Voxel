@@ -2,7 +2,7 @@ name: TAMU 3D - full regression
 on:
   workflow_dispatch:
   push:
-    branches: ['main']
+    branches: ['main', 'experiment/gpu-hash-equivalence-20261227']
     paths:
       - 'voxel3d/hybrid_oak.gd'
       - 'voxel3d/models.gd'
@@ -15,6 +15,8 @@ on:
       - 'voxel3d/tests/production_height_parity.gd'
       - 'voxel3d/mob_runtime.gd'
       - 'voxel3d/terrain.gdshader'
+      - 'voxel3d/tests/terrain_hash_vector.gdshader'
+      - 'voxel3d/tests/visual.gd'
       - 'voxel3d/vegetation.gdshader'
       - 'voxel3d/tests/mob_runtime_test.gd'
       - '.github/workflows/voxel3d.yml'
