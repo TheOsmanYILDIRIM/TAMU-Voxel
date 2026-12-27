@@ -1,5 +1,9 @@
 # Session handoff
 
+## 2026-12-27 — GPU four-corner hash result (rejected)
+
+Experiment f93be8f2114ff27ab78eedd2abc55c9ee42341d1: full regression 52167683009 success (test success; branch Android job skipped), separate Android visual/APK 52167683013 success. Artifact 17999298158: eight real 14/24m renders opened and visually compared; no apparent terrain quality loss. Software GL FPS at 14m baseline 21.398/21.696, candidate 21.371/21.281; 24m baseline 18.448/18.434, candidate 18.519/18.428. Draws unchanged 285/400, primitives unchanged 160703/192165. No meaningful gain; candidate rejected, no production shader promotion. Single-page frozen A/B, not mobile gameplay. Physical Android FPS and native static/dynamic shadow atlas optimization remain unverified. DirectSync full snapshot unavailable; official read-only IO returned empty context with existing receipt integrity warning. Canonical project task remains active; no duplicate task. Main unchanged by this experiment.
+
 ## 2026-12-27 — GPU four-corner hash candidate (isolated branch)
 
 Baseline main 462e58b. Previous noise lattice and grass crop/discard trials did not improve software-render FPS; production unchanged. New CI-only terrain shader groups the same four corner hash operations in vec4 lanes; retains cubic interpolation, textures, lighting, geometry and gameplay. Floating-point rounding may differ; 14/24m baseline/vector/repeat/baseline-end full scene PNGs, FPS/p95/draw/primitive counters, shader and uniform checks required before any promotion. Existing grass/wood/tree tests and full regression remain. Physical Android performance not measured; DirectSync full snapshot unavailable, official IO context succeeded with empty result and existing receipt integrity warning. No duplicate task.
