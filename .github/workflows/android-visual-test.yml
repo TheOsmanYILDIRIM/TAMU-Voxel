@@ -1,7 +1,7 @@
 name: TAMU Android - fast visual test APK
 on:
   push:
-    branches: ['main', 'experiment/voxel-3d', 'asset/kirikdis-v6-integration']
+    branches: ['main', 'experiment/voxel-3d', 'asset/kirikdis-v6-integration', 'experiment/android-release-ab']
     paths:
       - 'voxel3d/**'
       - 'project.godot'
@@ -91,9 +91,11 @@ jobs:
           curl --fail --location --retry 3 --output "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
           printf '%s  %s\n' f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011 "$RUNNER_TEMP/$archive" | sha256sum --check
           mkdir -p "$RUNNER_TEMP/godot-template-extract" "$HOME/.local/share/godot/export_templates/4.7.2.stable"
-          unzip -q "$RUNNER_TEMP/$archive" 'templates/android_debug.apk' -d "$RUNNER_TEMP/godot-template-extract"
+          unzip -q "$RUNNER_TEMP/$archive" 'templates/android_debug.apk' 'templates/android_release.apk' -d "$RUNNER_TEMP/godot-template-extract"
           install -m 0644 "$RUNNER_TEMP/godot-template-extract/templates/android_debug.apk" "$HOME/.local/share/godot/export_templates/4.7.2.stable/android_debug.apk"
           test -s "$HOME/.local/share/godot/export_templates/4.7.2.stable/android_debug.apk"
+          install -m 0644 "$RUNNER_TEMP/godot-template-extract/templates/android_release.apk" "$HOME/.local/share/godot/export_templates/4.7.2.stable/android_release.apk"
+          test -s "$HOME/.local/share/godot/export_templates/4.7.2.stable/android_release.apk"
 
       - name: Set up Android SDK command-line tools
         uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
@@ -292,5 +294,108 @@ jobs:
           path: |
             ${{ runner.temp }}/tamu-apk/TAMU-Voxel-debug.apk
             ${{ runner.temp }}/tamu-apk/TAMU-Voxel-debug.apk.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Export and verify Android release-mode comparison APK
+        if: github.ref == 'refs/heads/experiment/android-release-ab'
+        run: |
+          set -euo pipefail
+          # Same existing CI test key, not a production signing key.
+          export GODOT_ANDROID_KEYSTORE_RELEASE_PATH="$HOME/.local/share/godot/keystores/debug.keystore"
+          export GODOT_ANDROID_KEYSTORE_RELEASE_USER=androiddebugkey
+          export GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=android
+          mkdir -p "$RUNNER_TEMP/tamu-apk"
+          godot --headless --path . --editor --import 2>&1 | tee "$RUNNER_TEMP/tamu-release-android-import.log"
+          godot --headless --path . --export-release "Android Debug" "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-release-test.apk" 2>&1 | tee "$RUNNER_TEMP/tamu-release-android-export.log"
+          if grep -Eq 'SCRIPT ERROR|Parse Error' "$RUNNER_TEMP"/tamu-release-android-{import,export}.log; then
+            exit 1
+          fi
+          test -s "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-release-test.apk"
+          unzip -Z1 "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-release-test.apk" > "$RUNNER_TEMP/tamu-release-apk-files.txt"
+          grep -F "assets/voxel3d/vegetation_atlas.png.import" "$RUNNER_TEMP/tamu-release-apk-files.txt"
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-release-test.apk" assets/voxel3d/data/terrain_noise_lattice.bin | cmp - voxel3d/data/terrain_noise_lattice.bin
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-release-test.apk" assets/voxel3d/data/taskabuk_animation.zip | cmp - voxel3d/data/taskabuk_animation.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-release-test.apk" assets/voxel3d/data/taskabuk_v5.zip | cmp - voxel3d/data/taskabuk_v5.zip
+          for clip in idle walk run attack feed death; do
+            test -s "voxel3d/baked/c03_v5_$clip.res"
+            unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-release-test.apk" "assets/voxel3d/baked/c03_v5_$clip.res" | cmp - "voxel3d/baked/c03_v5_$clip.res"
+          done
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-release-test.apk" assets/voxel3d/data/yosun_gezgincigi_v2.zip | cmp - voxel3d/data/yosun_gezgincigi_v2.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-release-test.apk" assets/voxel3d/data/yosun_gezgincigi_animation.zip | cmp - voxel3d/data/yosun_gezgincigi_animation.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-release-test.apk" assets/voxel3d/data/o01_actions.zip | cmp - voxel3d/data/o01_actions.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-release-test.apk" assets/voxel3d/data/o01_defense.zip | cmp - voxel3d/data/o01_defense.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-release-test.apk" assets/voxel3d/data/o01_ambient.zip | cmp - voxel3d/data/o01_ambient.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-release-test.apk" assets/voxel3d/data/kabuk_sirti_animation.zip | cmp - voxel3d/data/kabuk_sirti_animation.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-release-test.apk" assets/voxel3d/data/iz_avcisi_animation.zip | cmp - voxel3d/data/iz_avcisi_animation.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-release-test.apk" assets/voxel3d/data/kirikdis_v6.zip | cmp - voxel3d/data/kirikdis_v6.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-release-test.apk" assets/voxel3d/data/fisilti_tavsani_animation.zip | cmp - voxel3d/data/fisilti_tavsani_animation.zip
+          if grep -E "assets/voxel3d/data/B0[123]_source.png(\\.import)?$" "$RUNNER_TEMP/tamu-release-apk-files.txt"; then exit 1; fi
+          unzip -t "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-release-test.apk" >/dev/null
+          if unzip -Z1 "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-release-test.apk" | grep -E 'assets/voxel3d/(data|tests)/(A0[1-5]_|a0[1-5]_|oak_hybrid_0[1-5]\.json|oak_hybrid_06_scale_preview\.json)'; then
+            echo "Obsolete tree asset present in APK"; exit 1
+          fi
+          echo "TAMU_APK_RETIRED_TREES_ABSENT"
+          for family in oak_hybrid_06 oak_hybrid_07 oak_hybrid_08 oak_hybrid_09 oak_hybrid_10 pine_hybrid_01 pine_hybrid_02 pine_hybrid_03 pine_hybrid_04 pine_hybrid_05 willow_01_age0 willow_01_age1 willow_01_age2 willow_01_age3 willow_02_age0 willow_02_age1 willow_02_age2 willow_02_age3 willow_03_age0 willow_03_age1 willow_03_age2 willow_03_age3 willow_04_age0 willow_04_age1 willow_04_age2 willow_04_age3 willow_05_age0 willow_05_age1 willow_05_age2 willow_05_age3 birch_01_age0 birch_01_age1 birch_01_age2 birch_01_age3 birch_02_age0 birch_02_age1 birch_02_age2 birch_02_age3 birch_03_age0 birch_03_age1 birch_03_age2 birch_03_age3 birch_04_age0 birch_04_age1 birch_04_age2 birch_04_age3 birch_05_age0 birch_05_age1 birch_05_age2 birch_05_age3 oak_01_age0 oak_01_age1 oak_01_age3 oak_02_age0 oak_02_age1 oak_02_age3 oak_03_age0 oak_03_age1 oak_03_age3 oak_04_age0 oak_04_age1 oak_04_age3 oak_05_age0 oak_05_age1 oak_05_age3 pine_01_age0 pine_01_age1 pine_01_age3 pine_02_age0 pine_02_age1 pine_02_age3 pine_03_age0 pine_03_age1 pine_03_age3 pine_04_age0 pine_04_age1 pine_04_age3 pine_05_age0 pine_05_age1 pine_05_age3; do
+            for kind in color shadow wood_color wood_shadow; do
+              resource="voxel3d/baked/$family-$kind.res"
+              unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-release-test.apk" "assets/$resource" | cmp - "$resource"
+              echo "TAMU_APK_BAKED_RESOURCE_OK $resource"
+            done
+          done
+          count=0
+          for resource in voxel3d/baked/tree-source/*.res; do
+            test -s "$resource"
+            unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-release-test.apk" "assets/$resource" | cmp - "$resource"
+            count=$((count+1))
+          done
+          test "$count" = 80
+          echo "TAMU_APK_TREE_SOURCE_OK $count"
+          unzip -Z1 "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-release-test.apk" | grep -E "lib/arm64-v8a/.*voxel.*\\.so$"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-release-test.apk" | tee "$RUNNER_TEMP/tamu-release-apksigner.log"
+          sha256sum "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-release-test.apk" | tee "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-release-test.apk.sha256"
+
+      - name: Compare APK metadata and native payload sizes
+        if: github.ref == 'refs/heads/experiment/android-release-ab'
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/tamu-apk"
+          aapt="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          for mode in debug release-test; do
+            apk="$out/TAMU-Voxel-$mode.apk"
+            "$aapt" dump badging "$apk" > "$out/$mode-badging.txt"
+            grep -F "native-code: 'arm64-v8a'" "$out/$mode-badging.txt"
+            "$signer" verify --print-certs "$apk" | grep 'Signer #1 certificate SHA-256 digest:' > "$out/$mode-cert.txt"
+          done
+          cmp "$out/debug-cert.txt" "$out/release-test-cert.txt"
+          grep -F "application-debuggable" "$out/debug-badging.txt"
+          if grep -F "application-debuggable" "$out/release-test-badging.txt"; then exit 1; fi
+          diff <(grep '^package:' "$out/debug-badging.txt") <(grep '^package:' "$out/release-test-badging.txt")
+          python - "$out" <<'PY'
+          import json, pathlib, sys, zipfile
+          out = pathlib.Path(sys.argv[1])
+          report = {}
+          for mode in ("debug", "release-test"):
+              apk = out / f"TAMU-Voxel-{mode}.apk"
+              with zipfile.ZipFile(apk) as z:
+                  libs = {i.filename: i.file_size for i in z.infolist() if i.filename.startswith("lib/") and i.filename.endswith(".so")}
+                  assert libs and all(k.startswith("lib/arm64-v8a/") for k in libs)
+                  report[mode] = {"apk_bytes": apk.stat().st_size, "native_uncompressed_bytes": sum(libs.values()), "libraries": libs}
+          report["physical_device_fps"] = None
+          (out / "apk-comparison.json").write_text(json.dumps(report, indent=2) + "\n")
+          print(json.dumps(report, indent=2))
+          PY
+      - name: Publish release-mode comparison APK and metadata
+        if: github.ref == 'refs/heads/experiment/android-release-ab'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TAMU-Voxel-Android-release-comparison-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/tamu-apk/TAMU-Voxel-release-test.apk
+            ${{ runner.temp }}/tamu-apk/TAMU-Voxel-release-test.apk.sha256
+            ${{ runner.temp }}/tamu-apk/apk-comparison.json
+            ${{ runner.temp }}/tamu-apk/*-badging.txt
+            ${{ runner.temp }}/tamu-apk/*-cert.txt
           if-no-files-found: error
           retention-days: 14
