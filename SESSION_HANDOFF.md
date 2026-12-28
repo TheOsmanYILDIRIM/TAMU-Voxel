@@ -1,5 +1,10 @@
 # Session handoff
 
+## 2026-12-29 — Kırıkdiş V7, 915 triangles + micro normal map
+
+User approved the 915-triangle micro-normal candidate for GitHub and game replacement. `tools/kirikdis/approved_v7_915.glb` (SHA256 `e4ec07737b1bddfd2df0cc03b76d81ccf69065da04063fba75d841fb9755ee64`, blob `a6b45b2ea93881d513949b50b84b5f46eece787d`; [Drive backup](https://drive.google.com/file/d/1L8drsTfpa51EMq_-h8BnZPFoXanYsvgo/view)). 1,573 authoring vertices, 1,577 native vertices after MikkTSpace tangent splits; 512² albedo and combined geometry/micro normal, one material. Native `voxel3d/data/kirikdis_v7.zip`, SHA256 `5e9a968b61298e1c4aa42fd06d2cc2902307b39ce6e56d8f27e9936b0c249d23`, blob `03db0294c89e0832e6a5d90f417943e5724e1a14`. The original V6 GLB and native archive are preserved as canonical motion/rollback sources. V7 GLB export resampled animations; runtime explicitly retains the exact original 1,195-frame / 38-bone / 11-clip bank (CRC32 3012800483, SHA256 `5b172a51ec0b8c51bed796f8b6ce587aaafc0158eabcdf50f8f75d46f1fcb6de`), mapped skin weights, unchanged gameplay/save/clip IDs. Tangent fallback limited to one near-zero-area UV corner; four additional split vertices. Offline Blender bake/ZIP and corner/texture/motion validation passed; earlier candidate render inspected (front/back/top/side/walk). Dorsal spikes/claws have known simplification losses. Native Godot render, CI, physical Android FPS and terrain/contact acceptance remain pending; no performance claim. Use ready-made attribute-aware simplifiers (meshoptimizer, PyMeshLab or existing Blender Decimate) for subsequent source-derived candidates, with per-part silhouette/rig protection and separate visual approval.
+
+
 ## 2026-12-26 — discard-only grass result / spatial AI queries
 
 9718e7a fast 51983197207 başarı, artifact 17925449228 8 görüntü açıldı; belirgin çimen görünümü farkı yok. 14m baseline 14.21/14.30, discard 14.24/14.27 FPS; 24m baseline 12.02/12.00, discard 12.00/11.76. Ölçülebilir kazanç yok; ikinci aday da reddedildi, üretim shader aynen durur. Tam regresyon son kontrolde sürüyor. Android FPS doğrulanmadı.

@@ -1,10 +1,11 @@
 extends Node3D
-## Native two-legged Kırıkdiş V6 visual resource; live flat-ground integration.
-const PATH := "res://voxel3d/data/kirikdis_v6.zip"
-const SOURCE_SHA := "39288c756f1af12fbe1dc56af60bbf6e7a5be78df967500a2e723560b86266d3"
+## Native Kırıkdiş V7 visual; original V6 60 Hz motion bank and gameplay retained.
+const PATH := "res://voxel3d/data/kirikdis_v7.zip"
+const SOURCE_SHA := "e4ec07737b1bddfd2df0cc03b76d81ccf69065da04063fba75d841fb9755ee64"
+const MOTION_SOURCE_SHA := "39288c756f1af12fbe1dc56af60bbf6e7a5be78df967500a2e723560b86266d3"
 const BONES := 38
-const VERTICES := 17322
-const TRIANGLES := 5774
+const VERTICES := 1577
+const TRIANGLES := 915
 const FRAMES := 1195
 const CLIPS := ["idle","walk","run","attack","feed","drink","alert","hit","death","step_up","step_down"]
 static var shared_mesh: ArrayMesh
@@ -29,17 +30,20 @@ static func load_source() -> bool:
 	var p := z.read_file("positions.f32").to_float32_array()
 	var n := z.read_file("normals.f32").to_float32_array()
 	var uv := z.read_file("uv.f32").to_float32_array()
+	var tangents := z.read_file("tangents.f32").to_float32_array()
 	var idx := z.read_file("indices.i32").to_int32_array()
 	var joints := z.read_file("joints.i32").to_int32_array()
 	var weights := z.read_file("weights.f32").to_float32_array()
 	var bank := z.read_file("poses.f32").to_float32_array()
 	var image := Image.new()
 	var err := image.load_png_from_buffer(z.read_file("skin.png"))
+	var normal_image := Image.new()
+	var normal_err := normal_image.load_png_from_buffer(z.read_file("normal.png"))
 	z.close()
-	if not value is Dictionary or err!=OK or image.get_size()!=Vector2i(512,512): return false
+	if not value is Dictionary or err!=OK or normal_err!=OK or image.get_size()!=Vector2i(512,512) or normal_image.get_size()!=Vector2i(512,512): return false
 	var m: Dictionary=value
-	if int(m.get("version",0))!=1 or str(m.get("source_sha256",""))!=SOURCE_SHA or int(m.get("vertices",0))!=VERTICES or int(m.get("triangles",0))!=TRIANGLES or int(m.get("bones",0))!=BONES or int(m.get("frames",0))!=FRAMES: return false
-	if p.size()!=VERTICES*3 or n.size()!=p.size() or uv.size()!=VERTICES*2 or joints.size()!=VERTICES*4 or weights.size()!=joints.size() or idx.size()!=TRIANGLES*3 or bank.size()!=FRAMES*BONES*7: return false
+	if int(m.get("version",0))!=2 or str(m.get("source_sha256",""))!=SOURCE_SHA or str(m.get("motion_source_sha256",""))!=MOTION_SOURCE_SHA or int(m.get("vertices",0))!=VERTICES or int(m.get("triangles",0))!=TRIANGLES or int(m.get("bones",0))!=BONES or int(m.get("frames",0))!=FRAMES: return false
+	if p.size()!=VERTICES*3 or n.size()!=p.size() or uv.size()!=VERTICES*2 or tangents.size()!=VERTICES*4 or joints.size()!=VERTICES*4 or weights.size()!=joints.size() or idx.size()!=TRIANGLES*3 or bank.size()!=FRAMES*BONES*7: return false
 	if m["names"].size()!=BONES or m["parents"].size()!=BONES or m["rest"].size()!=BONES or m["clips"].size()!=CLIPS.size(): return false
 	var local: Array[Transform3D]=[]
 	var global_rest: Array[Transform3D]=[]
@@ -72,6 +76,8 @@ static func load_source() -> bool:
 		var normal := Vector3(n[i*3],n[i*3+1],n[i*3+2])
 		var t := Vector2(uv[i*2],uv[i*2+1])
 		if not v.is_finite() or not normal.is_finite() or not t.is_finite() or t.x<0.0 or t.x>1.0 or t.y<0.0 or t.y>1.0: return false
+		var tangent := Vector3(tangents[i*4],tangents[i*4+1],tangents[i*4+2])
+		if not tangent.is_finite() or absf(tangent.length_squared()-1.0)>0.0001 or absf(tangent.dot(normal))>0.03 or absf(tangents[i*4+3])!=1.0: return false
 		var total := 0.0
 		for j: int in range(4):
 			var k := i*4+j
@@ -85,6 +91,7 @@ static func load_source() -> bool:
 	arrays[Mesh.ARRAY_VERTEX]=positions
 	arrays[Mesh.ARRAY_NORMAL]=normals
 	arrays[Mesh.ARRAY_TEX_UV]=texcoords
+	arrays[Mesh.ARRAY_TANGENT]=tangents
 	arrays[Mesh.ARRAY_BONES]=joints
 	arrays[Mesh.ARRAY_WEIGHTS]=weights
 	arrays[Mesh.ARRAY_INDEX]=idx
@@ -94,7 +101,10 @@ static func load_source() -> bool:
 	image.generate_mipmaps()
 	material.albedo_texture=ImageTexture.create_from_image(image)
 	material.roughness=0.94
-	material.normal_enabled=false
+	normal_image.generate_mipmaps(true)
+	material.normal_enabled=true
+	material.normal_texture=ImageTexture.create_from_image(normal_image)
+	material.normal_scale=1.0
 	material.texture_filter=BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	material.texture_repeat=false
 	mesh.surface_set_material(0,material)
@@ -107,7 +117,7 @@ static func load_source() -> bool:
 
 func _ready() -> void:
 	if not load_source():
-		push_error("Kırıkdiş V6 native source invalid")
+		push_error("Kırıkdiş V7 native source invalid")
 		return
 	skeleton=Skeleton3D.new(); skeleton.name="Rig"; add_child(skeleton)
 	for i: int in range(BONES):
