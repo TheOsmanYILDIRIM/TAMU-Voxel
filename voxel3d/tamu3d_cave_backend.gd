@@ -22,7 +22,7 @@ class Builder:
 
 	func quad(a: Vector3,u: Vector3,v: Vector3,n: Vector3,id: int) -> void:
 		var corners: Array[Vector3]=[a,a+u,a+u+v,a+v]
-		var order: Array[int]=[0,1,2,0,2,3] if u.cross(v).dot(n)<0.0 else [0,2,1,0,3,2]
+		var order := PackedInt32Array([0,1,2,0,2,3]) if u.cross(v).dot(n)<0.0 else PackedInt32Array([0,2,1,0,3,2])
 		area+=roundi(u.length()*v.length())
 		if collision_only:
 			for i: int in order: faces.append(corners[i]*S.VOXEL_M)
