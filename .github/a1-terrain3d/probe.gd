@@ -1,8 +1,8 @@
 extends Node3D
 const Source = preload("res://voxel3d/a2_terrain_sampler.gd")
 const Rules = preload("res://voxel3d/world_rules.gd")
-var STEP: float = 0.25
-var N: int = 512
+var STEP: float = 0.5
+var N: int = 256
 var pages: Dictionary = {}
 var terrain: Terrain3D
 var cam: Camera3D
@@ -74,12 +74,16 @@ func capture(tag: String) -> Dictionary:
 	await RenderingServer.frame_post_draw
 	var im := get_viewport().get_texture().get_image()
 	var holes: int = 0
+	var hole_points: Array[Vector2i] = []
 	var data := im.get_data()
 	im.convert(Image.FORMAT_RGBA8)
 	data = im.get_data()
 	for i: int in range(0, data.size(), 4):
 		if data[i] > 200 and data[i+1] < 40 and data[i+2] > 200:
 			holes += 1
+			if hole_points.size() < 32:
+				hole_points.append(Vector2i((i>>2)%im.get_width(),floori(float(i>>2)/im.get_width())))
+	check(holes==0,"visible coverage "+tag+" "+str(hole_points))
 	if ci:
 		check(im.save_png(output + "/" + tag + ".png") == OK, "capture " + tag)
 	var start: int = Time.get_ticks_usec()
@@ -173,7 +177,8 @@ func _ready() -> void:
 	terrain.free_editor_textures = false
 	terrain.vertex_spacing = STEP
 	terrain.region_size = roundi(N*0.5)
-	terrain.mesh_size = roundi(8.0/STEP)
+	var mesh_override := OS.get_environment("A1_MESH")
+	terrain.mesh_size = int(mesh_override) if not mesh_override.is_empty() else 32
 	terrain.mesh_lods = 4
 	terrain.tessellation_level = 0
 	add_child(terrain)
@@ -205,6 +210,7 @@ func _ready() -> void:
 	report["spacing_m"] = terrain.vertex_spacing
 	report["physics_engine"] = ProjectSettings.get_setting("physics/3d/physics_engine")
 	report["mesh_size"] = terrain.mesh_size
+	report["viewport_px"] = str(get_viewport().get_visible_rect().size)
 	report["coverage_m"] = 128
 	report["map_bytes_raw"] = N*N*12
 	var mae: float = 0
