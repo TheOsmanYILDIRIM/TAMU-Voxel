@@ -47,6 +47,13 @@ jobs:
           timeout 90 godot --headless --path . -s res://voxel3d/tests/tamu3d_check_runtime.gd 2>&1 | tee "$RUNNER_TEMP/integration/check-runtime.log"
           grep -Fx 'TAMU3D_RUNTIME_GRAPH_OK' "$RUNNER_TEMP/integration/check-runtime.log"
           if grep -E 'SCRIPT ERROR|Parse Error|Compile Error|Failed loading resource|Failed to load script' "$RUNNER_TEMP/integration/check-runtime.log"; then exit 1; fi
+      - name: Real GL capture cancellation lifecycle regression
+        run: |
+          set -euo pipefail
+          cp .github/tamu3d-integration/capture_lifecycle.gd voxel3d/tests/tamu3d_capture_lifecycle.gd
+          timeout 90 xvfb-run -a godot --path . --rendering-method gl_compatibility -s res://voxel3d/tests/tamu3d_capture_lifecycle.gd 2>&1 | tee "$RUNNER_TEMP/integration/capture-lifecycle.log"
+          grep -Fx 'TAMU3D_CAPTURE_LIFECYCLE_OK' "$RUNNER_TEMP/integration/capture-lifecycle.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|Compile Error|ERROR:' "$RUNNER_TEMP/integration/capture-lifecycle.log"; then exit 1; fi
       - name: Assemble approved C03 offline mesh
         run: python tools/assemble_taskabuk_mesh.py
       - name: Bake native O01 source animations
