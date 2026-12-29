@@ -282,7 +282,7 @@ static func frame_bounds(bounds: AABB, direction: Vector3) -> Dictionary:
 	return {"center": center, "basis": basis, "span": half * 2.24}
 
 static func capture(host: Node, mesh: Mesh, direction: Vector3, light_basis: Basis, is_shadow: bool, resolution: int = SIZE, pose: Transform3D = Transform3D.IDENTITY, fixed_frame: Dictionary = {}) -> Dictionary:
-	var host_ref := weakref(host)
+	var host_ref: WeakRef = weakref(host)
 	if not capture_host_alive(host_ref): return {}
 	var fit := frame_bounds(pose*mesh.get_aabb(), direction)
 	if not fixed_frame.is_empty():
@@ -322,7 +322,7 @@ static func capture(host: Node, mesh: Mesh, direction: Vector3, light_basis: Bas
 	cam.position = center + direction.normalized() * 10.0
 	cam.look_at(center, Vector3.UP)
 	cam.current = true
-	var vp_ref := weakref(vp)
+	var vp_ref: WeakRef = weakref(vp)
 	for frame: int in range(2):
 		await RenderingServer.frame_post_draw
 		var live := vp_ref.get_ref() as SubViewport
@@ -506,7 +506,7 @@ static func capture_host_alive(host_ref: WeakRef) -> bool:
 
 ## Called once from the persistent game node; headless tests use source meshes.
 static func prepare(host: Node) -> bool:
-	var host_ref := weakref(host)
+	var host_ref: WeakRef = weakref(host)
 	if not capture_host_alive(host_ref): return false
 	if baked.size() == BAKE_FAMILIES.size():
 		return await prepare_wood_if_requested(host)
@@ -667,7 +667,7 @@ static func trim_wood_cache(keep: String="") -> void:
 		wood_recent.erase(family)
 
 static func prepare_wood_if_requested(host: Node) -> bool:
-	var host_ref := weakref(host)
+	var host_ref: WeakRef = weakref(host)
 	if not capture_host_alive(host_ref): return false
 	var review:=OS.get_environment("TAMU_WOOD_IMPOSTOR_BAKE")=="1"
 	if not review:
