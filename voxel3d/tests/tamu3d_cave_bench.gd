@@ -16,10 +16,17 @@ func snapshot(label: String,extra: Dictionary={}) -> void:
 	data["mode"]=mode; data["phase"]=label
 	data["static_bytes"]=OS.get_static_memory_usage()
 	data["static_peak_bytes"]=OS.get_static_memory_peak_usage()
-	for line: String in FileAccess.get_file_as_string("/proc/self/status").split("\n"):
+	# procfs reports length zero, so Godot's regular-file read may return empty.
+	var output: Array=[]
+	var status_code:=OS.execute("/bin/cat",["/proc/"+str(OS.get_process_id())+"/status"],output)
+	if status_code!=0 or output.is_empty():
+		assert_ok(false,"procfs RSS unreadable")
+		return
+	for line: String in String(output[0]).split("\n"):
 		if line.begins_with("VmRSS:") or line.begins_with("VmHWM:"):
 			var pieces:=line.split(" ",false)
 			data[line.get_slice(":",0)+"_KiB"]=int(line.get_slice(":",1).strip_edges().get_slice(" ",0))
+	assert_ok(data.has("VmRSS_KiB") and data.has("VmHWM_KiB") and int(data.VmRSS_KiB)>0 and int(data.VmHWM_KiB)>=int(data.VmRSS_KiB),"positive RSS/HWM")
 	print("TAMU_A3_MEMORY ",JSON.stringify(data))
 
 func settle() -> void:

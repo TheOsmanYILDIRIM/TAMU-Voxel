@@ -66,7 +66,7 @@ jobs:
         run: |
           set -euo pipefail
           for mode in candidate native; do
-            A3_BENCH_MODE="$mode" timeout 180 xvfb-run -a -s "-screen 0 540x960x24" godot --path "$RUNNER_TEMP/a3" --resolution 540x960 --windowed --audio-driver Dummy --disable-vsync -s res://voxel3d/tests/tamu3d_cave_bench.gd 2>&1 | tee "$RUNNER_TEMP/a3-results/bench-$mode.log"
+            A3_BENCH_MODE="$mode" timeout 180 xvfb-run -a -s "-screen 0 540x960x24" /usr/bin/time -v godot --path "$RUNNER_TEMP/a3" --resolution 540x960 --windowed --audio-driver Dummy --disable-vsync -s res://voxel3d/tests/tamu3d_cave_bench.gd 2>&1 | tee "$RUNNER_TEMP/a3-results/bench-$mode.log"
             grep -q "TAMU_A3_BENCH mode=$mode failures=0" "$RUNNER_TEMP/a3-results/bench-$mode.log"
             ! grep -Eq 'SCRIPT ERROR|Parse Error|SHADER ERROR|A3 bench:' "$RUNNER_TEMP/a3-results/bench-$mode.log"
           done
