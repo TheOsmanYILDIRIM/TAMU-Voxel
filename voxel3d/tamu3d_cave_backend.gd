@@ -177,6 +177,7 @@ static func prepare_page(source: RefCounted,edits: Dictionary,layer: String,sect
 	return {"chunks":result,"water":fluid,"facts":source,"neighbors":neighbors.duplicate(),"page":sector,"epoch":revision,"metrics":{"triangles":total_triangles,"vertices":total_vertices,"unit_face_area":total_area,"prepare_us":Time.get_ticks_usec()-start,"geometry_bytes":total_vertices*40+total_triangles*12}}
 
 static func fluid_at(source: RefCounted,p: Vector2i,neighbors: Dictionary={}) -> int:
+	if S.valid_voxel(p): return int(source.fluid_at(p,column_height(source,p)))
 	var other := neighbor_source(source,p,neighbors)
 	if other==null: return Rules.NO_FLUID
 	var local: Vector2i=p+source.voxel_origin-other.voxel_origin
