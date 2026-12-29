@@ -7,17 +7,22 @@ root=pathlib.Path(".").resolve()
 out=pathlib.Path(sys.argv[1]).resolve()
 out.mkdir(parents=True,exist_ok=True)
 native=re.compile(r"\b(?:VoxelBuffer|VoxelTerrain|VoxelTool|VoxelViewer|VoxelGeneratorScript|VoxelMesherCubes|VoxelColorPalette|VoxelStreamMemory|VoxelEngine)\b")
+# ClassDB.class_exists("VoxelTerrain") is a valid dynamic presence check.
+# Strip literal strings and comments, never actual native class identifiers.
+non_code=re.compile(r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|#[^\n]*)""")
+def uses_native(text):
+    return bool(native.search(non_code.sub(" ",text)))
+assert not uses_native('ClassDB.class_exists("VoxelTerrain") # VoxelBuffer')
+assert uses_native('var terrain: VoxelTerrain')
+assert uses_native('var x = VoxelBuffer.new()')
 moved=[]
 for p in root.rglob("*.gd"):
     if any(x in p.parts for x in (".git",".godot","addons")): continue
     s=p.read_text(encoding="utf8")
-    if not native.search(s): continue
+    if not uses_native(s): continue
     rel=p.relative_to(root)
     if not (rel.parts[0] in ("tests","tools",".github") or rel.parts[:2]==("voxel3d","tests")):
-        # Ignore comments, not production native class usage.
-        if native.search("\n".join(line.split("#",1)[0] for line in s.splitlines())):
-            raise SystemExit("runtime native class remains: "+str(rel))
-        continue
+        raise SystemExit("runtime native class remains: "+str(rel))
     dest=out/rel
     dest.parent.mkdir(parents=True,exist_ok=True)
     shutil.move(p,dest)
