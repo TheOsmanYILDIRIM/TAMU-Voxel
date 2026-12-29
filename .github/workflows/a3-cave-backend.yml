@@ -42,6 +42,7 @@ jobs:
           timeout 120 godot --headless --editor --path "$mini" --import 2>&1 | tee "$RUNNER_TEMP/a3-results/import.log"
           ! grep -Eq 'SCRIPT ERROR|Parse Error|SHADER ERROR' "$RUNNER_TEMP/a3-results/import.log"
           test ! -d "$mini/addons"
+          godot --headless --path "$mini" --check-only -s res://voxel3d/tests/tamu3d_cave_fixture.gd
           A3_OUT="$RUNNER_TEMP/a3-results" timeout 240 godot --headless --path "$mini" -s res://voxel3d/tests/tamu3d_cave_fixture.gd 2>&1 | tee "$RUNNER_TEMP/a3-results/standalone.log"
           grep -E 'TAMU_A3_CAVE checked=[0-9]+ failures=0 oracle=false' "$RUNNER_TEMP/a3-results/standalone.log"
           ! grep -Eq 'SCRIPT ERROR|Parse Error|SHADER ERROR|A3 cave:' "$RUNNER_TEMP/a3-results/standalone.log"

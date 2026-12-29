@@ -67,7 +67,7 @@ var epoch: int = -1
 var chunks: Array[Dictionary]=[]
 var water: MeshInstance3D
 var parked: bool = false
-var ready: bool = false
+var published: bool = false
 var metrics: Dictionary={}
 var visual_radius: float = 38.0
 var collision_radius: float = 38.0
@@ -179,7 +179,7 @@ static func material(legacy: bool) -> ShaderMaterial:
 
 # Main-thread publication. Epoch check prevents stale worker result activation.
 func publish_page(data: Dictionary,expected_epoch: int) -> bool:
-	if data.is_empty() or int(data.epoch)!=expected_epoch or ready: return false
+	if data.is_empty() or int(data.epoch)!=expected_epoch or published: return false
 	var start := Time.get_ticks_usec()
 	facts=data.facts
 	page=data.page
@@ -212,7 +212,7 @@ func publish_page(data: Dictionary,expected_epoch: int) -> bool:
 	metrics["wet_columns"]=data.water.wet
 	metrics["water_quads"]=data.water.quads
 	metrics["chunks"]=chunks.size()
-	ready=true
+	published=true
 	set_view(anchor,visual_radius,collision_radius)
 	return true
 
@@ -231,7 +231,7 @@ func set_view(anchor_m: Vector3,visual_radius_m: float,collision_radius_m: float
 	if is_instance_valid(water): water.visible=not parked
 
 func is_ready(bounds_m: AABB,needs_collision: bool) -> bool:
-	if not ready or parked: return false
+	if not published or parked: return false
 	var bounds := Rect2(Vector2(bounds_m.position.x,bounds_m.position.z),Vector2(bounds_m.size.x,bounds_m.size.z))
 	if not Rect2(-Vector2.ONE*S.VOXEL_HALF*S.VOXEL_M,Vector2.ONE*S.SECTOR_METRES).encloses(bounds): return false
 	for entry: Dictionary in chunks:
@@ -253,7 +253,7 @@ func resume() -> void:
 
 func dispose() -> void:
 	park()
-	ready=false
+	published=false
 	queue_free()
 
 func statistics() -> Dictionary:
