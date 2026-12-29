@@ -1,0 +1,79 @@
+name: A1 Terrain3D Blazium compatibility
+on:
+  push:
+    branches: ['experiment/tamu3d-a1-terrain3d']
+    paths: ['.github/workflows/a1-terrain3d-blazium.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Pin Blazium 0.9.198 (Godot 4.8 dev) and Terrain3D release
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/a1-results"
+          archive=BlaziumEditor_v0.9.198_linux.x86_64.zip
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/blazium-games/blazium/releases/download/v0.9.198/$archive"
+          echo "14cca612122cffe41d5570ce496f6593e9815fea2f7f3cc9ba06790ac86d2911  $RUNNER_TEMP/$archive" | sha256sum -c
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/blazium-bin"
+          binary=$(find "$RUNNER_TEMP/blazium-bin" -type f -iname '*linux*x86_64*' ! -name '*.so' ! -name '*.zip' -print -quit)
+          test -n "$binary"
+          chmod +x "$binary"
+          mkdir -p "$RUNNER_TEMP/bin"
+          ln -s "$binary" "$RUNNER_TEMP/bin/godot"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/terrain.zip" https://github.com/TokisanGames/Terrain3D/releases/download/v1.1.0-stable/Terrain3D_v1.1.0-stable.zip
+          echo "51b78bc758f5759cbc8eaaab14e5cf4e8661717e265fdd760f5abf945f15b243  $RUNNER_TEMP/terrain.zip" | sha256sum -c
+          unzip -q "$RUNNER_TEMP/terrain.zip" -d "$RUNNER_TEMP/terrain-release"
+          python3 .github/a1-terrain3d/prepare.py "$RUNNER_TEMP/a1-project"
+          mkdir -p "$RUNNER_TEMP/a1-project/addons"
+          extension=$(find "$RUNNER_TEMP/terrain-release" -name terrain.gdextension -print -quit)
+          test -n "$extension"
+          cp -a "$(dirname "$extension")" "$RUNNER_TEMP/a1-project/addons/terrain_3d"
+          cp .github/a1-terrain3d/export_presets.cfg "$RUNNER_TEMP/a1-project/"
+          for mode in debug release; do
+            lib="$RUNNER_TEMP/a1-project/addons/terrain_3d/bin/libterrain.android.$mode.arm64.so"
+            test -s "$lib"
+            readelf -h "$lib" | tee -a "$RUNNER_TEMP/a1-results/abi.txt"
+            readelf -h "$lib" | grep -F AArch64
+          done
+          cp "$extension" "$RUNNER_TEMP/a1-results/terrain.gdextension"
+          git rev-parse HEAD > "$RUNNER_TEMP/a1-results/commit.txt"
+      - name: Import standalone project with actual GL renderer
+        run: |
+          set -euo pipefail
+          godot --version | tee "$RUNNER_TEMP/a1-results/engine.txt"
+          timeout 150 xvfb-run -a -s "-screen 0 1280x960x24" godot --editor --path "$RUNNER_TEMP/a1-project" --rendering-method gl_compatibility --audio-driver Dummy --import 2>&1 | tee "$RUNNER_TEMP/a1-results/import.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed loading resource|Failed to load GDExtension' "$RUNNER_TEMP/a1-results/import.log"; then exit 1; fi
+      - name: Execute GL render, edit, collision and seam tests
+        run: |
+          set -euo pipefail
+          failed=0
+          # Previous comparison is immutable evidence; test the new 50cm / 16m LOD0 candidate.
+          for tag in 50-m32-960 50-m32-1200; do
+            export A1_CM=50 A1_MESH=32
+            height=960
+            if [ "$tag" = "50-m32-1200" ]; then height=1200; fi
+            export A1_OUTPUT="$RUNNER_TEMP/a1-results/$tag"
+            mkdir -p "$A1_OUTPUT"
+            if ! timeout 240 xvfb-run -a -s "-screen 0 540x${height}x24" godot --path "$RUNNER_TEMP/a1-project" --resolution "540x$height" --windowed --audio-driver Dummy --disable-vsync 2>&1 | tee "$A1_OUTPUT/run.log"; then failed=1; fi
+            if ! grep -F A1_REPORT "$A1_OUTPUT/run.log"; then failed=1; fi
+            if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|A1_FAIL|Failed to load GDExtension' "$A1_OUTPUT/run.log"; then failed=1; fi
+            if ! python3 -c 'import json,os; from pathlib import Path; r=json.load(open(os.environ["A1_OUTPUT"]+"/report.json")); assert r["failures"]==0 and r["renderer"]=="gl_compatibility" and r["physics_engine"]=="Jolt Physics" and r["spacing_m"]==0.5 and r["mesh_size"]==32'; then failed=1; fi
+            for view in before-game14 before-game24 before-rugged14 dig-game14 fill-game14 after-game14 after-north after-south after-east after-west after-top; do if ! test -s "$A1_OUTPUT/$view.png"; then failed=1; fi; done
+            # Verify actual PNG size; no fake resize or viewport claims.
+            if ! python3 -c 'import struct,os,sys; from pathlib import Path; assert all(struct.unpack(">II", p.read_bytes()[16:24])==(540,int(sys.argv[1])) for p in Path(os.environ["A1_OUTPUT"]).glob("*.png"))' "$height"; then failed=1; fi
+          done
+          test "$failed" -eq 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TAMU-A1-Blazium-0.9.198
+          path: ${{ runner.temp }}/a1-results/
+          if-no-files-found: error
