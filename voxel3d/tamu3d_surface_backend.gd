@@ -20,6 +20,8 @@ var assigned_camera: Camera3D
 var origin_sector := Vector2i.ZERO
 var integration_origin_locked:=false
 var legacy_palette:=false
+# The real game uses exact analytic terrain queries; isolated #4 probes retain native collision.
+var native_collision_enabled:=true
 var restrict_pages:=false
 var allowed_pages: Dictionary={}
 var anchor_m := Vector3.ZERO
@@ -93,10 +95,10 @@ func _create_native() -> void:
 	m.call("set_shader_param","grass_tile_metres",2.0)
 	if is_instance_valid(assigned_camera): terrain.call("set_camera",assigned_camera)
 	var c: Object = terrain.get("collision")
-	c.set("mode",1)
+	c.set("mode",1 if native_collision_enabled else 0)
 	c.set("shape_size",16)
 	c.set("radius",ceili(collision_radius/STEP))
-	c.set("layer",1)
+	c.set("layer",1 if native_collision_enabled else 0)
 	c.set("mask",1)
 
 func set_camera(camera: Camera3D) -> void:
@@ -436,6 +438,10 @@ func _refresh_materials() -> void:
 	water_material.set_shader_parameter("a1_origin_m",Vector2(origin_sector)*64.0)
 
 func _refresh_collision(full: bool=false) -> void:
+	if not native_collision_enabled:
+		ready_after_frame=Engine.get_physics_frames()+2
+		collision_dirty=false
+		return
 	var c: Object=terrain.get("collision")
 	if full: c.call("build")
 	else: c.call("update",Vector2i(2147483647,2147483647),true)
@@ -556,6 +562,9 @@ func set_view(p: Vector3, visual_radius_m: float, collision_radius_m: float) -> 
 	visual_radius=clampf(visual_radius_m,0.0,48.0)
 	collision_radius=clampf(collision_radius_m,8.0,40.0)
 	if not is_instance_valid(terrain) or parked or disposed: return
+	if not native_collision_enabled:
+		_sync_view()
+		return
 	var c: Object=terrain.get("collision")
 	var r:=16
 	while r<ceili(collision_radius/STEP): r*=2

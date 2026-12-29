@@ -66,6 +66,7 @@ func configure(seed_number: int,cave_value: bool,legacy_value: bool,sector: Vect
 		surface.integration_origin_locked=true
 		surface.legacy_palette=legacy
 		surface.restrict_pages=true
+		surface.native_collision_enabled=false
 		add_child(surface)
 		surface.terrain.get("collision").set("layer",0)
 
@@ -136,8 +137,6 @@ func set_frame(sector: Vector2i,local_anchor: Vector3,visual_m: float,collision_
 		if is_instance_valid(camera) and surface.assigned_camera!=camera: surface.set_camera(camera)
 		if surface.origin_sector!=origin: surface.set_game_origin(origin)
 		surface.set_view(anchor,visual_radius,collision_radius)
-		if is_instance_valid(surface.terrain):
-			surface.terrain.get("collision").set("layer",0) # gameplay uses exact ray, never smooth collision
 	var offset:=Vector3(origin.x*64.0,0,origin.y*64.0)
 	if is_instance_valid(cave_root): cave_root.position=-offset
 	if is_instance_valid(staged_root): staged_root.position=-offset

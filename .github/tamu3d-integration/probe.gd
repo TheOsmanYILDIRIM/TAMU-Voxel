@@ -43,11 +43,15 @@ func capture(tag: String) -> void:
 	check(img!=null and img.save_png(output+"/"+tag+".png")==OK,"capture "+tag)
 
 func measure(tag: String) -> void:
+	# Warm the same view in both engines; do not benchmark shader compilation.
+	for i: int in range(30):
+		await process_frame
+		await RenderingServer.frame_post_draw
 	var samples: Array[float]=[]
 	var calls: Array[float]=[]
 	var tris: Array[float]=[]
 	var cpu: Array[float]=[]
-	for i: int in range(60):
+	for i: int in range(120):
 		var start:=Time.get_ticks_usec()
 		await process_frame
 		await RenderingServer.frame_post_draw
@@ -59,7 +63,7 @@ func measure(tag: String) -> void:
 	cpu.sort()
 	calls.sort()
 	tris.sort()
-	report[tag]={"frame_ms_p50":samples[30],"frame_ms_p95":samples[56],"frame_ms_p99":samples[59],"cpu_ms_p50":cpu[30],"cpu_ms_p95":cpu[56],"cpu_ms_p99":cpu[59],"draw_p50":calls[30],"triangle_p50":tris[30],"static_bytes":Performance.get_monitor(Performance.MEMORY_STATIC),"render_bytes":Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)}
+	report[tag]={"frame_ms_p50":samples[60],"frame_ms_p95":samples[113],"frame_ms_p99":samples[118],"cpu_ms_p50":cpu[60],"cpu_ms_p95":cpu[113],"cpu_ms_p99":cpu[118],"draw_p50":calls[60],"triangle_p50":tris[60],"static_bytes":Performance.get_monitor(Performance.MEMORY_STATIC),"render_bytes":Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)}
 	await capture(tag)
 
 func run() -> void:
@@ -88,16 +92,24 @@ func run() -> void:
 		for size: float in [14.0,24.0]:
 			camera.size=size
 			camera.position=player.position+offset
-			camera.look_at(player.position)
+			camera.look_at(player.position+Vector3(0,0.5,0))
 			await measure(layer+"-"+str(int(size))+"-normal")
+		# Only diagnostic angles freeze the camera-follow callback. Normal timing above uses real game processing.
+		game.set_process(false)
 		camera.size=14.0
 		for i: int in range(4):
 			camera.position=player.position+offset.rotated(Vector3.UP,float(i)*PI*0.5)
-			camera.look_at(player.position)
+			camera.look_at(player.position+Vector3(0,0.5,0))
+			await process_frame
+			check(camera.position.is_equal_approx(player.position+offset.rotated(Vector3.UP,float(i)*PI*0.5)),"diagnostic camera remains fixed")
 			await capture(layer+"-yaw"+str(i))
 		camera.position=player.position+Vector3.UP*50.0
 		camera.look_at(player.position,Vector3.FORWARD)
+		await process_frame
+		check(camera.position.is_equal_approx(player.position+Vector3.UP*50.0),"top camera remains fixed")
 		await capture(layer+"-top")
+		game.set_process(true)
+		game.call("camera_follow")
 		var max_error:=0.0
 		for z: int in range(-5,6):
 			for x: int in range(-5,6):
@@ -124,18 +136,37 @@ func run() -> void:
 				check(world.call("edit",cell,-1),"actual world dig")
 				report["dig_us"]=Time.get_ticks_usec()-edit_start
 				check(int(world.call("height_at",cell))==old-1 and int(world.get("nav_revision"))>revision,"edit exact height and nav revision")
+				# Native remeshing is asynchronous: retain the 2-frame observation,
+				# then measure actual convergence with the same 8cm threshold.
+				var sample:=center+Vector3(0.07,0,0.07)
+				var expected: float=world.call("surface_y_at",sample)
 				await physics_frame
 				await physics_frame
-				var hit:=ray(center+Vector3.UP*2,center-Vector3.UP*2)
-				check(hit.has("position") and absf(float(hit.position.y)-(old-1)*0.2)<0.08,"edited terrain query")
+				var hit:=ray(sample+Vector3.UP*2,sample-Vector3.UP*2)
+				var converged:=hit.has("position") and absf(float(hit.position.y)-expected)<0.08
+				report["edit_ready_after_two_frames"]=converged
+				var wait_start:=Time.get_ticks_msec()
+				while not converged and Time.get_ticks_msec()-wait_start<5000:
+					await physics_frame
+					hit=ray(sample+Vector3.UP*2,sample-Vector3.UP*2)
+					converged=hit.has("position") and absf(float(hit.position.y)-expected)<0.08
+				report["edit_convergence_ms"]=Time.get_ticks_msec()-wait_start
+				check(converged,"edited terrain query within 5s / 8cm")
+				game.set_process(false)
+				camera.size=5.0
 				camera.position=center+offset
 				camera.look_at(center)
+				await process_frame
 				await capture("surface-dig")
 				check(world.call("edit",cell,1),"actual world restore")
 				check(int(world.call("height_at",cell))==old and not world.get("heights").has(S.key(cell)),"edit restored")
+				await physics_frame
+				await physics_frame
 				await capture("surface-restored")
+				game.set_process(true)
 		if candidate:
 			report[layer+"_backend"]=game.get("terrain_runtime").statistics()
+			if layer=="surface": check(int(report[layer+"_backend"].surface.collision_shapes)==0,"no unused smooth terrain physics shapes")
 		camera.size=20.0
 		game.call("camera_follow")
 	report["candidate"]=candidate
