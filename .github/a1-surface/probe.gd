@@ -18,11 +18,13 @@ func check(ok: bool,reason: String) -> void:
 
 func make_sources() -> Dictionary:
 	var result: Dictionary={}
-	for z: int in range(-1,3):
-		for x: int in range(-1,3):
+	for k: Vector2i in [Vector2i.ZERO,Vector2i.RIGHT,Vector2i.DOWN,Vector2i.ONE]:
+		for d: Vector2i in [Vector2i.ZERO,Vector2i.LEFT,Vector2i.UP,Vector2i.RIGHT,Vector2i.DOWN,Vector2i(-1,-1)]:
+			var pos:=k+d
+			if result.has(pos): continue
 			var s:=Source.new()
-			s.configure(20261205,false,{},false,Vector2i(x,z))
-			result[Vector2i(x,z)]=s
+			s.configure(20261205,false,{},false,pos)
+			result[pos]=s
 	return result
 
 func make_page(k: Vector2i, e: int) -> Dictionary:
@@ -205,10 +207,14 @@ func _ready() -> void:
 	var dry_nav:=Vector2i.ZERO
 	var dry_center:=Vector3(0.4,center.y,0.4)
 	var dry_original:=ray_at(dry_center)
+	await view(dry_center,3.2,Vector3(34,33.8,34))
+	await capture("dry-close-before")
 	check(backend.apply_patch(dry_nav,-1,1),"dry dig")
 	await settle()
 	check(ray_at(dry_center)<dry_original-0.05,"dry dig response")
 	report["dry_dig_us"]=backend.statistics().full_edit_us
+	await capture("dry-close-after")
+	await view(center,14.0,Vector3(34,33.8,34))
 	await capture("dry-dig14")
 	check(backend.apply_patch(dry_nav,1,2),"dry restore")
 	await settle()
@@ -232,6 +238,14 @@ func _ready() -> void:
 	report["dig_rays"]=rays(seam,"dig")
 	report["dig_edit_us"]=backend.statistics().edit_us
 	report["dig_full_edit_us"]=backend.statistics().full_edit_us
+	for k: Vector2i in backend.pages:
+		var current: Dictionary=backend.pages[k]
+		var fresh:=current.duplicate(true)
+		Backend._init_water_cache(fresh)
+		fresh.water_rows=[]
+		var rebuilt:=Backend._water_data(fresh)
+		check(current.wet_levels==fresh.wet_levels and current.wet_depths==fresh.wet_depths,"dirty water level parity "+str(k))
+		check(current.water.vertices==rebuilt.vertices and current.water.colors==rebuilt.colors,"dirty water row parity "+str(k))
 	report["dig"]=await capture("dig14")
 	check(not backend.apply_patch(nav,-1,4),"depth limit")
 	check(not backend.apply_patch(nav,1,3),"stale revision")
@@ -263,6 +277,8 @@ func _ready() -> void:
 	for item: Array in [["north",Vector3(0,14,26)],["south",Vector3(0,14,-26)],["east",Vector3(26,14,0)],["west",Vector3(-26,14,0)],["top",Vector3(0,26,0)]]:
 		await view(seam,12.0,item[1])
 		await capture("after-"+str(item[0]))
+		await view(center,12.0,item[1])
+		await capture("land-"+str(item[0]))
 	await view(center,14.0,Vector3(34,33.8,34))
 	check(backend.active.size()==1 and backend.warm.size()==3,"bounded warm cache")
 	check(not backend.is_ready(area,true),"far collision not ready")
@@ -279,6 +295,26 @@ func _ready() -> void:
 	await settle()
 	check(not backend.publish_page(stale),"stale epoch rejected")
 	report["resume_rays"]=rays(seam,"resume")
+	# Travel beyond the finite native region coordinate domain, then return.
+	# No new facts exist there: correct outcome is not-ready and no collision.
+	backend.set_view(Vector3(320,0,320),20.0,16.0)
+	await settle()
+	check(not backend.is_ready(AABB(Vector3(320,0,320),Vector3.ONE),true),"far missing page")
+	check(backend.statistics().native_regions_retained==0,"rebase clears native tombstones")
+	check(backend.statistics().warm<=3 and backend.statistics().evictions>=1,"real bounded eviction")
+	backend.set_view(seam,20.0,16.0)
+	await settle()
+	for k: Vector2i in [Vector2i.ZERO,Vector2i.RIGHT,Vector2i.DOWN,Vector2i.ONE]:
+		if not backend.pages.has(k):
+			worker=Thread.new()
+			check(worker.start(make_page.bind(k,backend.epoch))==OK,"reload worker")
+			var page: Dictionary=await wait_worker()
+			check(backend.publish_page(page),"reload evicted page")
+			await settle()
+	await view(seam,14.0,Vector3(34,33.8,34))
+	check(backend.is_ready(area,true),"rebased return ready")
+	report["rebase_rays"]=rays(seam,"rebase return")
+	check(backend.statistics().native_region_peak<=48 and backend.statistics().native_resets>=2,"bounded native retained region count")
 	report["stats"]=backend.statistics()
 	report["viewport"]=str(get_viewport().get_visible_rect().size)
 	report["renderer"]=RenderingServer.get_current_rendering_method()

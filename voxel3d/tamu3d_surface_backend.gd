@@ -16,6 +16,7 @@ const WATER_SHADER = preload("res://voxel3d/tamu3d_surface_water.gdshader")
 const DETAIL_NAMES: Array[String] = ["grass_detail","rock_detail","soil_detail","sand_detail","mud_detail","gravel_detail","moss_detail","ore_mask","snow_detail","ice_detail"]
 var terrain: Node3D
 var focus: Node3D
+var assigned_camera: Camera3D
 var origin_sector := Vector2i.ZERO
 var anchor_m := Vector3.ZERO
 var visual_radius: float = 38.0
@@ -34,7 +35,7 @@ var collision_dirty: bool = true
 var ready_after_frame: int = 0
 var last_revision: int = -1
 var last_collision_snap := Vector2i(2147483647,2147483647)
-var counters: Dictionary = {"publishes":0,"stale":0,"evictions":0,"warm_hits":0,"max_cached":0,"publish_peak_us":0,"edit_us":0,"full_edit_us":0,"collision_shapes":0,"rebase_count":0}
+var counters: Dictionary = {"publishes":0,"stale":0,"evictions":0,"warm_hits":0,"max_cached":0,"publish_peak_us":0,"edit_us":0,"full_edit_us":0,"collision_shapes":0,"rebase_count":0,"native_resets":0,"native_region_peak":0}
 
 func _ready() -> void:
 	if not ClassDB.class_exists("Terrain3D"):
@@ -42,6 +43,11 @@ func _ready() -> void:
 		return
 	focus = Node3D.new()
 	add_child(focus)
+	water_material = ShaderMaterial.new()
+	water_material.shader = WATER_SHADER
+	_create_native()
+
+func _create_native() -> void:
 	terrain = ClassDB.instantiate("Terrain3D") as Node3D
 	terrain.set("vertex_spacing",STEP)
 	terrain.set("mesh_size",32)
@@ -81,16 +87,16 @@ func _ready() -> void:
 	m.call("set_shader_param","diagnostic_simple",false)
 	m.call("set_shader_param","grass_detail_strength",1.0)
 	m.call("set_shader_param","grass_tile_metres",2.0)
-	water_material = ShaderMaterial.new()
-	water_material.shader = WATER_SHADER
+	if is_instance_valid(assigned_camera): terrain.call("set_camera",assigned_camera)
 	var c: Object = terrain.get("collision")
 	c.set("mode",1)
 	c.set("shape_size",16)
-	c.set("radius",32)
+	c.set("radius",ceili(collision_radius/STEP))
 	c.set("layer",1)
 	c.set("mask",1)
 
 func set_camera(camera: Camera3D) -> void:
+	assigned_camera=camera
 	if is_instance_valid(terrain): terrain.call("set_camera",camera)
 
 static func sector_for_world(p: Vector2) -> Vector2i:
@@ -142,6 +148,7 @@ static func prepare_page(facts: Dictionary, edits: Dictionary, layer: String, se
 	var page: Dictionary={"sector":sector,"epoch":page_epoch,"revision":-1,"base":base.duplicate(),"ids":ids.duplicate(),"fluid":fluid.duplicate(),"smooth":heights,"edits":edits.duplicate(true)}
 	page["halo"]=_water_halo(facts,sector)
 	page["water_rows"]=[]
+	_init_water_cache(page)
 	page["water"]=_water_data(page)
 	return page
 
@@ -163,36 +170,93 @@ static func _water_halo(facts: Dictionary, sector: Vector2i) -> Dictionary:
 		result[d]=strip
 	return result
 
-static func _fluid(page: Dictionary,x: int,z: int) -> int:
-	if x<0 and z>=0 and z<320: return page.halo[Vector2i.LEFT][z]
-	if x>=320 and z>=0 and z<320: return page.halo[Vector2i.RIGHT][z]
-	if z<0 and x>=0 and x<320: return page.halo[Vector2i.UP][x]
-	if z>=320 and x>=0 and x<320: return page.halo[Vector2i.DOWN][x]
-	if x<0 or z<0 or x>=320 or z>=320: return NO_FLUID
-	var i := z*320+x
-	var h := _column_height(page,x,z)
-	var level: int = page.fluid[i]
-	if level==NO_FLUID and h<Rules.SEA and int(page.ids[i])!=23: level=Rules.SEA
-	return level if level!=NO_FLUID and absi(level)>h else NO_FLUID
+static func _init_water_cache(page: Dictionary) -> void:
+	var levels:=PackedInt32Array()
+	levels.resize(322*322)
+	levels.fill(NO_FLUID)
+	var depths:=PackedByteArray()
+	depths.resize(320*320)
+	var base: PackedByteArray=page.base
+	var ids: PackedByteArray=page.ids
+	var fluid: PackedInt32Array=page.fluid
+	var edits: Dictionary=page.edits
+	for z: int in range(320):
+		var row:=z*320
+		var padded:=(z+1)*322+1
+		for x: int in range(320):
+			var i:=row+x
+			var h:=int(base[i])
+			if not edits.is_empty():
+				var n:=Vector2i(floori(float(x-160)/4.0),floori(float(z-160)/4.0))
+				h+=int(edits.get(S.key(n),0))
+			h=clampi(h,1,Rules.MAX_Y)
+			var level:=int(fluid[i])
+			if level==NO_FLUID and h<Rules.SEA and int(ids[i])!=23: level=Rules.SEA
+			if level!=NO_FLUID and absi(level)>h:
+				levels[padded+x]=level
+				depths[i]=clampi(absi(level)-h+1,0,4)
+	for i: int in range(320):
+		levels[(i+1)*322]=page.halo[Vector2i.LEFT][i]
+		levels[(i+1)*322+321]=page.halo[Vector2i.RIGHT][i]
+		levels[i+1]=page.halo[Vector2i.UP][i]
+		levels[321*322+i+1]=page.halo[Vector2i.DOWN][i]
+	page["wet_levels"]=levels
+	page["wet_depths"]=depths
 
-static func _style(page: Dictionary,x: int,z: int,level: int) -> int:
-	var edge: bool=_fluid(page,x-1,z)!=level or _fluid(page,x+1,z)!=level or _fluid(page,x,z-1)!=level or _fluid(page,x,z+1)!=level
-	return clampi(absi(level)-_column_height(page,x,z)+1,0,4)+(8 if edge else 0)
+static func _refresh_water_columns(page: Dictionary,x0: int,z0: int) -> void:
+	var levels: PackedInt32Array=page.wet_levels
+	var depths: PackedByteArray=page.wet_depths
+	for z: int in range(z0,z0+4):
+		for x: int in range(x0,x0+4):
+			var i:=z*320+x
+			var h:=_column_height(page,x,z)
+			var level:=int(page.fluid[i])
+			if level==NO_FLUID and h<Rules.SEA and int(page.ids[i])!=23: level=Rules.SEA
+			if level==NO_FLUID or absi(level)<=h: level=NO_FLUID
+			levels[(z+1)*322+x+1]=level
+			depths[i]=0 if level==NO_FLUID else clampi(absi(level)-h+1,0,4)
+	page.wet_levels=levels
+	page.wet_depths=depths
+
+static func _fluid(page: Dictionary,x: int,z: int) -> int:
+	if x< -1 or x>320 or z< -1 or z>320: return NO_FLUID
+	return page.wet_levels[(z+1)*322+x+1]
+
+static func _set_halo(page: Dictionary,d: Vector2i,strip: PackedInt32Array) -> void:
+	page.halo[d]=strip
+	var levels: PackedInt32Array=page.wet_levels
+	for i: int in range(320):
+		var x:=0 if d.x<0 else (321 if d.x>0 else i+1)
+		var z:=0 if d.y<0 else (321 if d.y>0 else i+1)
+		levels[z*322+x]=strip[i]
+	page.wet_levels=levels
 
 static func _water_row(page: Dictionary,z: int) -> Dictionary:
 	var vertices:=PackedVector3Array()
 	var colors:=PackedColorArray()
 	var x: int=0
 	var wet: int=0
+	var levels: PackedInt32Array=page.wet_levels
+	var depths: PackedByteArray=page.wet_depths
+	var padded:=(z+1)*322+1
+	var row:=z*320
+	var styles:=PackedByteArray()
+	styles.resize(320)
+	for i: int in range(320):
+		var j:=padded+i
+		var level:=levels[j]
+		if level==NO_FLUID: continue
+		var edge: bool=levels[j-1]!=level or levels[j+1]!=level or levels[j-322]!=level or levels[j+322]!=level
+		styles[i]=int(depths[row+i])+(8 if edge else 0)
 	while x<320:
-		var level:=_fluid(page,x,z)
+		var level:=levels[padded+x]
 		if level==NO_FLUID:
 			x+=1
 			continue
 		var first:=x
-		var code:=_style(page,x,z,level)
+		var code:=int(styles[x])
 		x+=1
-		while x<320 and _fluid(page,x,z)==level and _style(page,x,z,level)==code: x+=1
+		while x<320 and levels[padded+x]==level and int(styles[x])==code: x+=1
 		var style:=Color(float(code&7)/4.0,1.0 if (code&8)!=0 else 0.0,1.0 if level<0 else 0.0)
 		var y:=float(absi(level))*0.2+0.025
 		var a:=Vector3((first-160)*0.2,y,(z-160)*0.2)
@@ -334,6 +398,18 @@ func _refresh_collision(full: bool=false) -> void:
 	ready_after_frame=Engine.get_physics_frames()+2
 	collision_dirty=false
 
+func _reset_native() -> void:
+	# Terrain3D remove_region only marks deletion. Drop the old native data
+	# object rather than using its save/delete API or mutating internal dictionaries.
+	for k: Vector2i in active.keys(): _remove_page(k)
+	var old:=terrain
+	old.get("collision").set("mode",0)
+	remove_child(old)
+	old.queue_free()
+	_create_native()
+	last_collision_snap=Vector2i(2147483647,2147483647)
+	counters.native_resets+=1
+
 func _sync_view() -> void:
 	if not is_instance_valid(terrain) or parked or disposed: return
 	var changed:=false
@@ -345,9 +421,18 @@ func _sync_view() -> void:
 			changed=true
 	var next_origin := sector_for_world(Vector2(anchor_m.x,anchor_m.z))
 	if (next_origin-origin_sector).abs().x>=4 or (next_origin-origin_sector).abs().y>=4:
-		for k: Vector2i in active.keys(): _remove_page(k)
+		# Remove nodes before changing the native coordinate system; reset the entire native object.
+		_reset_native()
 		origin_sector=next_origin
 		counters.rebase_count+=1
+		changed=true
+	var native_data: Object=terrain.get("data")
+	var native_all: Dictionary=native_data.call("get_regions_all")
+	var pending_regions: int=0
+	for k: Vector2i in pages.keys():
+		if _desired(k) and not active.has(k): pending_regions+=4
+	if native_all.size()+pending_regions>48:
+		_reset_native()
 		changed=true
 	focus.position=local_position(anchor_m)
 	for k: Vector2i in pages.keys():
@@ -369,6 +454,32 @@ func _sync_view() -> void:
 		_refresh_materials()
 		_refresh_collision(true)
 	counters.max_cached=maxi(counters.max_cached,pages.size())
+	var all_regions: Dictionary=terrain.get("data").call("get_regions_all")
+	counters.native_region_peak=maxi(counters.native_region_peak,all_regions.size())
+
+func _reconcile_water_neighbours(k: Vector2i) -> void:
+	var page: Dictionary=pages[k]
+	for d: Vector2i in [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]:
+		if not pages.has(k+d): continue
+		var neighbour: Dictionary=pages[k+d]
+		var own_strip:=PackedInt32Array()
+		var other_strip:=PackedInt32Array()
+		own_strip.resize(320)
+		other_strip.resize(320)
+		for i: int in range(320):
+			own_strip[i]=_fluid(neighbour,319 if d.x<0 else (0 if d.x>0 else i),319 if d.y<0 else (0 if d.y>0 else i))
+			other_strip[i]=_fluid(page,0 if d.x<0 else (319 if d.x>0 else i),0 if d.y<0 else (319 if d.y>0 else i))
+		if own_strip!=page.halo[d]:
+			_set_halo(page,d,own_strip)
+			var z0:=0 if d.y<=0 else 319
+			var z1:=320 if d.x!=0 else z0+1
+			page.water=_water_data(page,z0,z1)
+		if other_strip!=neighbour.halo[-d]:
+			_set_halo(neighbour,-d,other_strip)
+			var z0:=0 if d.y>=0 else 319
+			var z1:=320 if d.x!=0 else z0+1
+			neighbour.water=_water_data(neighbour,z0,z1)
+			if active.has(k+d): _install_water(k+d)
 
 func _process(_dt: float) -> void:
 	if parked or disposed or not is_instance_valid(terrain): return
@@ -381,6 +492,7 @@ func _process(_dt: float) -> void:
 		else:
 			if active.has(k): _remove_page(k)
 			pages[k]=p
+			_reconcile_water_neighbours(k)
 			_sync_view()
 			counters.publishes+=1
 		counters.publish_peak_us=maxi(counters.publish_peak_us,Time.get_ticks_usec()-t)
@@ -395,6 +507,7 @@ func set_view(p: Vector3, visual_radius_m: float, collision_radius_m: float) -> 
 	var changed: bool=int(c.get("radius"))!=r
 	if changed: c.set("radius",r)
 	_sync_view()
+	c=terrain.get("collision")
 	var snap:=Vector2i(roundi(focus.position.x/8.0),roundi(focus.position.z/8.0))
 	if changed or snap!=last_collision_snap:
 		last_collision_snap=snap
@@ -462,6 +575,7 @@ func apply_patch(nav_cell: Vector2i, delta: int, revision: int) -> bool:
 			if page.fluid[i]!=NO_FLUID or _column_height(page,x,z)<Rules.SEA+2: water_changed=true
 	if water_changed:
 		var row0:=local.y*4+160
+		_refresh_water_columns(page,local.x*4+160,row0)
 		page.water=_water_data(page,row0-1,row0+5)
 		_install_water(k)
 		# Border edits also change the adjacent page shoreline; update only touched rows.
@@ -473,7 +587,7 @@ func apply_patch(nav_cell: Vector2i, delta: int, revision: int) -> bool:
 			var first:=local.y*4+160 if d.x!=0 else local.x*4+160
 			for i: int in range(first,first+4):
 				strip[i]=_fluid(page,0 if d.x<0 else (319 if d.x>0 else i),0 if d.y<0 else (319 if d.y>0 else i))
-			neighbour.halo[-d]=strip
+			_set_halo(neighbour,-d,strip)
 			var nr0:=first if d.x!=0 else (319 if d.y<0 else 0)
 			neighbour.water=_water_data(neighbour,nr0,nr0+(4 if d.x!=0 else 1))
 			if active.has(k+d): _install_water(k+d)
@@ -525,4 +639,6 @@ func statistics() -> Dictionary:
 	if is_instance_valid(terrain):
 		var rid: RID=terrain.get("collision").call("get_rid")
 		out["collision_shapes"]=PhysicsServer3D.body_get_shape_count(rid) if rid.is_valid() else 0
+		var native_all: Dictionary=terrain.get("data").call("get_regions_all")
+		out["native_regions_retained"]=native_all.size()
 	return out
