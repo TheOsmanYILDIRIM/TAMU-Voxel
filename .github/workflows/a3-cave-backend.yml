@@ -1,0 +1,69 @@
+name: A3 isolated cave backend
+on:
+  push:
+    branches: ['experiment/tamu3d-a3-cave-backend']
+    paths:
+      - 'voxel3d/tamu3d_cave*'
+      - 'voxel3d/tests/tamu3d_cave*'
+      - '.github/workflows/a3-cave-backend.yml'
+permissions:
+  contents: read
+jobs:
+  cave:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install verified Godot and stage isolated project
+        run: |
+          set -euo pipefail
+          archive=Godot_v4.7.2-stable_linux.x86_64.zip
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          echo "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  $RUNNER_TEMP/$archive" | sha512sum -c
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot-bin"
+          mv "$RUNNER_TEMP/godot-bin/Godot_v4.7.2-stable_linux.x86_64" "$RUNNER_TEMP/godot-bin/godot"
+          chmod +x "$RUNNER_TEMP/godot-bin/godot"
+          echo "$RUNNER_TEMP/godot-bin" >> "$GITHUB_PATH"
+          mini="$RUNNER_TEMP/a3"
+          mkdir -p "$mini/voxel3d/tests" "$RUNNER_TEMP/a3-results"
+          git fetch --no-tags --depth=1 origin 8643200c699753194a7ee0b1765b676eec25a840
+          git show 8643200c699753194a7ee0b1765b676eec25a840:voxel3d/a2_terrain_sampler.gd > "$mini/voxel3d/a2_terrain_sampler.gd"
+          cp voxel3d/{scale,world_rules,tamu3d_cave_backend}.gd "$mini/voxel3d/"
+          cp voxel3d/{tamu3d_cave,water}.gdshader "$mini/voxel3d/"
+          cp voxel3d/{grass_detail,rock_detail,soil_detail,sand_detail,mud_detail,gravel_detail,moss_detail,ore_mask,snow_detail,ice_detail}.png "$mini/voxel3d/"
+          cp voxel3d/tests/tamu3d_cave_fixture.gd "$mini/voxel3d/tests/"
+          printf 'config_version=5\n[application]\nconfig/name="A3 cave"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n[physics]\n3d/physics_engine="Jolt Physics"\n' > "$mini/project.godot"
+      - name: Import and run without any native voxel extension
+        run: |
+          set -euo pipefail
+          mini="$RUNNER_TEMP/a3"
+          timeout 120 godot --headless --editor --path "$mini" --import 2>&1 | tee "$RUNNER_TEMP/a3-results/import.log"
+          ! grep -Eq 'SCRIPT ERROR|Parse Error|SHADER ERROR' "$RUNNER_TEMP/a3-results/import.log"
+          test ! -d "$mini/addons"
+          A3_OUT="$RUNNER_TEMP/a3-results" timeout 240 godot --headless --path "$mini" -s res://voxel3d/tests/tamu3d_cave_fixture.gd 2>&1 | tee "$RUNNER_TEMP/a3-results/standalone.log"
+          grep -E 'TAMU_A3_CAVE checked=[0-9]+ failures=0 oracle=false' "$RUNNER_TEMP/a3-results/standalone.log"
+          ! grep -Eq 'SCRIPT ERROR|Parse Error|SHADER ERROR|A3 cave:' "$RUNNER_TEMP/a3-results/standalone.log"
+      - name: Add native oracle only after standalone verification
+        run: |
+          set -euo pipefail
+          bash voxel3d/install_voxel.sh
+          mini="$RUNNER_TEMP/a3"
+          mkdir -p "$mini/addons" "$mini/.godot"
+          cp -a addons/zylann.voxel "$mini/addons/"
+          printf 'res://addons/zylann.voxel/voxel.gdextension\n' > "$mini/.godot/extension_list.cfg"
+          cp voxel3d/terrain.{gd,gdshader} "$mini/voxel3d/"
+          cp voxel3d/tests/tamu3d_cave_oracle.gd "$mini/voxel3d/tests/"
+      - name: Native oracle parity and real GL captures
+        run: |
+          set -euo pipefail
+          A3_NATIVE_ORACLE=1 A3_OUT="$RUNNER_TEMP/a3-results" timeout 600 xvfb-run -a -s "-screen 0 540x960x24" godot --path "$RUNNER_TEMP/a3" --resolution 540x960 --windowed --audio-driver Dummy --disable-vsync -s res://voxel3d/tests/tamu3d_cave_fixture.gd 2>&1 | tee "$RUNNER_TEMP/a3-results/oracle.log"
+          grep -E 'TAMU_A3_CAVE checked=[0-9]+ failures=0 oracle=true' "$RUNNER_TEMP/a3-results/oracle.log"
+          ! grep -Eq 'SCRIPT ERROR|Parse Error|SHADER ERROR|A3 cave:' "$RUNNER_TEMP/a3-results/oracle.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TAMU-A3-cave-evidence
+          path: ${{ runner.temp }}/a3-results/
+          if-no-files-found: error
