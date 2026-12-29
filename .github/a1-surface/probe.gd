@@ -2,6 +2,7 @@ extends Node3D
 const Backend=preload("res://voxel3d/tamu3d_surface_backend.gd")
 const Source=preload("res://voxel3d/a2_terrain_sampler.gd")
 const S=preload("res://voxel3d/scale.gd")
+const Character=preload("res://voxel3d/character.gd")
 var backend: Node3D
 var cam: Camera3D
 var failures: int=0
@@ -17,14 +18,21 @@ func check(ok: bool,reason: String) -> void:
 		push_error("A1_FAIL "+reason)
 
 func make_sources() -> Dictionary:
-	var result: Dictionary={}
+	var needed: Array[Vector2i]=[]
 	for k: Vector2i in [Vector2i.ZERO,Vector2i.RIGHT,Vector2i.DOWN,Vector2i.ONE]:
 		for d: Vector2i in [Vector2i.ZERO,Vector2i.LEFT,Vector2i.UP,Vector2i.RIGHT,Vector2i.DOWN,Vector2i(-1,-1)]:
-			var pos:=k+d
-			if result.has(pos): continue
-			var s:=Source.new()
-			s.configure(20261205,false,{},false,pos)
-			result[pos]=s
+			if not needed.has(k+d): needed.append(k+d)
+	var cache:=Source.SnapshotCache.new()
+	var token:=cache.epoch()
+	var coordinator:=Source.new()
+	var result: Dictionary={}
+	for i: int in range(0,needed.size(),9):
+		var batch: Array[Vector2i]=[]
+		for j: int in range(i,mini(i+9,needed.size())): batch.append(needed[j])
+		# This method itself runs on a background coordinator thread.
+		var items:=coordinator.prepare_batch(20261205,batch,cache,token,1)
+		if items.size()!=batch.size(): return {}
+		for j: int in range(batch.size()): result[batch[j]]=items[j]
 	return result
 
 func make_page(k: Vector2i, e: int) -> Dictionary:
@@ -94,11 +102,138 @@ func source_height(at: Vector3) -> float:
 	var n:=S.nav_from_voxel(local)
 	return clampi(int(s.call("base_height",local))+int(page.edits.get(S.key(n),0)),1,int(s.call("height_limit")))*0.2
 
+# Independent exact reference: physical top and exposed riser triangles
+# constructed from original 20cm column facts in a small 5x5m window.
+# Separate mask 4, test-only; it never affects native or production picking.
+func build_legacy_reference(center: Vector3) -> StaticBody3D:
+	var v0:=S.voxel_at(center)-Vector2i(13,13)
+	var faces:=PackedVector3Array()
+	for z: int in range(26):
+		for x: int in range(26):
+			var v:=v0+Vector2i(x,z)
+			var at:=Vector3((v.x+0.5)*0.2,0,(v.y+0.5)*0.2)
+			var h:=source_height(at)
+			var a:=Vector3(v.x*0.2,h,v.y*0.2)
+			var b:=a+Vector3(0.2,0,0)
+			var c:=a+Vector3(0.2,0,0.2)
+			var d:=a+Vector3(0,0,0.2)
+			faces.append_array(PackedVector3Array([a,b,c,a,c,d]))
+			for item: Array in [[Vector2i.LEFT,d,a],[Vector2i.RIGHT,b,c],[Vector2i.UP,a,b],[Vector2i.DOWN,c,d]]:
+				var n: Vector2i=item[0]
+				var lower:=source_height(at+Vector3(n.x*0.2,0,n.y*0.2))
+				if lower>=h: continue
+				var u: Vector3=item[1]
+				var w: Vector3=item[2]
+				var ul:=Vector3(u.x,lower,u.z)
+				var wl:=Vector3(w.x,lower,w.z)
+				faces.append_array(PackedVector3Array([u,ul,wl,u,wl,w]))
+	var shape:=ConcavePolygonShape3D.new()
+	shape.backface_collision=true
+	for i: int in range(faces.size()): faces[i]=backend.local_position(faces[i])
+	shape.set_faces(faces)
+	var body:=StaticBody3D.new()
+	body.collision_layer=4
+	body.collision_mask=0
+	var cs:=CollisionShape3D.new()
+	cs.shape=shape
+	body.add_child(cs)
+	add_child(body)
+	return body
+
+func exact_reference(center: Vector3,tag: String) -> Dictionary:
+	var start:=Time.get_ticks_usec()
+	var body:=build_legacy_reference(center)
+	var build_us:=Time.get_ticks_usec()-start
+	await settle()
+	var mismatches: int=0
+	var max_err: float=0
+	var count: int=0
+	var analytic_us: int=0
+	var physical_us: int=0
+	var rng:=RandomNumberGenerator.new()
+	rng.seed=7719
+	for i: int in range(240):
+		var at:=center+Vector3(rng.randf_range(-1.3,1.3),0,rng.randf_range(-1.3,1.3))
+		var a:=at+Vector3(0,4,0)
+		var b:=at-Vector3(0,4,0)
+		if i>=80:
+			# Oblique picking and low near-ground LOS, inside reference window.
+			a=at+Vector3(-0.8,0.8 if i<160 else 0.08,0.13)
+			b=at+Vector3(0.8,-0.8 if i<160 else 0.08,-0.13)
+			if i>=160:
+				a.y=source_height(a)+0.08
+				b.y=source_height(b)+0.08
+		start=Time.get_ticks_usec()
+		var exact: Dictionary=backend.gameplay_ray(a,b)
+		analytic_us+=Time.get_ticks_usec()-start
+		start=Time.get_ticks_usec()
+		var query:=PhysicsRayQueryParameters3D.create(backend.local_position(a),backend.local_position(b),4)
+		var hit:=get_world_3d().direct_space_state.intersect_ray(query)
+		physical_us+=Time.get_ticks_usec()-start
+		var ok: bool=(exact.status=="hit")==not hit.is_empty()
+		if exact.status=="hit" and not hit.is_empty():
+			var err: float=Vector3(exact.position).distance_to(hit.position+Vector3(backend.origin_sector.x*64.0,0,backend.origin_sector.y*64.0))
+			max_err=maxf(max_err,err)
+			ok=ok and err<0.08
+		if not ok: mismatches+=1
+		count+=1
+	check(mismatches==0,"exact picking/LOS "+tag+" mismatch "+str(mismatches))
+	body.queue_free()
+	await settle()
+	return {"rays":count,"mismatches":mismatches,"max_m":max_err,"analytic_us":analytic_us,"reference_physics_us":physical_us,"reference_build_us":build_us,"second_collider_runtime_shapes":0}
+
+func character_contact(center: Vector3) -> Dictionary:
+	var chara:=Character.new()
+	add_child(chara)
+	var foot_fn:=Callable(backend,"visual_height")
+	var gameplay_fn:=Callable(backend,"gameplay_height")
+	var pose:=center
+	pose.y=backend.visual_height(pose)
+	chara.position=backend.local_position(pose)
+	chara.reset_motion(pose,foot_fn)
+	var max_penetration: float=0.0
+	var max_float: float=0.0
+	var gameplay_delta: float=0.0
+	var samples: int=0
+	for frame: int in range(120):
+		pose=center+Vector3(0.4,0,-1.2+float(frame)*0.02)
+		pose.y=backend.visual_height(pose)
+		chara.position=backend.local_position(pose)
+		chara.advance(pose,1.0/60.0,foot_fn)
+		for side: int in range(2):
+			if not chara.is_planted(side): continue
+			var foot: Vector3=chara.foot[side]
+			var floor_y:=Character.support(foot,chara.foot_yaw[side],foot_fn)
+			var old_y:=Character.support(foot,chara.foot_yaw[side],gameplay_fn)
+			gameplay_delta=maxf(gameplay_delta,absf(old_y-floor_y))
+			# Actual skeleton ankle and sole corners, not just IK targets.
+			chara.rig.force_update_all_bone_transforms()
+			var bone:=8 if side==0 else 14
+			var ankle: Transform3D=chara.rig.global_transform*chara.rig.get_bone_global_pose(bone)
+			var low: float=INF
+			for x: float in [-0.099,0.0,0.099]:
+				for z: float in [-0.099,0.025,0.149]:
+					var sole:=ankle*Vector3(x,-0.15,z)
+					var global:=sole+Vector3(backend.origin_sector.x*64.0,0,backend.origin_sector.y*64.0)
+					low=minf(low,global.y-backend.visual_height(global))
+			max_penetration=maxf(max_penetration,-low)
+			max_float=maxf(max_float,low)
+			samples+=1
+		if frame in [0,39,79,119]:
+			await view(pose,3.2,Vector3(6,5,6))
+			await capture("character-"+str(frame))
+	check(samples>50,"actual planted foot samples")
+	check(max_penetration<0.08 and max_float<0.08,"smooth visual boot contact penetration/float "+str([max_penetration,max_float]))
+	chara.queue_free()
+	await settle()
+	return {"planted":samples,"penetration_m":max_penetration,"float_m":max_float,"gameplay_vs_visual_sole_m":gameplay_delta}
+
 func rays(center: Vector3,tag: String) -> Dictionary:
 	var worst: float=0
 	var old_worst: float=0
 	var old_mae: float=0
 	var outside: int=0
+	var exact_max: float=0
 	var n: int=0
 	var data: Object=backend.terrain.get("data")
 	for z: float in [-1.01,-0.8,-0.5,-0.25,-0.001,0.0,0.001,0.25,0.5,0.8,1.01]:
@@ -111,12 +246,16 @@ func rays(center: Vector3,tag: String) -> Dictionary:
 			var err:=absf(hit-smooth)
 			check(err<0.08,"native collider vs visual "+tag+" "+str(p)+" err="+str(err))
 			worst=maxf(worst,err)
+			var exact: float=backend.gameplay_height(p)
+			var exact_err:=absf(exact-source_height(p))
+			check(is_finite(exact_err) and exact_err<0.08,"authoritative gameplay support "+tag)
+			exact_max=maxf(exact_max,exact_err)
 			var diff:=absf(hit-source_height(p))
 			old_worst=maxf(old_worst,diff)
 			old_mae+=diff
 			if diff>=0.08: outside+=1
 			n+=1
-	return {"rays":n,"smooth_max_m":worst,"legacy_max_m":old_worst,"legacy_mae_m":old_mae/maxi(n,1),"legacy_over_8cm":outside}
+	return {"rays":n,"smooth_max_m":worst,"legacy_max_m":old_worst,"legacy_mae_m":old_mae/maxi(n,1),"legacy_over_8cm":outside,"exact_gameplay_max_m":exact_max}
 
 func _ready() -> void:
 	output=OS.get_environment("A1_OUTPUT")
@@ -150,6 +289,10 @@ func _ready() -> void:
 	worker=Thread.new()
 	check(worker.start(make_sources)==OK,"source worker")
 	sources=await wait_worker()
+	check(sources.size()==13,"pinned A2 source batch complete")
+	if sources.size()!=13:
+		get_tree().quit(1)
+		return
 	report["source_ms"]=(Time.get_ticks_usec()-start)/1000.0
 	var seam:=Vector3(32,13.2,32)
 	backend.set_view(seam,20.0,16.0)
@@ -198,6 +341,7 @@ func _ready() -> void:
 	var area:=AABB(seam-Vector3(0.8,0,0.8),Vector3(1.6,1,1.6))
 	check(backend.is_ready(area,true),"seam collision ready")
 	report["seam_before"]=rays(seam,"seam before")
+	report["exact_before"]=await exact_reference(seam,"seam natural")
 	report["seam14"]=await capture("seam14")
 	await view(seam,24.0,Vector3(34,33.8,34))
 	report["seam24"]=await capture("seam24")
@@ -213,6 +357,9 @@ func _ready() -> void:
 	await settle()
 	check(ray_at(dry_center)<dry_original-0.05,"dry dig response")
 	report["dry_dig_us"]=backend.statistics().full_edit_us
+	report["exact_dry"]=await exact_reference(dry_center,"dry dig")
+	report["character"]=await character_contact(center)
+	await view(dry_center,3.2,Vector3(34,33.8,34))
 	await capture("dry-close-after")
 	await view(center,14.0,Vector3(34,33.8,34))
 	await capture("dry-dig14")
@@ -236,6 +383,7 @@ func _ready() -> void:
 	var dug: float=ray_at(patch_center)
 	check(dug<original-0.05,"visible dig response")
 	report["dig_rays"]=rays(seam,"dig")
+	report["exact_dig"]=await exact_reference(seam,"seam dig")
 	report["dig_edit_us"]=backend.statistics().edit_us
 	report["dig_full_edit_us"]=backend.statistics().full_edit_us
 	for k: Vector2i in backend.pages:
@@ -256,6 +404,7 @@ func _ready() -> void:
 	await settle()
 	check(ray_at(patch_center)>original+0.05,"visible fill response")
 	report["fill_rays"]=rays(seam,"fill")
+	report["exact_fill"]=await exact_reference(seam,"seam fill")
 	report["fill"]=await capture("fill14")
 	check(backend.apply_patch(nav,-1,6),"restore fill")
 	await settle()
@@ -316,6 +465,22 @@ func _ready() -> void:
 	report["rebase_rays"]=rays(seam,"rebase return")
 	check(backend.statistics().native_region_peak<=48 and backend.statistics().native_resets>=2,"bounded native retained region count")
 	report["stats"]=backend.statistics()
+	# Resource-only stress: relocate a prepared immutable fixture; not a terrain parity claim.
+	var template: Dictionary=backend.pages[Vector2i.ZERO].duplicate(true)
+	var stress_start:=Time.get_ticks_usec()
+	for k: Vector2i in [Vector2i(-1,-1),Vector2i(-1,0),Vector2i(-1,1),Vector2i(0,-1),Vector2i(1,-1),Vector2i(2,-1),Vector2i(2,0),Vector2i(2,1),Vector2i(2,2),Vector2i(1,2),Vector2i(0,2),Vector2i(-1,2),Vector2i(-2,2),Vector2i(-2,1)]:
+		var at:=Vector3(k.x*64.0,0,k.y*64.0)
+		backend.set_view(at,0.0,8.0)
+		var page:=template.duplicate(true)
+		page.sector=k
+		page.epoch=backend.epoch
+		check(backend.publish_page(page),"stress publish")
+		await settle()
+		check(backend.statistics().native_regions_retained<=48,"stress native limit")
+		check(backend.statistics().cached<=12 and backend.statistics().warm<=3,"stress cache limit")
+	report["stress"]=backend.statistics()
+	report["stress_ms"]=(Time.get_ticks_usec()-stress_start)/1000.0
+	check(report.stress.native_resets>report.stats.native_resets,"native retention reset exercised")
 	report["viewport"]=str(get_viewport().get_visible_rect().size)
 	report["renderer"]=RenderingServer.get_current_rendering_method()
 	report["physics_engine"]=ProjectSettings.get_setting("physics/3d/physics_engine")

@@ -1,6 +1,7 @@
 extends RefCounted
 ## Backend-independent A2 sampler. Reference: terrain.gd @ 672e533b.
 ## Packed pages are instance-owned; use one sampler per worker/sector.
+## Optional bounded compressed snapshot cache and batch workers preserve exact values.
 ## No renderer, native Voxel Tools class or scene dependency.
 ## Raw surface heights use world Y metres including datum, before rounding,
 ## clamping, ice consolidation and edit deltas. No raw cave height is exposed.
@@ -29,6 +30,222 @@ const RAW_NO_FLUID: float = -1000000.0
 var raw_levels_m := PackedFloat32Array()
 var raw_fluids_m := PackedFloat32Array()
 
+## Optional, explicitly owned cache. No static/global retention or scene access.
+## The mutex protects only records/epoch; compression and generation are outside it.
+## Serialized lossless payloads are copied on read, never share writable packed arrays.
+class SnapshotCache extends RefCounted:
+	const MAX_PAGES: int = 9
+	const MAX_PAYLOAD_BYTES: int = 12*1024*1024
+	var _lock := Mutex.new()
+	var _epoch: int = 1
+	var _records: Dictionary = {}
+	var _bytes: int = 0
+
+	func epoch() -> int:
+		_lock.lock()
+		var value := _epoch
+		_lock.unlock()
+		return value
+
+	# Cancel old requests before changing the active sector. Valid seed/sector
+	# snapshots may survive an epoch change; clear on world unload if desired.
+	func advance_epoch(clear: bool = false) -> int:
+		_lock.lock()
+		_epoch+=1
+		if clear:
+			_records.clear()
+			_bytes=0
+		var value := _epoch
+		_lock.unlock()
+		return value
+
+	func current(token: int) -> bool:
+		_lock.lock()
+		var valid := token==_epoch
+		_lock.unlock()
+		return valid
+
+	func stats() -> Dictionary:
+		_lock.lock()
+		var value := {"epoch":_epoch,"pages":_records.size(),"payload_bytes":_bytes}
+		_lock.unlock()
+		return value
+
+	func _read(key: String, token: int) -> Array:
+		_lock.lock()
+		var output: Array = []
+		if token==_epoch and _records.has(key):
+			var entry: Array = _records[key]
+			var bytes: PackedByteArray = entry[0]
+			output=[bytes.duplicate(),entry[1]]
+			# LRU by insertion order; move the hit to the back.
+			_records.erase(key)
+			_records[key]=entry
+		_lock.unlock()
+		return output
+
+	func _border(key: String, side: int, token: int) -> PackedVector4Array:
+		_lock.lock()
+		var output := PackedVector4Array()
+		if token==_epoch and _records.has(key):
+			var entry: Array = _records[key]
+			var borders: Array = entry[2]
+			if borders.size()==4:
+				var strip: PackedVector4Array = borders[side]
+				output=strip.duplicate()
+		_lock.unlock()
+		return output
+
+	func _publish(key: String, encoded: PackedByteArray, decoded_size: int, borders: Array, token: int) -> bool:
+		var size := encoded.size()
+		for strip: PackedVector4Array in borders:
+			size+=strip.size()*16
+		_lock.lock()
+		if token!=_epoch:
+			_lock.unlock()
+			return false
+		if size<=MAX_PAYLOAD_BYTES:
+			if _records.has(key):
+				_bytes-=int(_records[key][3])
+				_records.erase(key)
+			while not _records.is_empty() and (_records.size()>=MAX_PAGES or _bytes+size>MAX_PAYLOAD_BYTES):
+				var oldest: String = _records.keys()[0]
+				_bytes-=int(_records[oldest][3])
+				_records.erase(oldest)
+			_records[key]=[encoded,decoded_size,borders,size]
+			_bytes+=size
+		_lock.unlock()
+		return true
+
+var _active_cache: SnapshotCache
+var _active_token: int = 0
+var _active_seed: int = 0
+var _active_sector := Vector2i.ZERO
+var _cancelled: bool = false
+var _raw_borders: Array = []
+var lattice_reused: int = 0
+var cache_hit: bool = false
+
+static func _cache_key(seed_number: int, is_cave: bool, sector: Vector2i) -> String:
+	return "%d:%d:%d:%d"%[seed_number,int(is_cave),sector.x,sector.y]
+
+func _stop_requested() -> bool:
+	if _active_cache!=null and not _active_cache.current(_active_token):
+		_cancelled=true
+	return _cancelled
+
+# Only use a new/worker-owned sampler. On false discard the instance; it may
+# have partial arrays. Caller must also validate epoch before attaching results.
+# Edits are per request and never enter the cached base snapshot.
+func configure_cached(seed_number: int, is_cave: bool, delta: Dictionary, use_legacy: bool, sector: Vector2i, cache: SnapshotCache, token: int) -> bool:
+	if cache==null or not cache.current(token):
+		return false
+	var started := Time.get_ticks_msec()
+	var key := _cache_key(seed_number,is_cave,sector)
+	# Legacy keeps its public noise state/river phase; don't cache it.
+	if not use_legacy:
+		var record := cache._read(key,token)
+		if not record.is_empty():
+			var compressed: PackedByteArray = record[0]
+			var payload := compressed.decompress(int(record[1]),FileAccess.COMPRESSION_FASTLZ)
+			var values: Variant = bytes_to_var(payload) if not payload.is_empty() else null
+			if values is Array and values.size()==9:
+				cave=is_cave
+				legacy=false
+				voxel_origin=sector*S.SECTOR_VOXELS
+				edits=delta.duplicate(true)
+				base_levels=values[0]
+				land_types=values[1]
+				roof_levels=values[2]
+				rock_types=values[3]
+				fluid_levels=values[4]
+				raw_levels_m=values[5]
+				raw_fluids_m=values[6]
+				river_centers=values[7]
+				river_widths=values[8]
+				_raw_borders.clear()
+				lattice_reused=0
+				cache_hit=true
+				generation_ms=Time.get_ticks_msec()-started
+				return cache.current(token)
+	_active_cache=cache
+	_active_token=token
+	_active_seed=seed_number
+	_active_sector=sector
+	configure(seed_number,is_cave,delta,use_legacy,sector)
+	var complete := not _cancelled and cache.current(token)
+	if complete and not use_legacy:
+		var data := var_to_bytes([base_levels,land_types,roof_levels,rock_types,fluid_levels,raw_levels_m,raw_fluids_m,river_centers,river_widths])
+		var encoded := data.compress(FileAccess.COMPRESSION_FASTLZ)
+		if not encoded.is_empty():
+			complete=cache._publish(key,encoded,data.size(),_raw_borders,token)
+	# Replace the array, do not clear the cache-owned border array.
+	_raw_borders=[]
+	_active_cache=null
+	generation_ms=Time.get_ticks_msec()-started
+	return complete and cache.current(token)
+
+# Synchronous join, intended for a background coordinator, NOT the render loop.
+# Bounded to 9 pages and 3 worker threads; never publishes partial batch results.
+# Use independent samplers and private Rules objects. Only SnapshotCache is shared.
+func prepare_batch(seed_number: int, sectors: Array[Vector2i], cache: SnapshotCache, token: int, worker_count: int = 3, is_cave: bool = false, deltas: Dictionary = {}) -> Array:
+	if cache==null or not cache.current(token) or sectors.is_empty() or sectors.size()>9:
+		return []
+	var work := mini(sectors.size(),clampi(worker_count,1,mini(3,maxi(1,OS.get_processor_count()))))
+	var pages: Array = []
+	pages.resize(sectors.size())
+	var threads: Array[Thread] = []
+	var started_ok := true
+	# Capture caller-owned mutable containers before workers start.
+	var owned_sectors: Array[Vector2i] = sectors.duplicate()
+	var owned_deltas := deltas.duplicate(true)
+	for worker: int in range(work):
+		var thread := Thread.new()
+		var status := thread.start(_batch_worker.bind(seed_number,owned_sectors,cache,token,is_cave,owned_deltas,worker,work))
+		if status!=OK:
+			started_ok=false
+			break
+		threads.append(thread)
+	for thread: Thread in threads:
+		var result: Array = thread.wait_to_finish()
+		for item: Array in result:
+			pages[int(item[0])]=item[1]
+	if not started_ok or not cache.current(token) or pages.has(null):
+		return []
+	return pages
+
+func _batch_worker(seed_number: int, sectors: Array[Vector2i], cache: SnapshotCache, token: int, is_cave: bool, deltas: Dictionary, worker: int, stride: int) -> Array:
+	var result: Array = []
+	for i: int in range(worker,sectors.size(),stride):
+		if not cache.current(token):
+			return []
+		var page = get_script().new()
+		var sector := sectors[i]
+		var delta: Dictionary = deltas.get(sector,{})
+		if not page.configure_cached(seed_number,is_cave,delta,false,sector,cache,token):
+			return []
+		result.append([i,page])
+	return result
+
+# Strip layout: west/east (3 samples per row), north/south (3 full rows).
+# Only overlap global addresses; no resampling or arithmetic change.
+func _make_borders(samples: PackedVector4Array, n: int) -> Array:
+	var west := PackedVector4Array()
+	var east := PackedVector4Array()
+	var north := PackedVector4Array()
+	var south := PackedVector4Array()
+	west.resize(3*n)
+	east.resize(3*n)
+	north.resize(3*n)
+	south.resize(3*n)
+	for i: int in range(n):
+		for j: int in range(3):
+			west[i*3+j]=samples[i*n+j]
+			east[i*3+j]=samples[i*n+n-3+j]
+			north[j*n+i]=samples[j*n+i]
+			south[j*n+i]=samples[(n-3+j)*n+i]
+	return [west,east,north,south]
+
 func configure(seed_number: int, is_cave: bool, delta: Dictionary = {}, use_legacy: bool = false, sector: Vector2i=Vector2i.ZERO) -> void:
 	cave = is_cave
 	legacy = use_legacy
@@ -42,6 +259,10 @@ func configure(seed_number: int, is_cave: bool, delta: Dictionary = {}, use_lega
 	river_centers.clear()
 	river_widths.clear()
 	generation_ms=0
+	_cancelled=false
+	cache_hit=false
+	lattice_reused=0
+	_raw_borders=[]
 	if not cave:
 		raw_levels_m.resize(SIDE*SIDE)
 		raw_fluids_m.resize(SIDE*SIDE)
@@ -71,6 +292,7 @@ func configure(seed_number: int, is_cave: bool, delta: Dictionary = {}, use_lega
 	river_centers.resize(SIDE)
 	river_widths.resize(SIDE)
 	for z: int in range(SIDE):
+		if _stop_requested(): return
 		var mz := (float(z-S.VOXEL_HALF)+0.5)*S.VOXEL_M
 		river_centers[z]=8.1+1.65*sin(mz*0.19+river_phase)+0.65*sin(mz*0.41+river_phase*0.7)
 		river_widths[z]=1.35+0.26*sin(mz*0.23+river_phase)
@@ -103,7 +325,7 @@ func configure(seed_number: int, is_cave: bool, delta: Dictionary = {}, use_lega
 				land_types[idx]=3
 			else:
 				land_types[idx]=6 if biome.get_noise_2d(mx,mz)<-0.38 else 1
-# Worker path is identical; the sampler has no shared cache.
+# Existing worker API remains uncached; opt in to configure_cached explicitly.
 func configure_uncached(seed_number: int,is_cave: bool,delta: Dictionary,sector: Vector2i) -> void:
 	configure(seed_number,is_cave,delta,false,sector)
 
@@ -150,6 +372,7 @@ func _configure_v4(seed_number: int) -> void:
 	fluid_levels.fill(Rules.NO_FLUID)
 	if cave:
 		for z: int in range(SIDE):
+			if _stop_requested(): return
 			for x: int in range(SIDE):
 				var i := z*SIDE+x
 				var mx := (float(x-S.VOXEL_HALF+voxel_origin.x)+0.5)*S.VOXEL_M
@@ -169,11 +392,45 @@ func _configure_v4(seed_number: int) -> void:
 		var n := (SIDE>>1)+3
 		var samples := PackedVector4Array()
 		samples.resize(n*n)
-		for z: int in range(n):
-			for x: int in range(n):
-				samples[z*n+x]=rules.raw((x*2-S.VOXEL_HALF-2+voxel_origin.x)*S.VOXEL_M,(z*2-S.VOXEL_HALF-2+voxel_origin.y)*S.VOXEL_M)
+		var west := PackedVector4Array()
+		var east := PackedVector4Array()
+		var north := PackedVector4Array()
+		var south := PackedVector4Array()
+		if _active_cache!=null:
+			west=_active_cache._border(_cache_key(_active_seed,false,_active_sector+Vector2i.LEFT),1,_active_token)
+			east=_active_cache._border(_cache_key(_active_seed,false,_active_sector+Vector2i.RIGHT),0,_active_token)
+			north=_active_cache._border(_cache_key(_active_seed,false,_active_sector+Vector2i.UP),3,_active_token)
+			south=_active_cache._border(_cache_key(_active_seed,false,_active_sector+Vector2i.DOWN),2,_active_token)
+		# Fast path has no per-sample cache branches on a fully cold page.
+		if west.is_empty() and east.is_empty() and north.is_empty() and south.is_empty():
+			for z: int in range(n):
+				if _stop_requested(): return
+				var gz := (z*2-S.VOXEL_HALF-2+voxel_origin.y)*S.VOXEL_M
+				for x: int in range(n):
+					samples[z*n+x]=rules.raw((x*2-S.VOXEL_HALF-2+voxel_origin.x)*S.VOXEL_M,gz)
+		else:
+			for z: int in range(n):
+				if _stop_requested(): return
+				var gz := (z*2-S.VOXEL_HALF-2+voxel_origin.y)*S.VOXEL_M
+				for x: int in range(n):
+					var i := z*n+x
+					if x<3 and not west.is_empty():
+						samples[i]=west[z*3+x]
+					elif x>=n-3 and not east.is_empty():
+						samples[i]=east[z*3+x-(n-3)]
+					elif z<3 and not north.is_empty():
+						samples[i]=north[z*n+x]
+					elif z>=n-3 and not south.is_empty():
+						samples[i]=south[(z-(n-3))*n+x]
+					else:
+						samples[i]=rules.raw((x*2-S.VOXEL_HALF-2+voxel_origin.x)*S.VOXEL_M,gz)
+						continue
+					lattice_reused+=1
+		if _active_cache!=null:
+			_raw_borders=_make_borders(samples,n)
 		rules.prepare_water(Rect2(Vector2(voxel_origin-Vector2i(S.VOXEL_HALF,S.VOXEL_HALF))*S.VOXEL_M,Vector2.ONE*SIDE*S.VOXEL_M).grow(1.0))
 		for z: int in range(SIDE):
+			if _stop_requested(): return
 			for x: int in range(SIDE):
 				var i := z*SIDE+x
 				var mx := (float(x-S.VOXEL_HALF+voxel_origin.x)+0.5)*S.VOXEL_M

@@ -146,6 +146,7 @@ static func prepare_page(facts: Dictionary, edits: Dictionary, layer: String, se
 			if not is_finite(y): return {}
 			heights[z*SIDE+x]=y
 	var page: Dictionary={"sector":sector,"epoch":page_epoch,"revision":-1,"base":base.duplicate(),"ids":ids.duplicate(),"fluid":fluid.duplicate(),"smooth":heights,"edits":edits.duplicate(true)}
+	page["region_heights"]=_region_buffers(page)
 	page["halo"]=_water_halo(facts,sector)
 	page["water_rows"]=[]
 	_init_water_cache(page)
@@ -297,9 +298,21 @@ func publish_page(page: Dictionary) -> bool:
 	queue.append(snapshot)
 	return true
 
-func _height(page: Dictionary,x: int,z: int) -> float:
-	var nav := Vector2i(floori((x*STEP-32.0)/0.8),floori((z*STEP-32.0)/0.8))
+static func _height(page: Dictionary,x: int,z: int) -> float:
+	var nav := Vector2i(floori((x*STEP-32.0)/0.8+0.000001),floori((z*STEP-32.0)/0.8+0.000001))
 	return clampf(float(page.smooth[z*SIDE+x])+int(page.edits.get(S.key(nav),0))*0.2,0.2,Rules.MAX_Y*0.2)
+
+static func _region_buffers(page: Dictionary) -> Array:
+	var buffers: Array=[]
+	for rz: int in range(2):
+		for rx: int in range(2):
+			var heights:=PackedFloat32Array()
+			heights.resize(REGION*REGION)
+			for z: int in range(REGION):
+				for x: int in range(REGION):
+					heights[z*REGION+x]=_height(page,rx*REGION+x,rz*REGION+z)
+			buffers.append(heights)
+	return buffers
 
 func _region_base(sector: Vector2i) -> Vector2i:
 	return (sector-origin_sector)*2-Vector2i.ONE
@@ -310,10 +323,8 @@ func _install_page(sector: Vector2i) -> void:
 	var data: Object=terrain.get("data")
 	for rz: int in range(2):
 		for rx: int in range(2):
-			var heightmap := Image.create_empty(REGION,REGION,false,Image.FORMAT_RF)
-			for z: int in range(REGION):
-				for x: int in range(REGION):
-					heightmap.set_pixel(x,z,Color(_height(page,rx*REGION+x,rz*REGION+z),0,0,1))
+			var heights: PackedFloat32Array=page.region_heights[rz*2+rx]
+			var heightmap := Image.create_from_data(REGION,REGION,false,Image.FORMAT_RF,heights.to_byte_array())
 			var loc := base+Vector2i(rx,rz)
 			var region: Object=data.call("add_region_blank",loc,false)
 			if region==null or int(region.get("region_size"))!=REGION:
@@ -557,7 +568,12 @@ func apply_patch(nav_cell: Vector2i, delta: int, revision: int) -> bool:
 		for x: int in range(x0,x1):
 			if x<0 or z<0 or x>=SIDE or z>=SIDE: continue
 			var pos:=Vector3((k.x-origin_sector.x)*64.0-32.0+x*STEP,0,(k.y-origin_sector.y)*64.0-32.0+z*STEP)
-			data.call("set_height",pos,_height(page,x,z))
+			var value:=_height(page,x,z)
+			var idx: int=(z>>6)*2+(x>>6)
+			var heights: PackedFloat32Array=page.region_heights[idx]
+			heights[(z&63)*REGION+(x&63)]=value
+			page.region_heights[idx]=heights
+			data.call("set_height",pos,value)
 			dirty[base+Vector2i(x>>6,z>>6)]=true
 	for loc: Vector2i in dirty:
 		var region: Object=data.call("get_region",loc)
@@ -593,6 +609,74 @@ func apply_patch(nav_cell: Vector2i, delta: int, revision: int) -> bool:
 			if active.has(k+d): _install_water(k+d)
 	counters.full_edit_us=Time.get_ticks_usec()-t
 	return true
+
+# Exact old 20cm solid column support. This uses the page's authoritative
+# immutable base and accepted edits, not interpolated visual heights.
+# Coordinates are global; unavailable facts are NAN, never guessed.
+func gameplay_height_voxel(v: Vector2i) -> float:
+	if parked or disposed: return NAN
+	var k:=Vector2i(floori(float(v.x+160)/320.0),floori(float(v.y+160)/320.0))
+	if not active.has(k) or not pages.has(k): return NAN
+	var local:=v-k*320+Vector2i(160,160)
+	return _column_height(pages[k],local.x,local.y)*0.2
+
+func gameplay_height(p: Vector3) -> float:
+	return gameplay_height_voxel(S.voxel_at(p))
+
+func visual_height(p: Vector3) -> float:
+	if parked or disposed or not is_instance_valid(terrain): return NAN
+	if not active.has(sector_for_world(Vector2(p.x,p.z))): return NAN
+	return terrain.get("data").call("get_surface_height",local_position(p))
+
+# Traverse the exact 20cm X/Z lattice; intersect each solid column's [0,h].
+# First contact includes vertical risers as well as top faces. No second
+# physics collider, no collision-layer changes. Unloaded intervals fail closed.
+# This adapter is opt-in; caller combines object hits and analytic terrain hit.
+func gameplay_ray(a: Vector3,b: Vector3) -> Dictionary:
+	var d:=b-a
+	if d.length_squared()<1e-12: return {"status":"invalid"}
+	var v:=S.voxel_at(a)
+	var step:=Vector2i(signi(d.x),signi(d.z))
+	var tx: float=INF
+	var tz: float=INF
+	var dx: float=INF
+	var dz: float=INF
+	if step.x!=0:
+		tx=((v.x+(1 if step.x>0 else 0))*0.2-a.x)/d.x
+		dx=0.2/absf(d.x)
+	if step.y!=0:
+		tz=((v.y+(1 if step.y>0 else 0))*0.2-a.z)/d.z
+		dz=0.2/absf(d.z)
+	var t: float=0.0
+	var entry_normal:=Vector3.ZERO
+	for i: int in range(4096):
+		var h:=gameplay_height_voxel(v)
+		if not is_finite(h): return {"status":"unready","t":t}
+		var end:=minf(1.0,minf(tx,tz))
+		var y:=a.y+d.y*t
+		if y>=0.0 and y<=h:
+			return {"status":"hit","position":a+d*t,"normal":entry_normal,"t":t,"voxel":v}
+		if absf(d.y)>1e-10:
+			var plane:=h if d.y<0.0 else 0.0
+			var hit_t: float=(plane-a.y)/d.y
+			if hit_t>=t-1e-7 and hit_t<=end+1e-7:
+				return {"status":"hit","position":a+d*hit_t,"normal":Vector3.UP if d.y<0.0 else Vector3.DOWN,"t":hit_t,"voxel":v}
+		if end>=1.0: return {"status":"clear"}
+		t=end
+		entry_normal=Vector3.ZERO
+		if tx<=end+1e-8:
+			v.x+=step.x
+			tx+=dx
+			entry_normal.x=-step.x
+		if tz<=end+1e-8:
+			v.y+=step.y
+			tz+=dz
+			entry_normal.z=-step.y
+		entry_normal=entry_normal.normalized()
+	return {"status":"unready","t":t}
+
+func gameplay_los(a: Vector3,b: Vector3) -> bool:
+	return gameplay_ray(a,b).status=="clear"
 
 func park() -> void:
 	if disposed or parked: return
