@@ -51,12 +51,18 @@ jobs:
       - name: Execute GL render, edit, collision and seam tests
         run: |
           set -euo pipefail
-          export A1_OUTPUT="$RUNNER_TEMP/a1-results"
-          timeout 240 xvfb-run -a -s "-screen 0 540x960x24" godot --path "$RUNNER_TEMP/a1-project" --resolution 540x960 --windowed --audio-driver Dummy --disable-vsync 2>&1 | tee "$A1_OUTPUT/run.log"
-          grep -F A1_REPORT "$A1_OUTPUT/run.log"
-          if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|A1_FAIL|Failed to load GDExtension' "$A1_OUTPUT/run.log"; then exit 1; fi
-          python3 -c 'import json,os; r=json.load(open(os.environ["A1_OUTPUT"]+"/report.json")); assert r["failures"]==0 and r["renderer"]=="gl_compatibility"'
-          for tag in before-game14 before-game24 dig-game14 fill-game14 after-game14 after-north after-south after-east after-west after-top; do test -s "$A1_OUTPUT/$tag.png"; done
+          failed=0
+          for cm in 25 50 100 25-repeat; do
+            export A1_CM="${cm%%-*}"
+            export A1_OUTPUT="$RUNNER_TEMP/a1-results/$cm"
+            mkdir -p "$A1_OUTPUT"
+            if ! timeout 240 xvfb-run -a -s "-screen 0 540x960x24" godot --path "$RUNNER_TEMP/a1-project" --resolution 540x960 --windowed --audio-driver Dummy --disable-vsync 2>&1 | tee "$A1_OUTPUT/run.log"; then failed=1; fi
+            if ! grep -F A1_REPORT "$A1_OUTPUT/run.log"; then failed=1; fi
+            if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|A1_FAIL|Failed to load GDExtension' "$A1_OUTPUT/run.log"; then failed=1; fi
+            if ! python3 -c 'import json,os; r=json.load(open(os.environ["A1_OUTPUT"]+"/report.json")); assert r["failures"]==0 and r["renderer"]=="gl_compatibility" and r["physics_engine"]=="Jolt Physics" and r["spacing_m"]==int(os.environ["A1_CM"])/100'; then failed=1; fi
+            for tag in before-game14 before-game24 before-rugged14 dig-game14 fill-game14 after-game14 after-north after-south after-east after-west after-top; do if ! test -s "$A1_OUTPUT/$tag.png"; then failed=1; fi; done
+          done
+          test "$failed" -eq 0
       - name: Install verified official Android debug template
         run: |
           set -euo pipefail

@@ -18,3 +18,6 @@ for name in ("project.godot", "main.tscn", "probe.gd"):
 (out/"voxel3d/height_source.gd").write_text(src)
 for name in ("scale.gd", "world_rules.gd"):
     shutil.copyfile(pathlib.Path("voxel3d")/name,out/"voxel3d"/name)
+
+# Exact A2 sampler, isolated vendored reference from 8643200c699753194a7ee0b1765b676eec25a840.
+shutil.copyfile(pathlib.Path(".github/a1-terrain3d/a2_terrain_sampler.gd"),out/"voxel3d/a2_terrain_sampler.gd")

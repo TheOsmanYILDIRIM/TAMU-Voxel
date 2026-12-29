@@ -1,12 +1,12 @@
 extends Node3D
-const Source = preload("res://voxel3d/height_source.gd")
+const Source = preload("res://voxel3d/a2_terrain_sampler.gd")
 const Rules = preload("res://voxel3d/world_rules.gd")
-const STEP: float = 0.25
-const N: int = 256
+var STEP: float = 0.25
+var N: int = 512
+var pages: Dictionary = {}
 var terrain: Terrain3D
 var cam: Camera3D
 var focus: Node3D
-var source := Source.new()
 var failures: int = 0
 var output: String
 var ci: bool
@@ -17,9 +17,33 @@ func check(ok: bool, reason: String) -> void:
 		failures += 1
 		push_error("A1_FAIL " + reason)
 
+func page_for(p: Vector2i) -> Source:
+	var key := Vector2i(floori(float(p.x+160)/320.0),floori(float(p.y+160)/320.0))
+	if not pages.has(key):
+		var page := Source.new()
+		page.configure(20261205,false,{},false,key)
+		pages[key]=page
+	return pages[key]
+
+func grid_height(p: Vector2i, smooth: bool) -> float:
+	var page := page_for(p)
+	var local := page.local_cell(p)
+	return page.smooth_height_m(local) if smooth else page.height_at(local)*0.2
+
 func source_height(x: float, z: float) -> float:
-	var p := Vector2i(clampi(floori(x / 0.2), -160, 159), clampi(floori(z / 0.2), -160, 159))
-	return float(source.height_at(p)) * 0.2
+	# Interpolate the actual prequantization samples at their cell centres.
+	var g := Vector2(x,z)/0.2-Vector2.ONE*0.5
+	var a := Vector2i(floori(g.x),floori(g.y))
+	var t := g-Vector2(a)
+	return lerpf(lerpf(grid_height(a,true),grid_height(a+Vector2i.RIGHT,true),t.x),lerpf(grid_height(a+Vector2i.DOWN,true),grid_height(a+Vector2i.ONE,true),t.x),t.y)
+
+func source_color(x: float,z: float) -> Color:
+	var p := Vector2i(floori(x/0.2),floori(z/0.2))
+	var page := page_for(p)
+	var local := page.local_cell(p)
+	var c: Color = Rules.COLORS[page.surface_type(local,page.height_at(local))-1]
+	c.a = 0.5
+	return c
 
 func texture_asset() -> Terrain3DTextureAsset:
 	var a := Terrain3DTextureAsset.new()
@@ -75,20 +99,30 @@ func capture(tag: String) -> Dictionary:
 	return {"tag":tag,"sentinel_pixels":holes,"frames":n,"fps":float(n)*1000000.0/float(last-start),"p95_ms":times[ceili(n*0.95)-1],"draws_mean":draws/n,"primitives_mean":tris/n,"static_memory_bytes":Performance.get_monitor(Performance.MEMORY_STATIC),"render_memory_bytes":Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)}
 
 func probe(p: Vector3, expected: float, tag: String) -> void:
-	var h: float = terrain.data.get_height(p)
-	check(is_finite(h) and absf(h-expected)<0.03, "map "+tag+" "+str(h)+" expected "+str(expected))
+	var h: float = terrain.data.get_surface_height(p)
+	check(is_finite(h) and absf(h-expected)<0.03, "map "+tag+" "+str(p)+" "+str(h)+" expected "+str(expected))
 	var q := PhysicsRayQueryParameters3D.create(Vector3(p.x, 100, p.z),Vector3(p.x,-10,p.z),1)
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
-	check(not hit.is_empty(), "collision missing "+tag)
+	check(not hit.is_empty(), "collision missing "+tag+" "+str(p))
 	if not hit.is_empty():
 		var pos: Vector3 = hit["position"]
-		check(absf(pos.y-expected)<0.08, "collision height "+tag+" "+str(pos.y)+" expected "+str(expected))
+		check(absf(pos.y-expected)<0.08, "collision height "+tag+" "+str(p)+" "+str(pos.y)+" expected "+str(expected))
+
+func seam_probes(level: float, tag: String) -> void:
+	# Preserve the original exact 3x3 ray gate, then add epsilon and interiors.
+	for z: float in [-0.25,0.0,0.25]:
+		for x: float in [-0.25,0.0,0.25]:
+			probe(Vector3(x,0,z),level,tag+" exact")
+	for z: float in [-STEP*0.37,-0.001,0.0,0.001,STEP*0.61]:
+		for x: float in [-STEP*0.37,-0.001,0.0,0.001,STEP*0.61]:
+			probe(Vector3(x,0,z),level,tag+" epsilon")
 
 func edit_patch(center: Vector3, mode: int, level: float) -> void:
-	# One 0.8m navigation-cell-sized brush spanning both region borders.
+	# Fixed physical 2m × 2m brush spanning both region borders.
 	var start: int = Time.get_ticks_usec()
-	for z: int in range(-2,3):
-		for x: int in range(-2,3):
+	var radius := roundi(1.0/STEP)
+	for z: int in range(-radius,radius+1):
+		for x: int in range(-radius,radius+1):
 			var p := center + Vector3(x*STEP,0,z*STEP)
 			var old: float = terrain.data.get_height(p)
 			terrain.data.set_height(p, level if mode == 0 else old + level)
@@ -101,7 +135,16 @@ func edit_patch(center: Vector3, mode: int, level: float) -> void:
 func _ready() -> void:
 	output = OS.get_environment("A1_OUTPUT")
 	ci = not output.is_empty()
-	source.configure(20261205,false,{})
+	var cm := OS.get_environment("A1_CM")
+	if not cm.is_empty():
+		STEP = float(cm)/100.0
+	check(STEP in [0.25,0.5,1.0],"invalid spacing")
+	N = roundi(128.0/STEP)
+	var source_start := Time.get_ticks_usec()
+	for z: int in range(-1,2):
+		for x: int in range(-1,2):
+			page_for(Vector2i(x*320,z*320))
+	report["source_generation_ms"] = float(Time.get_ticks_usec()-source_start)/1000.0
 	var env := WorldEnvironment.new()
 	env.environment = Environment.new()
 	env.environment.background_mode = Environment.BG_COLOR
@@ -129,8 +172,8 @@ func _ready() -> void:
 	terrain = Terrain3D.new()
 	terrain.free_editor_textures = false
 	terrain.vertex_spacing = STEP
-	terrain.region_size = Terrain3D.SIZE_128
-	terrain.mesh_size = 32
+	terrain.region_size = roundi(N*0.5)
+	terrain.mesh_size = roundi(8.0/STEP)
 	terrain.mesh_lods = 4
 	terrain.tessellation_level = 0
 	add_child(terrain)
@@ -148,58 +191,62 @@ func _ready() -> void:
 		for x: int in range(N):
 			var px: float = (x-N/2)*STEP
 			var pz: float = (z-N/2)*STEP
-			var p := Vector2i(clampi(floori(px/0.2),-160,159),clampi(floori(pz/0.2),-160,159))
-			var h: int = source.height_at(p)
-			hmap.set_pixel(x,z,Color(h*0.2,0,0,1))
-			var id: int = source.surface_type(p,h)
-			var c: Color = Rules.COLORS[id-1]
-			c.a = 0.5
-			cmap.set_pixel(x,z,c)
+			hmap.set_pixel(x,z,Color(source_height(px,pz),0,0,1))
+			cmap.set_pixel(x,z,source_color(px,pz))
 	var maps: Array[Image] = [hmap,null,cmap]
-	terrain.data.import_images(maps,Vector3(-32,0,-32))
+	terrain.data.import_images(maps,Vector3(-64,0,-64))
 	terrain.collision.build()
 	var center := Vector3(0,source_height(0,0),0)
 	await view(center,14.0,Vector3(34,33.8,34))
-	check(terrain.data.region_locations.size()==4,"four 32m regions")
+	check(terrain.data.region_locations.size()==4,"four 64m regions")
 	report["version"] = Engine.get_version_info()
 	report["renderer"] = RenderingServer.get_current_rendering_method()
 	report["region_count"] = terrain.data.region_locations.size()
 	report["spacing_m"] = terrain.vertex_spacing
-	report["map_bytes_raw"] = 4*128*128*12
+	report["physics_engine"] = ProjectSettings.get_setting("physics/3d/physics_engine")
+	report["mesh_size"] = terrain.mesh_size
+	report["coverage_m"] = 128
+	report["map_bytes_raw"] = N*N*12
 	var mae: float = 0
 	var max_err: float = 0
 	var count: int = 0
+	var discrete_mae: float = 0.0
 	for z: int in range(-120,120):
 		for x: int in range(-120,120):
 			var px: float = (x+0.5)*0.2
 			var pz: float = (z+0.5)*0.2
-			var h: float = terrain.data.get_height(Vector3(px,0,pz))
+			var h: float = terrain.data.get_surface_height(Vector3(px,0,pz))
 			var err: float = absf(h-source_height(px,pz))
 			check(is_finite(err),"missing sample")
 			mae += err
+			discrete_mae += absf(h-grid_height(Vector2i(x,z),false))
 			max_err = maxf(max_err,err)
 			count += 1
-	report["height_error"] = {"samples":count,"mae_m":mae/count,"max_m":max_err}
-	for z: float in [-0.25,0.0,0.25]:
-		for x: float in [-0.25,0.0,0.25]:
-			probe(Vector3(x,0,z),source_height(x,z),"seam before")
+	report["height_error"] = {"samples":count,"mae_m":mae/count,"max_m":max_err,"discrete_mae_m":discrete_mae/count}
+	seam_probes(source_height(0,0),"seam before")
 	report["before"] = await capture("before-game14")
 	check(int(report["before"]["sentinel_pixels"]) == 0,"before visible coverage")
 	await view(center,24.0,Vector3(34,33.8,34))
 	report["before24"] = await capture("before-game24")
 	check(int(report["before24"]["sentinel_pixels"]) == 0,"wide visible coverage")
+	var rugged := Vector3(10,source_height(10,-8),-8)
+	await view(rugged,14.0,Vector3(34,33.8,34))
+	report["rugged"] = await capture("before-rugged14")
+	check(int(report["rugged"]["sentinel_pixels"]) == 0,"rugged visible coverage")
+	for x: float in [-0.001,0.0,0.001,10.0,10.0+STEP*0.37]:
+		for z: float in [-8.0,-8.0+STEP*0.61,0.0,8.0]:
+			var point := Vector3(x,0,z)
+			probe(point,terrain.data.get_surface_height(point),"rugged surface collision")
 	await view(center,14.0,Vector3(34,33.8,34))
 	var initial: float = terrain.data.get_height(Vector3.ZERO)
 	await edit_patch(Vector3.ZERO,1,-0.8)
-	probe(Vector3.ZERO,initial-0.8,"dig")
+	seam_probes(initial-0.8,"dig")
 	report["dig"] = await capture("dig-game14")
 	await edit_patch(Vector3.ZERO,1,1.2)
-	probe(Vector3.ZERO,initial+0.4,"fill")
+	seam_probes(initial+0.4,"fill")
 	report["fill"] = await capture("fill-game14")
 	await edit_patch(Vector3.ZERO,0,initial)
-	for z: float in [-0.25,0.0,0.25]:
-		for x: float in [-0.25,0.0,0.25]:
-			probe(Vector3(x,0,z),initial,"flatten seam")
+	seam_probes(initial,"flatten seam")
 	report["after"] = await capture("after-game14")
 	check(int(report["after"]["sentinel_pixels"]) == 0,"after visible coverage")
 	for item: Array in [["north",Vector3(0,14,26)],["south",Vector3(0,14,-26)],["east",Vector3(26,14,0)],["west",Vector3(-26,14,0)],["top",Vector3(0,26,0)]]:
