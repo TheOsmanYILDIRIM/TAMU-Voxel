@@ -39,12 +39,15 @@ func configure(seed_number: int, is_cave: bool, delta: Dictionary = {}, use_lega
 	roof_levels.clear()
 	rock_types.clear()
 	fluid_levels.clear()
+	river_centers.clear()
+	river_widths.clear()
+	generation_ms=0
 	if not cave:
 		raw_levels_m.resize(SIDE*SIDE)
 		raw_fluids_m.resize(SIDE*SIDE)
 		raw_fluids_m.fill(RAW_NO_FLUID)
 	if not legacy:
-		configure_v4(seed_number)
+		_configure_v4(seed_number)
 		return
 	hills.seed = seed_number
 	hills.noise_type = FastNoiseLite.TYPE_PERLIN
@@ -135,7 +138,7 @@ func type_at(p: Vector2i,y: int,h: int) -> int:
 # The approved 20 cm lattice is unchanged. Sample the expensive 5-octave
 # erosion at globally aligned 40 cm points, interpolate heights onto the lattice,
 # and resolve water/strata/materials at every 20 cm column. No local normalization.
-func configure_v4(seed_number: int) -> void:
+func _configure_v4(seed_number: int) -> void:
 	var start := Time.get_ticks_msec()
 	# The demo used 1337; map the existing game seed to that seed without changing save identity.
 	var rules := Rules.new(posmod(seed_number-20261205+1337,65521))
