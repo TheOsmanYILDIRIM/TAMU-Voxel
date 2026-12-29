@@ -451,10 +451,20 @@ func _refresh_collision(full: bool=false) -> void:
 	ready_after_frame=Engine.get_physics_frames()+2
 	collision_dirty=false
 
+# The legacy path is retained solely for the paired reset microbenchmark.
+var diagnostic_mark_discarded_regions:=false
+
 func _reset_native() -> void:
-	# Terrain3D remove_region only marks deletion. Drop the old native data
-	# object rather than using its save/delete API or mutating internal dictionaries.
-	for k: Vector2i in active.keys(): _remove_page(k)
+	# We discard the entire native object, so marking every region deleted
+	# first is redundant. Keep explicit water-node teardown and active ownership.
+	if diagnostic_mark_discarded_regions:
+		for k: Vector2i in active.keys(): _remove_page(k)
+	else:
+		for node: Node3D in water_nodes.values():
+			remove_child(node)
+			node.queue_free()
+		water_nodes.clear()
+		active.clear()
 	var old:=terrain
 	old.get("collision").set("mode",0)
 	remove_child(old)

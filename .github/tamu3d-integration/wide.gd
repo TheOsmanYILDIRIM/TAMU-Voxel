@@ -72,12 +72,54 @@ func run() -> void:
 	check(surface.active.size()==25,"25 active pages at 120m")
 	check(int(surface.statistics().native_regions_retained)==100,"100 native regions")
 	await capture("wide-capacity")
-	var start:=Time.get_ticks_usec()
-	surface.set_game_origin(Vector2i.RIGHT)
-	var elapsed:=Time.get_ticks_usec()-start
-	check(surface.active.size()==25,"100-region origin rebase keeps 25 pages")
-	print("TAMU3D_WIDE_CAPACITY ",JSON.stringify({"rebase_us":elapsed,"stats":surface.statistics()}))
+	# Compare the previous mark-every-region reset with the new discard-only
+	# path on the same renderer, alternating directions and order.
+	var previous: Array[int]=[]
+	var current: Array[int]=[]
+	for round_index: int in range(6):
+		for mode: int in [round_index%2,1-round_index%2]:
+			surface.diagnostic_mark_discarded_regions=mode==0
+			var next:=Vector2i.RIGHT if surface.origin_sector==Vector2i.ZERO else Vector2i.ZERO
+			var start:=Time.get_ticks_usec()
+			surface.set_game_origin(next)
+			var elapsed:=Time.get_ticks_usec()-start
+			if mode==0: previous.append(elapsed)
+			else: current.append(elapsed)
+			check(surface.active.size()==25 and int(surface.statistics().native_regions_retained)==100,"100-region rebase keeps exact coverage")
+			await process_frame
+			await RenderingServer.frame_post_draw
+	surface.diagnostic_mark_discarded_regions=false
+	previous.sort()
+	current.sort()
+	print("TAMU3D_WIDE_CAPACITY ",JSON.stringify({"previous_us":previous,"discard_us":current,"stats":surface.statistics()}))
 	await capture("wide-capacity-rebase")
+	# Match the originally identified 48-retained-region reset separately.
+	# 12 synthetic pages, same native map resolution and collision setting.
+	for key: Vector2i in surface.pages.keys():
+		if key.x<-1 or key.x>1 or key.y<-1 or key.y>2:
+			if surface.active.has(key): surface._remove_page(key)
+			surface.pages.erase(key)
+	surface.set_game_origin(Vector2i.RIGHT)
+	check(surface.active.size()==12 and int(surface.statistics().native_regions_retained)==48,"48-region fixture ready")
+	previous.clear()
+	current.clear()
+	for round_index: int in range(6):
+		for mode: int in [round_index%2,1-round_index%2]:
+			surface.diagnostic_mark_discarded_regions=mode==0
+			var next:=Vector2i.RIGHT if surface.origin_sector==Vector2i.ZERO else Vector2i.ZERO
+			var start:=Time.get_ticks_usec()
+			surface.set_game_origin(next)
+			var elapsed:=Time.get_ticks_usec()-start
+			if mode==0: previous.append(elapsed)
+			else: current.append(elapsed)
+			check(surface.active.size()==12 and int(surface.statistics().native_regions_retained)==48,"48-region rebase exact coverage")
+			await process_frame
+			await RenderingServer.frame_post_draw
+	surface.diagnostic_mark_discarded_regions=false
+	previous.sort()
+	current.sort()
+	print("TAMU3D_48_REBASE ",JSON.stringify({"previous_us":previous,"discard_us":current,"stats":surface.statistics()}))
+	await capture("48-region-rebase")
 	stage.queue_free()
 	await process_frame
 	print("TAMU3D_WIDE_FAILURES=",failures)
