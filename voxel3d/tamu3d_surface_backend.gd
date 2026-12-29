@@ -636,7 +636,7 @@ func gameplay_ray(a: Vector3,b: Vector3) -> Dictionary:
 	var d:=b-a
 	if d.length_squared()<1e-12: return {"status":"invalid"}
 	var v:=S.voxel_at(a)
-	var step:=Vector2i(signi(d.x),signi(d.z))
+	var step:=Vector2i(int(signf(d.x)),int(signf(d.z)))
 	var tx: float=INF
 	var tz: float=INF
 	var dx: float=INF

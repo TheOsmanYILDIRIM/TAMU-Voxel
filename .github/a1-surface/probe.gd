@@ -160,7 +160,10 @@ func exact_reference(center: Vector3,tag: String) -> Dictionary:
 			# Oblique picking and low near-ground LOS, inside reference window.
 			a=at+Vector3(-0.8,0.8 if i<160 else 0.08,0.13)
 			b=at+Vector3(0.8,-0.8 if i<160 else 0.08,-0.13)
-			if i>=160:
+			if i<160:
+				a.y=source_height(a)+0.8
+				b.y=source_height(b)-0.8
+			else:
 				a.y=source_height(a)+0.08
 				b.y=source_height(b)+0.08
 		start=Time.get_ticks_usec()
@@ -170,7 +173,7 @@ func exact_reference(center: Vector3,tag: String) -> Dictionary:
 		var query:=PhysicsRayQueryParameters3D.create(backend.local_position(a),backend.local_position(b),4)
 		var hit:=get_world_3d().direct_space_state.intersect_ray(query)
 		physical_us+=Time.get_ticks_usec()-start
-		var ok: bool=(exact.status=="hit")==not hit.is_empty()
+		var ok: bool=(exact.status=="hit")==(not hit.is_empty())
 		if exact.status=="hit" and not hit.is_empty():
 			var err: float=Vector3(exact.position).distance_to(hit.position+Vector3(backend.origin_sector.x*64.0,0,backend.origin_sector.y*64.0))
 			max_err=maxf(max_err,err)
@@ -214,8 +217,8 @@ func character_contact(center: Vector3) -> Dictionary:
 			for x: float in [-0.099,0.0,0.099]:
 				for z: float in [-0.099,0.025,0.149]:
 					var sole:=ankle*Vector3(x,-0.15,z)
-					var global:=sole+Vector3(backend.origin_sector.x*64.0,0,backend.origin_sector.y*64.0)
-					low=minf(low,global.y-backend.visual_height(global))
+					var global_sole:=sole+Vector3(backend.origin_sector.x*64.0,0,backend.origin_sector.y*64.0)
+					low=minf(low,global_sole.y-backend.visual_height(global_sole))
 			max_penetration=maxf(max_penetration,-low)
 			max_float=maxf(max_float,low)
 			samples+=1
