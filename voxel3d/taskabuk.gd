@@ -1,9 +1,9 @@
 extends Node3D
-## C03 V5 native skin; V2 motion tracks adapted to the approved replacement. One shared mesh, per-visible-actor 18 bone poses.
+## C03 V6 native skin; V2 motion tracks adapted to the approved replacement. One shared mesh, per-visible-actor 18 bone poses.
 const Rest = preload("res://voxel3d/taskabuk_model.gd")
 const Impostor = preload("res://voxel3d/taskabuk_impostor.gd")
 const C = preload("res://voxel3d/mob_config.gd")
-const PATH := "res://voxel3d/data/taskabuk_animation.zip"
+const PATH := "res://voxel3d/data/taskabuk_v6_animation.zip"
 const TERRAIN_CLIPS := ["step_up","step_down"]
 const CLIPS := ["idle","walk","run","attack","death","feed","step_up","step_down"]
 # These are source stride / source period, NOT gameplay cruise speeds.
@@ -36,6 +36,9 @@ var previous_q: Array[Quaternion] = []
 static func load_source() -> bool:
 	if shared_mesh != null: return true
 	if not Rest.load_source(): return false
+	if FileAccess.get_sha256(PATH)!="11c3ac540676e95fe297730a6c2833da7f6aff58b35336445caf3f2fdf0e4d95":
+		push_error("C03 V6 animation archive hash mismatch")
+		return false
 	var z := ZIPReader.new()
 	if z.open(PATH) != OK:
 		push_error("C03 approved animation archive missing")
@@ -47,9 +50,9 @@ static func load_source() -> bool:
 	z.close()
 	if not decoded is Dictionary: return false
 	var m: Dictionary = decoded
-	if int(m.get("version",0))!=3 or int(m.get("vertex_count",0))!=4610 or int(m.get("triangles",0))!=2200 or int(m.get("bone_count",0))!=BONE_COUNT: return false
-	if str(m.get("rest_sha256",""))!="12b0661d3cd573c2a958e7b55d86d7e2f006f705093f97fe33dd9ecff19969ae": return false
-	if joints.size()!=4610*4 or weights.size()!=joints.size() or values.size()!=int(m["frame_count"])*BONE_COUNT*7: return false
+	if int(m.get("version",0))!=4 or int(m.get("vertex_count",0))!=2730 or int(m.get("triangles",0))!=910 or int(m.get("bone_count",0))!=BONE_COUNT: return false
+	if str(m.get("rest_sha256",""))!="bc8784a6729e99e9c7275559e72da32b48015e233ab2e280666a5311c465c3c5": return false
+	if joints.size()!=2730*4 or weights.size()!=joints.size() or values.size()!=int(m["frame_count"])*BONE_COUNT*7: return false
 	if m["names"].size()!=BONE_COUNT or m["parents"].size()!=BONE_COUNT or m["pivots"].size()!=BONE_COUNT or m["clips"].size()!=CLIPS.size(): return false
 	if m["names"] != Rest.manifest["part_keys"]: return false
 	var skin := Skin.new()
@@ -60,7 +63,7 @@ static func load_source() -> bool:
 		var p := Vector3(float(a[0]),float(a[1]),float(a[2]))
 		if not p.is_finite(): return false
 		skin.add_bind(i,Transform3D(Basis.IDENTITY,-p))
-	for i: int in range(4610):
+	for i: int in range(2730):
 		if joints[i*4] != Rest.part_indices[i]: return false
 		var total := 0.0
 		for k: int in range(4):

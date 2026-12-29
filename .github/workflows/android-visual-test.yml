@@ -37,7 +37,7 @@ jobs:
           mkdir -p "$mini/voxel3d/data" "$mini/voxel3d/tests"
           cp voxel3d/{taskabuk,taskabuk_model,taskabuk_impostor,taskabuk_impostor_preview,mob_config,scale}.gd "$mini/voxel3d/"
           cp voxel3d/tests/taskabuk_impostor_{bake,test}.gd "$mini/voxel3d/tests/"
-          cp voxel3d/data/taskabuk_{v5,animation}.zip "$mini/voxel3d/data/"
+          cp voxel3d/data/taskabuk_{v6,v6_animation}.zip "$mini/voxel3d/data/"
           printf 'config_version=5\n[application]\nconfig/name="C03 impostor"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n' > "$mini/project.godot"
           "$godot" --headless --editor --path "$mini" --import 2>&1 | tee "$RUNNER_TEMP/c03-impostor-import.log"
           if grep -E 'SCRIPT ERROR|Parse Error|ERROR:' "$RUNNER_TEMP/c03-impostor-import.log"; then exit 1; fi
@@ -246,8 +246,8 @@ jobs:
           unzip -Z1 "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" > "$RUNNER_TEMP/tamu-apk-files.txt"
           grep -F "assets/voxel3d/vegetation_atlas.png.import" "$RUNNER_TEMP/tamu-apk-files.txt"
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/terrain_noise_lattice.bin | cmp - voxel3d/data/terrain_noise_lattice.bin
-          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/taskabuk_animation.zip | cmp - voxel3d/data/taskabuk_animation.zip
-          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/taskabuk_v5.zip | cmp - voxel3d/data/taskabuk_v5.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/taskabuk_v6_animation.zip | cmp - voxel3d/data/taskabuk_v6_animation.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/taskabuk_v6.zip | cmp - voxel3d/data/taskabuk_v6.zip
           for clip in idle walk run attack feed death; do
             test -s "voxel3d/baked/c03_v5_$clip.res"
             unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" "assets/voxel3d/baked/c03_v5_$clip.res" | cmp - "voxel3d/baked/c03_v5_$clip.res"

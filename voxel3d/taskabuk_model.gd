@@ -1,6 +1,6 @@
 extends RefCounted
-## C03 V5 user-approved repaired organic mesh; native one-surface rest model.
-const PATH := "res://voxel3d/data/taskabuk_v5.zip"
+## C03 V6 user-approved repaired organic mesh; native one-surface rest model.
+const PATH := "res://voxel3d/data/taskabuk_v6.zip"
 static var shared_mesh: ArrayMesh
 static var shared_material: StandardMaterial3D
 static var part_indices := PackedInt32Array()
@@ -9,9 +9,12 @@ static var manifest: Dictionary = {}
 static func load_source() -> bool:
 	if shared_mesh != null:
 		return true
+	if FileAccess.get_sha256(PATH) != "bc8784a6729e99e9c7275559e72da32b48015e233ab2e280666a5311c465c3c5":
+		push_error("C03 V6 rest archive hash mismatch")
+		return false
 	var z := ZIPReader.new()
 	if z.open(PATH) != OK:
-		push_error("C03 V5 archive missing")
+		push_error("C03 V6 archive missing")
 		return false
 	var value: Variant = JSON.parse_string(z.read_file("manifest.json").get_string_from_utf8())
 	var raw_p := z.read_file("positions.f32")
@@ -28,7 +31,7 @@ static func load_source() -> bool:
 	var meta: Dictionary = value
 	var count := int(meta.get("vertex_count", 0))
 	var faces := int(meta.get("triangles", 0))
-	if int(meta.get("version", 0)) != 5 or str(meta.get("revision", "")) != "ai_repair_512_approved" or count != 4610 or faces != 2200 or int(meta.get("texture_size", 0)) != 512 or bool(meta.get("normal_map", true)):
+	if int(meta.get("version", 0)) != 6 or str(meta.get("revision", "")) != "hy3d_910_512_user_approved" or count != 2730 or faces != 910 or int(meta.get("texture_size", 0)) != 512 or bool(meta.get("normal_map", true)):
 		return false
 	if not meta.has("part_keys") or meta["part_keys"].size() != 18:
 		return false
@@ -76,8 +79,10 @@ static func load_source() -> bool:
 	arrays[Mesh.ARRAY_INDEX] = idx
 	var material := StandardMaterial3D.new()
 	material.albedo_texture = ImageTexture.create_from_image(image)
-	material.roughness = 0.88
+	material.roughness = 1.0
 	material.metallic = 0.0
+	material.metallic_specular = 0.0
+	material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 	material.normal_enabled = false
 	# Preserve the approved albedo and UV sampling; no unvalidated lower mips.
 	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR

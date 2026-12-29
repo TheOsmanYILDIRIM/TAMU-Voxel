@@ -300,7 +300,10 @@ User accepted V18. Native 31-part original voxel mesh and 17 animation bank entr
 
 V19 interpolation correction: stable signed knee plane and side frame; runtime reconnects limbs at interpolated ankle points. All baked interval midpoints pass <1 mm local leg gap/ground tests. First Godot import and native C01 provider traversal passed; shared integration assertions for source count and migration restore need rerun (50820758089).
 
-### C03 Taşkabuk — V5 replacement (2026-12-23)
+### C03 Taşkabuk — V6 replacement (2026-12-29)
+User accepted corrected 910-triangle HY3D model, 512² matte projection albedo and eight retargeted 18-bone clips. Native archives and exact source backed up; no AI, spawn, save, terrain, or other species change. Runtime fixture and APK checks target V6. CI, actual game visual and physical-device measurements remain open. See SESSION_HANDOFF.md.
+
+### C03 Taşkabuk — historical V5 replacement (2026-12-23)
 
 2026-12-23: Kullanıcı sabit izometrik kamera için animasyonlu impostor deneyini oyuna eklemeyi istedi. C03 ile sınırlı aday: 16 yaw, 128² tile, 4.8 m ortak kare, altı klip/1856 kare, Basis Universal taşınabilir sıkıştırma (yaklaşık 29 MiB block-compressed GPU hedefi); Godot gerçek V5 rig ve Compatibility render bake. Tek 2-tri cutout, derinlik/normal/parallax yok, noon bake + yaklaşık ambient tint. Kamera ortografik ve yönü sabit olduğundan harita konumu atlas yönünü değiştirmez. Basamak, crossfade, farklı eğim, eksik atlas native fallback. Ayarlar'da yan yana deney ve oturum opt-in; varsayılan gerçek mesh ve spawn gate korunur. APK/CI, görsel kalite ve fiziksel cihaz ölçümü ayrı; kullanıcı impostor görünümünü henüz onaylamadı.
 

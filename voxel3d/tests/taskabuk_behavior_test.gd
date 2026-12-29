@@ -21,7 +21,7 @@ func _initialize() -> void: call_deferred("run")
 func run() -> void:
 	check(Visual.load_source(),"approved 18-bone archive loaded")
 	if Visual.shared_mesh==null: quit(1); return
-	check(Visual.shared_mesh.surface_get_array_index_len(0)==6600,"approved V5 replacement geometry loaded")
+	check(Visual.shared_mesh.surface_get_array_index_len(0)==2730,"approved V6 replacement geometry loaded")
 	check(C.configured_slots("core:taskabuk",{})==1 and C.valid_counts({"core:taskabuk":1},"surface") and C.valid_counts({"core:taskabuk":0},"surface"),"normal population enabled; prior explicit opt-out save valid")
 	var w := FlatWorld.new(); root.add_child(w)
 	w.objects_root=Node3D.new(); w.add_child(w.objects_root)
@@ -35,6 +35,32 @@ func run() -> void:
 	var a: Dictionary=provider.animals[id]
 	var body: Node3D=a["body"]; var visual: Variant=a["visual"]
 	check(visual.skeleton.get_bone_count()==18 and visual.model.mesh==Visual.shared_mesh,"actual rig and shared mesh")
+	# Compare real Godot skinning against independently evaluated approved Blender vertices.
+	var fixture: Dictionary=JSON.parse_string(FileAccess.get_file_as_string("res://voxel3d/tests/c03_v6_pose_fixture.json"))
+	var arrays: Array=Visual.shared_mesh.surface_get_arrays(0)
+	var verts: PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
+	var joints: PackedInt32Array=arrays[Mesh.ARRAY_BONES]
+	var weights: PackedFloat32Array=arrays[Mesh.ARRAY_WEIGHTS]
+	var rig: Skeleton3D=visual.skeleton
+	var max_pose_error := 0.0
+	visual.impostor_mode=0
+	check(fixture["samples"].size()==24 and fixture["indices"].size()==64,"independent C03 V6 source fixture")
+	for sample: Dictionary in fixture["samples"]:
+		visual.seek(str(sample["clip"]),float(sample["t"]))
+		rig.force_update_all_bone_transforms()
+		for i: int in range(fixture["indices"].size()):
+			var index := int(fixture["indices"][i])
+			var actual := Vector3.ZERO
+			for j: int in range(4):
+				var bone := joints[index*4+j]
+				actual+=(rig.get_bone_global_pose(bone)*Visual.shared_skin.get_bind_pose(bone)*verts[index])*weights[index*4+j]
+			var a_point: Array=sample["points"][i]
+			var wanted := Vector3(float(a_point[0]),float(a_point[1]),float(a_point[2]))
+			max_pose_error=maxf(max_pose_error,actual.distance_to(wanted))
+	check(max_pose_error<0.0001,"Godot skin parity with accepted V6 Blender model")
+	print("C03_V6_SOURCE_VERTEX_ERROR_M=",max_pose_error)
+	visual.impostor_mode=-1
+	visual.seek("idle",0.0)
 	# Keep the previous ecological speed ordering; no change to other species.
 	check(C.DEER_ESCAPE_ADULT>C.C05_RUN and C.DEER_ESCAPE_TIRED>C.C05_RUN and C.C05_RUN>C.C01_SPEEDS["flee"] and C.C01_SPEEDS["flee"]>C.KABUK_SPEEDS["charge"] and C.KABUK_SPEEDS["charge"]>C.C03_RUN,"species escape and pursuit speed hierarchy")
 	check(C.C03_WALK<C.KABUK_SPEEDS["walk"] and C.C03_TURN<C.KABUK_TURN and C.C03_FLEE_ACCEL<C.KABUK_ACCEL,"heavy C03 acceleration and turn profile")

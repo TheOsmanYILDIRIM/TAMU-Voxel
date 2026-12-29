@@ -12,12 +12,13 @@ func _initialize() -> void:
 		var mesh: ArrayMesh = MODEL.shared_mesh
 		var bounds := mesh.get_aabb()
 		ok = a.mesh == b.mesh and mesh.get_surface_count() == 1
-		ok = ok and mesh.surface_get_array_len(0) == 4610 and mesh.surface_get_array_index_len(0) == 2200 * 3
-		ok = ok and MODEL.part_indices.size() == 4610 and MODEL.manifest["part_keys"].size() == 18
-		ok = ok and absf(bounds.position.y) < 0.001 and absf(bounds.size.y - 2.2202165) < 0.001
-		ok = ok and absf(bounds.size.x - 2.0470726) < 0.001 and absf(bounds.size.z - 3.7893758) < 0.001
+		ok = ok and mesh.surface_get_array_len(0) == 2730 and mesh.surface_get_array_index_len(0) == 910 * 3
+		ok = ok and MODEL.part_indices.size() == 2730 and MODEL.manifest["part_keys"].size() == 18
+		ok = ok and absf(bounds.position.y) < 0.001 and absf(bounds.size.y - 2.2200000) < 0.001
+		ok = ok and absf(bounds.size.x - 2.0273764) < 0.001 and absf(bounds.size.z - 3.9259753) < 0.001
 		ok = ok and MODEL.shared_material.albedo_texture.get_size() == Vector2(512, 512)
 		ok = ok and not MODEL.shared_material.normal_enabled
+		ok = ok and MODEL.shared_material.roughness==1.0 and MODEL.shared_material.metallic==0.0 and MODEL.shared_material.metallic_specular==0.0 and MODEL.shared_material.specular_mode==BaseMaterial3D.SPECULAR_DISABLED
 	if a != null:
 		a.free()
 	if b != null:

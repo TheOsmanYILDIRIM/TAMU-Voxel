@@ -9,7 +9,7 @@ func check(ok: bool,label: String) -> void:
 func _initialize() -> void:
 	call_deferred("run")
 func run() -> void:
-	check(Visual.load_source(),"native V5")
+	check(Visual.load_source(),"native V6")
 	check(Imp.available(),"all six baked sheets")
 	check(not Imp.live_enabled,"opt-in default")
 	for d: int in range(16):
