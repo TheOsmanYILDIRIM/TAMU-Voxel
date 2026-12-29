@@ -170,8 +170,18 @@ func _ready() -> void:
 	report["prepare_page_ms"]=page_times
 	var data: Object=backend.terrain.get("data")
 	check(backend.active.size()==4,"four active pages")
+	check(int(backend.terrain.get("region_size"))==64,"actual native region 64 vertices")
 	check(data.get("region_locations").size()==16,"sixteen 32m native regions")
+	for k: Vector2i in backend.active:
+		var page: Dictionary=backend.pages[k]
+		for z: int in [0,1,63,64,127]:
+			for x: int in [0,1,63,64,127]:
+				var pos:=Vector3(k.x*64.0-32.0+x*0.5,0,k.y*64.0-32.0+z*0.5)
+				var actual: float=data.call("get_height",backend.local_position(pos))
+				check(is_finite(actual) and absf(actual-float(page.smooth[z*128+x]))<0.0001,"published vertex parity "+str(pos)+" "+str(actual))
+	seam.y=float(data.call("get_surface_height",backend.local_position(seam)))
 	var center:=Vector3(0,13.2,0)
+	center.y=float(data.call("get_surface_height",backend.local_position(center)))
 	await view(seam,14.0,Vector3(34,33.8,34))
 	var area:=AABB(seam-Vector3(0.8,0,0.8),Vector3(1.6,1,1.6))
 	check(backend.is_ready(area,true),"seam collision ready")

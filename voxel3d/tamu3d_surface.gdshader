@@ -346,9 +346,9 @@ void fragment() {
 	float detail_factor=1.0;
 	bool grass_top=top>0.99 && (terrain_id==1.0 || terrain_id==6.0 || terrain_id==8.0);
 	vec3 n=abs(world_normal);
-	vec2 uv=world_pos.xz;
-	if(n.x>0.9) uv=world_pos.zy;
-	else if(n.z>0.9) uv=world_pos.xy;
+	vec2 detail_uv=world_pos.xz;
+	if(n.x>0.9) detail_uv=world_pos.zy;
+	else if(n.z>0.9) detail_uv=world_pos.xy;
 	float detail=128.0/255.0;
 	float strength=0.0;
 	if (!diagnostic_simple && grass_detail_strength>0.0 && grass_top) {
@@ -356,31 +356,31 @@ void fragment() {
 		strength=grass_detail_strength;
 	} else if (!diagnostic_simple && terrain_v4) {
 		if (terrain_id==1.0 || terrain_id==2.0 || terrain_id==6.0 || terrain_id==7.0 || terrain_id==8.0) {
-			detail=texture(soil_detail,uv/1.2).r;
+			detail=texture(soil_detail,detail_uv/1.2).r;
 			strength=0.95;
 		} else if (terrain_id==4.0 || terrain_id==9.0) {
-			detail=texture(mud_detail,uv/1.2).r;
+			detail=texture(mud_detail,detail_uv/1.2).r;
 			strength=0.85;
 		} else if (terrain_id==10.0) {
-			detail=texture(sand_detail,uv/1.4).r;
+			detail=texture(sand_detail,detail_uv/1.4).r;
 			strength=0.95;
 		} else if (terrain_id==11.0) {
-			detail=texture(gravel_detail,uv/0.8).r;
+			detail=texture(gravel_detail,detail_uv/0.8).r;
 			strength=1.0;
 		} else if (terrain_id==16.0) {
-			detail=texture(moss_detail,uv/1.0).r;
+			detail=texture(moss_detail,detail_uv/1.0).r;
 			strength=1.0;
 		} else if (terrain_id==22.0 || terrain_id==24.0) {
-			detail=texture(snow_detail,uv/1.4).r;
+			detail=texture(snow_detail,detail_uv/1.4).r;
 			strength=terrain_id==22.0 ? 0.80 : 0.55;
 		} else if (terrain_id==23.0) {
-			detail=texture(ice_detail,uv/1.2).r;
+			detail=texture(ice_detail,detail_uv/1.2).r;
 			strength=0.90;
 		} else if (terrain_id==3.0 || terrain_id==5.0 || (terrain_id>=12.0 && terrain_id<=15.0) || (terrain_id>=17.0 && terrain_id<=21.0)) {
-			detail=texture(rock_detail,uv/0.7).r;
+			detail=texture(rock_detail,detail_uv/0.7).r;
 			strength=0.65;
 			if (terrain_id>=17.0 && terrain_id<=21.0) {
-				float coverage=texture(ore_mask,uv/0.7).r;
+				float coverage=texture(ore_mask,detail_uv/0.7).r;
 				vec3 host=vec3(82.0,84.0,94.0)/255.0;
 				// The existing ID palette is the mineral tint, not the host rock.
 				authored=mix(host,authored,coverage);

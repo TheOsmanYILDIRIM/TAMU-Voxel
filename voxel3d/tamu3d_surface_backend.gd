@@ -44,12 +44,16 @@ func _ready() -> void:
 	add_child(focus)
 	terrain = ClassDB.instantiate("Terrain3D") as Node3D
 	terrain.set("vertex_spacing",STEP)
-	terrain.set("region_size",REGION)
 	terrain.set("mesh_size",32)
 	terrain.set("mesh_lods",4)
 	terrain.set("tessellation_level",0)
 	terrain.set("free_editor_textures",false)
 	add_child(terrain)
+	# Native change_region_size is a no-op until Terrain3DData exists.
+	terrain.call("change_region_size",REGION)
+	if int(terrain.get("region_size"))!=REGION:
+		push_error("A1 native region size mismatch")
+		return
 	terrain.call("set_clipmap_target",focus)
 	terrain.call("set_collision_target",focus)
 	var m: Object = terrain.get("material")
@@ -211,7 +215,14 @@ func _install_page(sector: Vector2i) -> void:
 					heightmap.set_pixel(x,z,Color(_height(page,rx*REGION+x,rz*REGION+z),0,0,1))
 			var loc := base+Vector2i(rx,rz)
 			var region: Object=data.call("add_region_blank",loc,false)
+			if region==null or int(region.get("region_size"))!=REGION:
+				push_error("A1 native blank region size mismatch "+str(loc))
+				return
 			region.set("height_map",heightmap)
+			var actual: Image=region.get("height_map")
+			if actual.get_size()!=Vector2i(REGION,REGION) or actual.get_data()!=heightmap.get_data():
+				push_error("A1 height map upload mismatch "+str(loc))
+				return
 			region.set("edited",true)
 			region.set("modified",true)
 	active[sector]=true
