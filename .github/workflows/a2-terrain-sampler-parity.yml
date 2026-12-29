@@ -54,10 +54,15 @@ jobs:
           set -euo pipefail
           bash voxel3d/install_voxel.sh
           mini="$RUNNER_TEMP/a2"
-          cp -a addons "$mini/"
+          mkdir -p "$mini/addons" "$mini/.godot"
+          cp -a addons/zylann.voxel "$mini/addons/"
+          printf 'res://addons/zylann.voxel/voxel.gdextension\n' > "$mini/.godot/extension_list.cfg"
           cp voxel3d/terrain.gd "$mini/voxel3d/"
           cp voxel3d/tests/a2_terrain_sampler_parity.gd "$mini/voxel3d/tests/"
-          timeout 90 godot --headless --editor --path "$mini" --import 2>&1 | tee "$RUNNER_TEMP/a2-import.log"
+          test -f "$mini/addons/zylann.voxel/voxel.gdextension"
+          # No assets in this numerical oracle. Load the verified extension directly
+          # instead of importing unrelated addons/editor assets. Reference preload
+          # and the parity script will fail if native classes cannot be loaded.
       - name: Execute original generator vs independent sampler parity
         run: |
           set -euo pipefail
