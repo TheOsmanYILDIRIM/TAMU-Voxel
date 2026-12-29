@@ -49,7 +49,7 @@ func candidate_cycle(label: String) -> void:
 	var facts_us:=Time.get_ticks_usec()-start
 	var variant: String="optimized" if mode=="candidate" else mode
 	var data:=Backend.prepare_page(sample,{},"cave",Vector2i.ZERO,1,{},variant)
-	var prepared:=data.metrics.duplicate()
+	var prepared: Dictionary=data.metrics.duplicate()
 	prepared["facts_us"]=facts_us
 	snapshot(label+"_prepared",prepared)
 	var node:=Backend.new(); scene.add_child(node)
