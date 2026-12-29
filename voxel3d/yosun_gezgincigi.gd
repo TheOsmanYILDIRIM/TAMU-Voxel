@@ -140,6 +140,10 @@ static func load_source() -> bool:
 	var material := StandardMaterial3D.new()
 	material.albedo_texture = ImageTexture.create_from_image(image)
 	material.roughness = 1.0
+	# Moss and soil are matte; disable the default glossy highlight.
+	material.metallic = 0.0
+	material.metallic_specular = 0.0
+	material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 	material.normal_enabled = false
 	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	material.texture_repeat = false

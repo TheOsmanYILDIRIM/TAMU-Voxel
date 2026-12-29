@@ -1,5 +1,9 @@
 # Session handoff
 
+## 2026-12-29 — C04 matte runtime material
+
+User rejected glass-like highlights in the motion preview and explicitly requested no new GIF. C04 native material uses roughness 1, metallic 0, metallic specular 0 and SPECULAR_DISABLED. Existing C04 preview regression now asserts these settings. Apply the same material policy when admitting the approved 556-triangle replacement; active geometry, motion, texture, terrain and other species unchanged. CI and actual game/device visual verification pending; no claim of new model admission.
+
 ## 2026-12-29 — C04 Yosun Gezginciği HY3D V3, approved 556-triangle source
 
 User accepted the static HY3D candidate as-is and does not require changes to the voxel world. Approved source `tools/yosun_gezgincigi_approved_556.glb` (SHA256 `01d797444469509916f27dff8dd4f6c07a119dcd19b0e3dd8efb9312381c114a`, Git blob `47882cc4dbd42147885ea8bea421a4061289379d`, 273536 bytes; [Drive backup](https://drive.google.com/file/d/1TQPi1HDUa3BpcBIJMuFKKzrbG5y4A4uj/view)). HY3D source parts were simplified in Blender and textured from the supplied references (unseen surfaces approximated), assembled as one mesh/material, 556 triangles and 512² albedo. A separate 24-bone motion candidate adapts the previous 8 clips / 568 frames to the new anatomy with IK foot-contact correction; source geometry and texture remain unchanged. Candidate render contact sheets inspected, GLB reimport verified (556 triangles, 24 bones, 8 actions). New motion needs visual acceptance and runtime/terrain-contact validation before replacing the active preview/runtime asset. Existing C04 native rest and animation archives, population admission gate, terrain, other mobs and save behavior remain unchanged. No Godot/Android or performance result claimed for this source-only commit.
