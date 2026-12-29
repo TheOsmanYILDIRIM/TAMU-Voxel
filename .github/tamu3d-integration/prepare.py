@@ -13,7 +13,7 @@ for p in root.rglob("*.gd"):
     s=p.read_text(encoding="utf8")
     if not native.search(s): continue
     rel=p.relative_to(root)
-    if not (rel.parts[0] in ("tests","tools") or rel.parts[:2]==("voxel3d","tests")):
+    if not (rel.parts[0] in ("tests","tools",".github") or rel.parts[:2]==("voxel3d","tests")):
         # Ignore comments, not production native class usage.
         if native.search("\n".join(line.split("#",1)[0] for line in s.splitlines())):
             raise SystemExit("runtime native class remains: "+str(rel))
