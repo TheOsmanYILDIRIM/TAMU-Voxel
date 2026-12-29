@@ -44,6 +44,9 @@ jobs:
           python tools/bake_defense.py --check
           python tools/bake_ambient.py
           python tools/bake_kabuk_sirti.py
+          OPENBLAS_NUM_THREADS=1 python tools/kabuk_sirti/bake_hy3d.py tools/kabuk_sirti/approved_hy3d_800.glb voxel3d/data/kabuk_sirti_animation.zip tools/kabuk_sirti/approved_hy3d_800_etc2.ktx "$RUNNER_TEMP/kabuk-hy3d"
+          cp "$RUNNER_TEMP/kabuk-hy3d/kabuk_sirti_hy3d.zip" voxel3d/data/kabuk_sirti_hy3d.zip
+          test -s voxel3d/data/kabuk_sirti_hy3d.zip
           test -s voxel3d/data/kabuk_sirti_animation.zip
           python tools/bake_iz_avcisi.py
           test -s voxel3d/data/iz_avcisi_animation.zip
@@ -267,7 +270,7 @@ jobs:
           git archive HEAD | tar -x -C "$RUNNER_TEMP/tamu-voxel"
           cp -a addons/zylann.voxel "$RUNNER_TEMP/tamu-voxel/addons/"
           cp -a voxel3d/baked "$RUNNER_TEMP/tamu-voxel/voxel3d/"
-          cp voxel3d/data/o01_actions.zip voxel3d/data/kabuk_sirti_animation.zip voxel3d/data/iz_avcisi_animation.zip voxel3d/data/kirikdis_v7.zip voxel3d/data/fisilti_tavsani_animation.zip "$RUNNER_TEMP/tamu-voxel/voxel3d/data/"
+          cp voxel3d/data/o01_actions.zip voxel3d/data/kabuk_sirti_hy3d.zip voxel3d/data/iz_avcisi_animation.zip voxel3d/data/kirikdis_v7.zip voxel3d/data/fisilti_tavsani_animation.zip "$RUNNER_TEMP/tamu-voxel/voxel3d/data/"
           cd "$RUNNER_TEMP/tamu-voxel"
           zip -qr "$RUNNER_TEMP/TAMU-Voxel-3D.zip" .
           unzip -tq "$RUNNER_TEMP/TAMU-Voxel-3D.zip"
@@ -407,6 +410,9 @@ jobs:
           python tools/bake_defense.py --check
           python tools/bake_ambient.py
           python tools/bake_kabuk_sirti.py
+          OPENBLAS_NUM_THREADS=1 python tools/kabuk_sirti/bake_hy3d.py tools/kabuk_sirti/approved_hy3d_800.glb voxel3d/data/kabuk_sirti_animation.zip tools/kabuk_sirti/approved_hy3d_800_etc2.ktx "$RUNNER_TEMP/kabuk-hy3d"
+          cp "$RUNNER_TEMP/kabuk-hy3d/kabuk_sirti_hy3d.zip" voxel3d/data/kabuk_sirti_hy3d.zip
+          test -s voxel3d/data/kabuk_sirti_hy3d.zip
           test -s voxel3d/data/kabuk_sirti_animation.zip
           python tools/bake_iz_avcisi.py
           test -s voxel3d/data/iz_avcisi_animation.zip
@@ -443,7 +449,7 @@ jobs:
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/o01_actions.zip | cmp - voxel3d/data/o01_actions.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/o01_defense.zip | cmp - voxel3d/data/o01_defense.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/o01_ambient.zip | cmp - voxel3d/data/o01_ambient.zip
-          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/kabuk_sirti_animation.zip | cmp - voxel3d/data/kabuk_sirti_animation.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/kabuk_sirti_hy3d.zip | cmp - voxel3d/data/kabuk_sirti_hy3d.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/iz_avcisi_animation.zip | cmp - voxel3d/data/iz_avcisi_animation.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/kirikdis_v7.zip | cmp - voxel3d/data/kirikdis_v7.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/fisilti_tavsani_animation.zip | cmp - voxel3d/data/fisilti_tavsani_animation.zip

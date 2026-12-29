@@ -13,11 +13,11 @@ func run() -> void:
 	await process_frame
 	check(a.model!=null and Visual.shared_mesh!=null,"approved native mesh loaded")
 	if a.model==null: quit(1); return
-	check(Visual.shared_mesh.surface_get_array_index_len(0)==1844*3 and Visual.data["plates"].size()==14,"1844 original triangles and 14 plates")
+	check(Visual.shared_mesh.surface_get_array_index_len(0)==800*3 and Visual.shared_mesh.surface_get_array_len(0)==1000 and Visual.data["plates"].size()==14,"approved 800 triangles, 1000 GPU vertices and legacy armor HP keys")
 	check(Visual.data["clips"].size()==12 and Visual.data["clips"].has("step_up") and Visual.data["clips"].has("step_down") and Visual.data["max_quant_error_mm"]<0.5 and Visual.data["max_dedup_error_mm"]<0.001,"eight approved clips, two turns, two terrain clips, sub-mm baked quantization")
 	var skin := Visual.skin_texture.get_image(); skin.clear_mipmaps(); skin.convert(Image.FORMAT_RGBA8)
 	var hash := HashingContext.new(); hash.start(HashingContext.HASH_SHA256); hash.update(skin.get_data())
-	check(hash.finish().hex_encode()=="ed094d0c9262e94fdcc7b0ebcc6cc9e1d834ea2504b55994776db7cd418b4dbc","exact approved RGBA texture")
+	check(hash.finish().hex_encode()=="f0f493449fc38e9c6e3c952b787cf125b6bcd370aeffa26f0c38f4999e2633b5","exact approved RGBA texture")
 	for name: String in ["idle","walk","trot","charge","graze","threat"]:
 		for i: int in range(180): a.advance(1.0/60.0,name,float(Visual.data["clips"][name]["speed"]))
 		check(a.clip==name and a.current.x>=0.0 and a.current.y<479,"clip "+name)
@@ -26,7 +26,41 @@ func run() -> void:
 		b.advance(2.0,"idle"); var sample := b.current; b.advance(2.0,"idle")
 		check(b.dead and b.death_time==1.8 and b.current==sample and b.clip==("death_side" if alternative==1 else "death_collapse"),"death alternative "+str(alternative))
 		b.queue_free()
-	check(float(Visual.data["turn_sole_slide_mm"])<0.001 and float(Visual.data["turn_min_clearance_mm"])>120.0,"turn sole lock and separation in source bake")
+	# The legacy source baker still verifies exact analytic turns. New mesh checks
+	# the actual half-float VAT at native sample positions; no old size assumption.
+	var atlas := Visual.pose_texture.get_image()
+	var rest: PackedVector3Array=Visual.shared_mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var peak_slide := 0.0
+	var min_gap := INF
+	for turn_name: String in ["turn_left","turn_right"]:
+		var turn: Dictionary=Visual.data["clips"][turn_name]
+		var previous_world := PackedVector3Array()
+		for k: int in range(int(turn["count"])):
+			var j := int(turn["start"])+k
+			var time := float(k)*float(turn["duration"])/float(int(turn["count"])-1)
+			var rot := Basis(Vector3.UP,time*(-1.0 if turn_name=="turn_left" else 1.0))
+			var world_points := PackedVector3Array()
+			var local := PackedVector3Array()
+			for i: int in range(rest.size()):
+				@warning_ignore("integer_division")
+				var pixel := atlas.get_pixel(i%1024,j*2+i/1024)
+				var point := Vector3(pixel.r,pixel.g,pixel.b)
+				local.append(point); world_points.append(rot*point)
+			for front: bool in [true,false]:
+				var left := -INF; var right := INF
+				for i: int in range(rest.size()):
+					if (rest[i].z>0.0)!=front or rest[i].y>=0.32: continue
+					if rest[i].x<0.0: left=maxf(left,local[i].x)
+					else: right=minf(right,local[i].x)
+				min_gap=minf(min_gap,right-left)
+			if k>0:
+				for leg: int in range(4):
+					if not bool(Visual.data["foot_support"][j][leg]) or not bool(Visual.data["foot_support"][j-1][leg]): continue
+					for index: int in Visual.data["sole_indices"][leg]:
+						peak_slide=maxf(peak_slide,world_points[index].distance_to(previous_world[index]))
+			previous_world=world_points
+	print("KABUK_HY3D_TURN ",peak_slide," ",min_gap)
+	check(peak_slide<0.002 and min_gap>0.10,"native quantized turn sole lock and positive hind/fore clearance")
 	for name: String in ["turn_left","turn_right"]:
 		for i: int in range(90): a.advance(1.0/60.0,name,1.0)
 		check(a.clip==name and a.current.x>=479.0 and a.current.y<525.0,"turn clip "+name)
@@ -50,7 +84,7 @@ func run() -> void:
 	print("KABUK_STEP_METRICS ",JSON.stringify({"split_support_frames":split_frames,"peak_ground_relief":peak_relief}))
 	check(split_frames>0 and is_equal_approx(peak_relief,0.2),"baked support feet straddle a 20cm ledge; flat-only gate required")
 	step_visual.queue_free()
-	a.detach_plate(3); check(a.broken_mask==8,"individual plate mask")
+	a.detach_plate(3); check(a.broken_mask==8 and a.model.mesh==Visual.shared_mesh,"legacy armor damage remains; intact new shell")
 	var world := World.new(); root.add_child(world); world.setup(20261205,false,{},false)
 	var population := Population.new(); population.name="KabukSirtiPopulation"; world.add_child(population); var removed := {}; population.setup(world,removed,Vector2i.ZERO,20261205)
 	check(not population.animals.is_empty(),"real surface population")

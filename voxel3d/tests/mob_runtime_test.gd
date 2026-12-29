@@ -440,7 +440,7 @@ func run() -> void:
 			var movement := C.movement_profile(species)
 			check(int(movement["step_lead"])==0 and int(movement["max_step"])==0 and int(movement["max_relief"])==0,"C04 flat-only visual review")
 			root.add_child(model)
-			check(model.model!=null and model.skeleton.get_bone_count()==103,"C04 actual native skin")
+			check(model.model!=null and model.skeleton.get_bone_count()==24 and model.model.mesh.surface_get_array_index_len(0)==556*3,"C04 actual native skin")
 		else:
 			check(constants.get("TERRAIN_CLIPS",[])==["step_up","step_down"],"required ascent/descent contract "+species)
 			check(model.has_method("terrain_pose"),"distance-keyed terrain clip sampler "+species)

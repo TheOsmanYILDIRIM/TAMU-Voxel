@@ -1,8 +1,8 @@
 extends Node3D
 ## Eight approved poses + two procedural turning clips, sampled in a native vertex shader.
 const GAITS := ["walk","trot","charge","turn_left","turn_right"]
-## One shared mesh + texture set, per-animal frame selection and plate mask.
-const PATH := "res://voxel3d/data/kabuk_sirti_animation.zip"
+## Approved HY3D mesh, shared pose atlas and per-animal frame selection. Legacy plate HP stays save-compatible; no geometry detachment.
+const PATH := "res://voxel3d/data/kabuk_sirti_hy3d.zip"
 const SHADER := preload("res://voxel3d/kabuk_sirti.gdshader")
 static var data: Dictionary = {}
 static var shared_mesh: ArrayMesh
@@ -39,41 +39,45 @@ static func load_source() -> bool:
 	if shared_mesh != null: return true
 	var zip := ZIPReader.new()
 	if zip.open(PATH) != OK:
-		push_error("Kabuk Sirti animation archive missing; run tools/bake_kabuk_sirti.py")
+		push_error("Kabuksirti HY3D native archive missing")
 		return false
 	var decoded: Variant = JSON.parse_string(zip.read_file("manifest.json").get_string_from_utf8())
 	if not decoded is Dictionary: zip.close(); return false
-	data=decoded
-	var w := int(data["width"]); var h := int(data["height"])
+	var meta: Dictionary=decoded
+	if int(meta.get("version",0))!=2 or int(meta.get("triangles",0))!=800 or int(meta.get("vertex_count",0))!=1000 or str(meta.get("source_sha256",""))!="d7dd383afdeb2614854d73858134091732a302c9d730ef8130d5a5cddbc552fd": zip.close(); return false
+	var w := int(meta["width"]); var h := int(meta["height"])
 	var raw := zip.read_file("frames.rgba16f")
-	if w<=0 or h<=0 or raw.size()!=w*h*8: zip.close(); return false
-	var pose_image := Image.create_from_data(w,h,false,Image.FORMAT_RGBAH,raw)
+	var p := zip.read_file("positions.f32").to_float32_array()
+	var n := zip.read_file("normals.f32").to_float32_array()
+	var u := zip.read_file("uv.f32").to_float32_array()
+	var idx := zip.read_file("indices.i32").to_int32_array()
 	var skin := Image.new()
 	var err := skin.load_webp_from_buffer(zip.read_file("skin.webp"))
+	var etc := zip.read_file("albedo.etc2")
 	zip.close()
-	if err!=OK or skin.get_size()!=Vector2i(256,256): return false
-	pose_texture=ImageTexture.create_from_image(pose_image)
-	skin.generate_mipmaps()
-	skin_texture=ImageTexture.create_from_image(skin)
-	var pos := PackedVector3Array(); var normals := PackedVector3Array(); var uv := PackedVector2Array(); var ids := PackedVector2Array(); var colors := PackedColorArray(); var triangles := PackedInt32Array()
-	for i: int in range(int(data["triangles"])):
-		var points: Array[Vector3]=[]
-		for j: int in range(3):
-			var p: Array=data["rest"][i*3+j]
-			points.append(Vector3(p[0],p[1],p[2]))
-		var normal := (points[1]-points[0]).cross(points[2]-points[0]).normalized()
-		var tint: Array=data["tint"][i]
-		var c := Color(tint[0],tint[1],tint[2],float(data["plate"][i])/255.0)
-		for j: int in range(3):
-			var k := i*3+j
-			var t: Array=data["uv"][k]
-			pos.append(points[j]); normals.append(normal); uv.append(Vector2(t[0],t[1])); colors.append(c)
-			ids.append(Vector2(float(data["indices"][k]),float(int(data["position_count"])+i)))
-		triangles.append_array(PackedInt32Array([i*3,i*3+2,i*3+1]))
+	if w!=1024 or h!=1398 or int(meta["rows"])!=2 or raw.size()!=w*h*8 or p.size()!=3000 or n.size()!=3000 or u.size()!=2000 or idx.size()!=2400 or err!=OK or skin.get_size()!=Vector2i(256,256) or etc.size()!=43704: return false
+	for k: int in idx:
+		if k<0 or k>=1000: return false
+	var pos := PackedVector3Array(); var normals := PackedVector3Array(); var uv := PackedVector2Array(); var ids := PackedVector2Array()
+	for i: int in range(1000):
+		var point := Vector3(p[i*3],p[i*3+1],p[i*3+2])
+		var normal := Vector3(n[i*3],n[i*3+1],n[i*3+2])
+		var texcoord := Vector2(u[i*2],u[i*2+1])
+		if not point.is_finite() or not normal.is_finite() or not texcoord.is_finite(): return false
+		pos.append(point); normals.append(normal); uv.append(texcoord); ids.append(Vector2(float(i),float(1000+i)))
+	var pose_image := Image.create_from_data(w,h,false,Image.FORMAT_RGBAH,raw)
+	if OS.has_feature("android"):
+		skin=Image.create_from_data(256,256,true,Image.FORMAT_ETC2_RGB8,etc)
+	else:
+		skin.generate_mipmaps()
+	if skin.is_empty() or pose_image.is_empty(): return false
 	var arrays := []; arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX]=pos; arrays[Mesh.ARRAY_NORMAL]=normals; arrays[Mesh.ARRAY_COLOR]=colors; arrays[Mesh.ARRAY_TEX_UV]=uv; arrays[Mesh.ARRAY_TEX_UV2]=ids; arrays[Mesh.ARRAY_INDEX]=triangles
-	shared_mesh=ArrayMesh.new(); shared_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
-	shared_mesh.custom_aabb=AABB(Vector3(-1.5,-0.05,-1.5),Vector3(3,1.85,3))
+	arrays[Mesh.ARRAY_VERTEX]=pos; arrays[Mesh.ARRAY_NORMAL]=normals; arrays[Mesh.ARRAY_TEX_UV]=uv; arrays[Mesh.ARRAY_TEX_UV2]=ids; arrays[Mesh.ARRAY_INDEX]=idx
+	var mesh := ArrayMesh.new(); mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	var lo: Array=meta["bounds_min"]; var hi: Array=meta["bounds_max"]
+	mesh.custom_aabb=AABB(Vector3(lo[0],lo[1],lo[2])-Vector3.ONE*0.002,Vector3(hi[0]-lo[0],hi[1]-lo[1],hi[2]-lo[2])+Vector3.ONE*0.004)
+	pose_texture=ImageTexture.create_from_image(pose_image); skin_texture=ImageTexture.create_from_image(skin)
+	data=meta; shared_mesh=mesh
 	return true
 
 func _ready() -> void:
@@ -100,7 +104,7 @@ func publish() -> void:
 	if material==null: return
 	material.set_shader_parameter("frames",Vector2(current.x,current.y)); material.set_shader_parameter("frame_mix",current.z)
 	material.set_shader_parameter("previous_frames",Vector2(previous.x,previous.y)); material.set_shader_parameter("previous_mix",previous.z)
-	material.set_shader_parameter("transition",smoothstep(0.0,1.0,blend_time)); material.set_shader_parameter("broken_mask",broken_mask)
+	material.set_shader_parameter("transition",smoothstep(0.0,1.0,blend_time))
 
 # Diagnostic access to the exact baked samples used by the GPU. No per-frame
 # readback in production. Foot centres also select a coherent transition phase.
@@ -161,4 +165,4 @@ func die(alternative: int=2) -> void:
 	clip="death_side" if alternative==1 else "death_collapse"
 
 func detach_plate(index: int) -> void:
-	if index>=0 and index<14: broken_mask|=1<<index; publish()
+	if index>=0 and index<14: broken_mask|=1<<index # Legacy damage state only; the approved shell stays intact.
