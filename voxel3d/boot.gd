@@ -76,12 +76,11 @@ func _ready() -> void:
 	while is_instance_valid(game):
 		var world: Node=game.get("world")
 		var player: Node3D=game.get("player")
-		var terrain: Node3D=world.get("terrain") if is_instance_valid(world) else null
 		var terrain_ready:=false
-		if is_instance_valid(terrain) and is_instance_valid(player):
-			var v:=terrain.to_local(player.global_position)
-			var area:=AABB(Vector3(v.x-50.0,maxf(0.0,v.y-8.0),v.z-50.0),Vector3(100,16,100))
-			terrain_ready=DisplayServer.get_name()=="headless" or bool(terrain.call("is_area_meshed",area))
+		if is_instance_valid(world) and is_instance_valid(player):
+			var v:=world.to_local(player.global_position)
+			var area:=AABB(Vector3(v.x-10.0,maxf(0.0,v.y-1.6),v.z-10.0),Vector3(20,3.2,20))
+			terrain_ready=bool(world.call("terrain_ready",area,true))
 		if terrain_ready and bool(game.get("tree_bake_finished")):
 			stage(3,"Dünya hazır.")
 			await get_tree().process_frame

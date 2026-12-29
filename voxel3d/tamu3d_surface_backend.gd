@@ -18,6 +18,8 @@ var terrain: Node3D
 var focus: Node3D
 var assigned_camera: Camera3D
 var origin_sector := Vector2i.ZERO
+var integration_origin_locked:=false
+var legacy_palette:=false
 var anchor_m := Vector3.ZERO
 var visual_radius: float = 38.0
 var collision_radius: float = 16.0
@@ -83,7 +85,7 @@ func _create_native() -> void:
 	m.set("show_checkered",false)
 	for name: String in DETAIL_NAMES:
 		m.call("set_shader_param",name,load("res://voxel3d/"+name+".png"))
-	m.call("set_shader_param","terrain_v4",true)
+	m.call("set_shader_param","terrain_v4",not legacy_palette)
 	m.call("set_shader_param","diagnostic_simple",false)
 	m.call("set_shader_param","grass_detail_strength",1.0)
 	m.call("set_shader_param","grass_tile_metres",2.0)
@@ -106,6 +108,11 @@ func local_position(p: Vector3) -> Vector3:
 	return p-Vector3(origin_sector.x*64.0,0,origin_sector.y*64.0)
 
 static func _base_sample(sources: Dictionary, p: Vector2i) -> float:
+	if sources.has(Vector2i.ZERO) and bool(sources[Vector2i.ZERO].get("legacy")):
+		var legacy_source: Object=sources[Vector2i.ZERO]
+		var local:=Vector2i(clampi(p.x,-160,159),clampi(p.y,-160,159))
+		var raw: float=legacy_source.call("raw_height_m",local)
+		return clampf(raw,0.4,S.MAX_HEIGHT*0.2) if is_finite(raw) else float(legacy_source.call("base_height",local))*0.2
 	var sector := Vector2i(floori(float(p.x+160)/320.0),floori(float(p.y+160)/320.0))
 	if not sources.has(sector): return NAN
 	var source: Object = sources[sector]
@@ -128,13 +135,19 @@ static func _smooth(sources: Dictionary, at: Vector2) -> float:
 static func prepare_page(facts: Dictionary, edits: Dictionary, layer: String, sector: Vector2i, page_epoch: int) -> Dictionary:
 	if layer!="surface" or not S.valid_sector(sector) or not facts.has(sector): return {}
 	var source: Object = facts[sector]
-	if source.get("cave") or source.get("legacy") or source.get("voxel_origin")!=sector*320: return {}
-	for d: Vector2i in [Vector2i.ZERO,Vector2i.LEFT,Vector2i.UP,Vector2i.RIGHT,Vector2i.DOWN,Vector2i(-1,-1)]:
-		if not facts.has(sector+d): return {}
+	var legacy: bool=source.get("legacy")
+	if source.get("cave") or source.get("voxel_origin")!=sector*320 or (legacy and sector!=Vector2i.ZERO): return {}
+	if not legacy:
+		for d: Vector2i in [Vector2i.ZERO,Vector2i.LEFT,Vector2i.UP,Vector2i.RIGHT,Vector2i.DOWN,Vector2i(-1,-1)]:
+			if not facts.has(sector+d): return {}
 	var base: PackedByteArray = source.get("base_levels")
 	var ids: PackedByteArray = source.get("land_types")
 	var fluid: PackedInt32Array = source.get("fluid_levels")
-	if base.size()!=102400 or ids.size()!=102400 or fluid.size()!=102400: return {}
+	if base.size()!=102400 or ids.size()!=102400 or (not legacy and fluid.size()!=102400): return {}
+	if legacy:
+		fluid=PackedInt32Array()
+		fluid.resize(102400)
+		fluid.fill(NO_FLUID)
 	for k: Variant in edits:
 		if absi(int(edits[k]))>1: return {}
 	var heights := PackedFloat32Array()
@@ -146,8 +159,16 @@ static func prepare_page(facts: Dictionary, edits: Dictionary, layer: String, se
 			if not is_finite(y): return {}
 			heights[z*SIDE+x]=y
 	var page: Dictionary={"sector":sector,"epoch":page_epoch,"revision":-1,"base":base.duplicate(),"ids":ids.duplicate(),"fluid":fluid.duplicate(),"smooth":heights,"edits":edits.duplicate(true)}
+	page["legacy"]=legacy
+	page["limit"]=int(source.call("height_limit"))
+	if legacy:
+		page["legacy_land"]=ids.duplicate()
+		for z: int in range(320):
+			for x: int in range(320):
+				var v:=Vector2i(x-160,z-160)
+				page.ids[z*320+x]=source.call("surface_type",v,_column_height(page,x,z))
 	page["region_heights"]=_region_buffers(page)
-	page["halo"]=_water_halo(facts,sector)
+	page["halo"]=_water_halo(facts,sector,legacy)
 	page["water_rows"]=[]
 	_init_water_cache(page)
 	page["water"]=_water_data(page)
@@ -155,14 +176,18 @@ static func prepare_page(facts: Dictionary, edits: Dictionary, layer: String, se
 
 static func _column_height(page: Dictionary, x: int, z: int) -> int:
 	var nav := Vector2i(floori(float(x-160)/4.0),floori(float(z-160)/4.0))
-	return clampi(int(page.base[z*320+x])+int(page.edits.get(S.key(nav),0)),1,Rules.MAX_Y)
+	return clampi(int(page.base[z*320+x])+int(page.edits.get(S.key(nav),0)),1,int(page.get("limit",Rules.MAX_Y)))
 
-static func _water_halo(facts: Dictionary, sector: Vector2i) -> Dictionary:
+static func _water_halo(facts: Dictionary, sector: Vector2i, legacy: bool=false) -> Dictionary:
 	var result: Dictionary={}
 	for d: Vector2i in [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]:
-		var src: Object=facts[sector+d]
+		var src: Object=facts.get(sector+d)
 		var strip:=PackedInt32Array()
 		strip.resize(320)
+		if legacy:
+			strip.fill(NO_FLUID)
+			result[d]=strip
+			continue
 		for i: int in range(320):
 			var cell:=Vector2i(i-160,i-160)
 			if d.x!=0: cell.x=159 if d.x<0 else -160
@@ -190,10 +215,12 @@ static func _init_water_cache(page: Dictionary) -> void:
 			if not edits.is_empty():
 				var n:=Vector2i(floori(float(x-160)/4.0),floori(float(z-160)/4.0))
 				h+=int(edits.get(S.key(n),0))
-			h=clampi(h,1,Rules.MAX_Y)
+			h=clampi(h,1,int(page.get("limit",Rules.MAX_Y)))
 			var level:=int(fluid[i])
-			if level==NO_FLUID and h<Rules.SEA and int(ids[i])!=23: level=Rules.SEA
-			if level!=NO_FLUID and absi(level)>h:
+			if bool(page.get("legacy",false)):
+				level=S.WATER_HEIGHT if h<=S.WATER_HEIGHT else NO_FLUID
+			elif level==NO_FLUID and h<Rules.SEA and int(ids[i])!=23: level=Rules.SEA
+			if level!=NO_FLUID and (absi(level)>h or bool(page.get("legacy",false))):
 				levels[padded+x]=level
 				depths[i]=clampi(absi(level)-h+1,0,4)
 	for i: int in range(320):
@@ -212,8 +239,11 @@ static func _refresh_water_columns(page: Dictionary,x0: int,z0: int) -> void:
 			var i:=z*320+x
 			var h:=_column_height(page,x,z)
 			var level:=int(page.fluid[i])
-			if level==NO_FLUID and h<Rules.SEA and int(page.ids[i])!=23: level=Rules.SEA
-			if level==NO_FLUID or absi(level)<=h: level=NO_FLUID
+			if bool(page.get("legacy",false)):
+				level=S.WATER_HEIGHT if h<=S.WATER_HEIGHT else NO_FLUID
+			else:
+				if level==NO_FLUID and h<Rules.SEA and int(page.ids[i])!=23: level=Rules.SEA
+				if level==NO_FLUID or absi(level)<=h: level=NO_FLUID
 			levels[(z+1)*322+x+1]=level
 			depths[i]=0 if level==NO_FLUID else clampi(absi(level)-h+1,0,4)
 	page.wet_levels=levels
@@ -300,7 +330,7 @@ func publish_page(page: Dictionary) -> bool:
 
 static func _height(page: Dictionary,x: int,z: int) -> float:
 	var nav := Vector2i(floori((x*STEP-32.0)/0.8+0.000001),floori((z*STEP-32.0)/0.8+0.000001))
-	return clampf(float(page.smooth[z*SIDE+x])+int(page.edits.get(S.key(nav),0))*0.2,0.2,Rules.MAX_Y*0.2)
+	return clampf(float(page.smooth[z*SIDE+x])+int(page.edits.get(S.key(nav),0))*0.2,0.2,float(page.get("limit",Rules.MAX_Y))*0.2)
 
 static func _region_buffers(page: Dictionary) -> Array:
 	var buffers: Array=[]
@@ -421,6 +451,16 @@ func _reset_native() -> void:
 	last_collision_snap=Vector2i(2147483647,2147483647)
 	counters.native_resets+=1
 
+func set_game_origin(sector: Vector2i) -> void:
+	integration_origin_locked=true
+	if sector==origin_sector: return
+	var started:=Time.get_ticks_usec()
+	_reset_native()
+	origin_sector=sector
+	counters.rebase_count+=1
+	_sync_view()
+	counters["rebase_peak_us"]=maxi(int(counters.get("rebase_peak_us",0)),Time.get_ticks_usec()-started)
+
 func _sync_view() -> void:
 	if not is_instance_valid(terrain) or parked or disposed: return
 	var changed:=false
@@ -431,7 +471,7 @@ func _sync_view() -> void:
 			warm.append(k)
 			changed=true
 	var next_origin := sector_for_world(Vector2(anchor_m.x,anchor_m.z))
-	if (next_origin-origin_sector).abs().x>=4 or (next_origin-origin_sector).abs().y>=4:
+	if not integration_origin_locked and ((next_origin-origin_sector).abs().x>=4 or (next_origin-origin_sector).abs().y>=4):
 		# Remove nodes before changing the native coordinate system; reset the entire native object.
 		_reset_native()
 		origin_sector=next_origin
@@ -511,10 +551,11 @@ func _process(_dt: float) -> void:
 func set_view(p: Vector3, visual_radius_m: float, collision_radius_m: float) -> void:
 	anchor_m=p
 	visual_radius=clampf(visual_radius_m,0.0,48.0)
-	collision_radius=clampf(collision_radius_m,8.0,32.0)
+	collision_radius=clampf(collision_radius_m,8.0,40.0)
 	if not is_instance_valid(terrain) or parked or disposed: return
 	var c: Object=terrain.get("collision")
-	var r:=ceili(collision_radius/STEP)
+	var r:=16
+	while r<ceili(collision_radius/STEP): r*=2
 	var changed: bool=int(c.get("radius"))!=r
 	if changed: c.set("radius",r)
 	_sync_view()
@@ -584,7 +625,15 @@ func apply_patch(nav_cell: Vector2i, delta: int, revision: int) -> bool:
 	_refresh_collision()
 	counters.edit_us=Time.get_ticks_usec()-t
 	# Water stays a separate exact 20cm mesh. Rebuild only when fluid membership/depth changes.
-	var water_changed:=false
+	var water_changed: bool=bool(page.get("legacy",false))
+	if water_changed:
+		for z: int in range(local.y*4+160,local.y*4+164):
+			for x: int in range(local.x*4+160,local.x*4+164):
+				var i:=z*320+x
+				var h:=_column_height(page,x,z)
+				var id: int=page.legacy_land[i]
+				page.ids[i]=4 if h<=S.WATER_HEIGHT else (3 if id==4 else id)
+		_refresh_materials()
 	for z: int in range(local.y*4+160,local.y*4+164):
 		for x: int in range(local.x*4+160,local.x*4+164):
 			var i:=z*320+x

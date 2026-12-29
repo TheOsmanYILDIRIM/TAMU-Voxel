@@ -24,3 +24,6 @@ textures/vram_compression/import_etc2_astc=true
 
 lights_and_shadows/directional_shadow/size=1024
 lights_and_shadows/directional_shadow/size.mobile=1024
+
+[physics]
+3d/physics_engine="Jolt Physics"

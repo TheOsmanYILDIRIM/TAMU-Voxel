@@ -1,0 +1,369 @@
+extends Node3D
+## One renderer coordinator for the active game window; no second save/nav store.
+const S=preload("res://voxel3d/scale.gd")
+const Source=preload("res://voxel3d/a2_terrain_sampler.gd")
+const Surface=preload("res://voxel3d/tamu3d_surface_backend.gd")
+const Cave=preload("res://voxel3d/tamu3d_cave_backend.gd")
+var surface: Surface
+var cave_root: Node3D
+var cave_group: Array=[]
+var staged_root: Node3D
+var staged_group: Array=[]
+var staged_index:=0
+var records: Dictionary={}
+var visible_pages: Dictionary={}
+var cave_signature: String=""
+var job_signature: String=""
+var worker: Thread
+var worker_key:=Vector2i.ZERO
+var worker_epoch: int=-1
+var epoch: int=0
+var revision: int=0
+var seed: int
+var is_cave:=false
+var legacy:=false
+var configured:=false
+var origin:=Vector2i.ZERO
+var anchor:=Vector3.ZERO
+var visual_radius:=38.0
+var collision_radius:=40.0
+var headless:=false
+var permit_worker:=false
+var cache:=Source.SnapshotCache.new()
+var last_frame: int=-1
+var errors: Array[String]=[]
+var metrics: Dictionary={"prepare_us":0,"publish_us":0,"stale":0,"cave_pump_peak_us":0,"cave_commit_peak_us":0}
+var pending_surface: Dictionary={}
+
+func _ready() -> void:
+	headless=DisplayServer.get_name()=="headless"
+
+func configure(seed_number: int,cave_value: bool,legacy_value: bool,sector: Vector2i) -> void:
+	if configured and seed==seed_number and is_cave==cave_value and legacy==legacy_value:
+		origin=sector
+		return
+	epoch+=1
+	cache.advance_epoch(true)
+	records.clear()
+	visible_pages.clear()
+	pending_surface.clear()
+	cave_signature=""
+	job_signature=""
+	_clear_cave()
+	if is_instance_valid(surface):
+		surface.dispose()
+		remove_child(surface)
+		surface.queue_free()
+		surface=null
+	seed=seed_number
+	is_cave=cave_value
+	legacy=legacy_value
+	origin=sector
+	configured=true
+	if not is_cave and not headless:
+		surface=Surface.new()
+		surface.origin_sector=origin
+		surface.integration_origin_locked=true
+		surface.legacy_palette=legacy
+		add_child(surface)
+
+func register_page(world: Node3D) -> void:
+	var k: Vector2i=world.get("sector")
+	records[k]=weakref(world)
+	visible_pages[k]=true
+
+func unregister_page(world: Node3D) -> void:
+	var k: Vector2i=world.get("sector")
+	if records.has(k) and records[k].get_ref()==world:
+		records.erase(k)
+		visible_pages.erase(k)
+		pending_surface.erase(k)
+
+func set_page_visible(k: Vector2i,on: bool) -> void:
+	if on: visible_pages[k]=true
+	else:
+		visible_pages.erase(k)
+		if is_instance_valid(surface) and surface.active.has(k):
+			surface._remove_page(k)
+			surface.terrain.get("data").call("update_maps",3,true,false)
+			surface._refresh_materials()
+			surface._refresh_collision(true)
+		for node: Cave in cave_group:
+			if node.page==k:
+				node.parked=true
+				node.set_view(node.anchor,node.visual_radius,node.collision_radius)
+
+func worker_busy() -> bool:
+	return worker!=null
+
+func _snapshot(k: Vector2i) -> Source:
+	var ref: WeakRef=records.get(k)
+	if ref==null: return null
+	var world: Node3D=ref.get_ref()
+	if not is_instance_valid(world): return null
+	var src: Source=world.get("generator")
+	var out:=Source.new()
+	out.cave=src.cave
+	out.legacy=src.legacy
+	out.voxel_origin=src.voxel_origin
+	out.edits=world.get("heights").duplicate(true)
+	out.base_levels=src.base_levels
+	out.land_types=src.land_types
+	out.rock_types=src.rock_types
+	out.roof_levels=src.roof_levels
+	out.fluid_levels=src.fluid_levels
+	out.raw_levels_m=src.raw_levels_m
+	out.raw_fluids_m=src.raw_fluids_m
+	return out
+
+func set_frame(sector: Vector2i,local_anchor: Vector3,visual_m: float,collision_m: float,camera: Camera3D,can_start: bool) -> void:
+	origin=sector
+	anchor=local_anchor+Vector3(sector.x*64.0,0,sector.y*64.0)
+	visual_radius=visual_m
+	collision_radius=collision_m
+	permit_worker=can_start
+	if headless or not configured: return
+	if visual_radius>48.0 and not is_cave:
+		if not errors.has("surface radius exceeds verified 48m"): errors.append("surface radius exceeds verified 48m")
+	if is_instance_valid(surface):
+		if is_instance_valid(camera) and surface.assigned_camera!=camera: surface.set_camera(camera)
+		if surface.origin_sector!=origin: surface.set_game_origin(origin)
+		surface.set_view(anchor,visual_radius,collision_radius)
+		if is_instance_valid(surface.terrain):
+			surface.terrain.get("collision").set("layer",0) # gameplay uses exact ray, never smooth collision
+	var offset:=Vector3(origin.x*64.0,0,origin.y*64.0)
+	if is_instance_valid(cave_root): cave_root.position=-offset
+	if is_instance_valid(staged_root): staged_root.position=-offset
+	for node: Cave in cave_group:
+		node.parked=not visible_pages.has(node.page)
+		node.set_view(anchor-Vector3(node.page.x*64.0,0,node.page.y*64.0),visual_radius,collision_radius)
+
+func _surface_job(facts: Dictionary,k: Vector2i,seed_number: int,is_legacy: bool,token: int,cache_token: int) -> Dictionary:
+	var began:=Time.get_ticks_usec()
+	if not is_legacy:
+		var needed: Array[Vector2i]=[]
+		for d: Vector2i in [Vector2i.ZERO,Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN,Vector2i(-1,-1)]:
+			if not facts.has(k+d): needed.append(k+d)
+		if not needed.is_empty():
+			var coordinator:=Source.new()
+			var batch:=coordinator.prepare_batch(seed_number,needed,cache,cache_token,1)
+			if batch.size()!=needed.size(): return {}
+			for i: int in range(needed.size()): facts[needed[i]]=batch[i]
+	var page:=Surface.prepare_page(facts,facts[k].edits,"surface",k,token)
+	return {"page":page,"us":Time.get_ticks_usec()-began,"token":token,"key":k}
+
+func _cave_job(facts: Dictionary,signature: String,token: int) -> Dictionary:
+	var began:=Time.get_ticks_usec()
+	var data: Array=[]
+	for k: Vector2i in facts:
+		var neighbors: Dictionary={}
+		if not facts[k].legacy:
+			for d: Vector2i in Cave.DIRECTIONS:
+				if facts.has(k+d): neighbors[k+d]=facts[k+d]
+		var page:=Cave.prepare_page(facts[k],facts[k].edits,"cave",k,token,neighbors)
+		if page.is_empty(): return {}
+		data.append(page)
+	return {"cave":data,"signature":signature,"token":token,"us":Time.get_ticks_usec()-began}
+
+func _wanted() -> Array[Vector2i]:
+	var out: Array[Vector2i]=[]
+	for k: Vector2i in visible_pages:
+		if not records.has(k): continue
+		var d: Vector2=(Vector2(k)*64.0-Vector2(anchor.x,anchor.z)).abs()-Vector2.ONE*32.0
+		if k==origin or maxf(d.x,d.y)<=visual_radius: out.append(k)
+	out.sort_custom(func(a: Vector2i,b: Vector2i)->bool:
+		return Vector2(a-origin).length_squared()<Vector2(b-origin).length_squared())
+	return out
+
+func _signature(wanted: Array[Vector2i]) -> String:
+	var keys:=wanted.duplicate()
+	keys.sort()
+	return str(keys)
+
+func _process(_delta: float) -> void:
+	if headless or not configured: return
+	var frame:=Engine.get_process_frames()
+	if frame==last_frame: return
+	last_frame=frame
+	var wanted:=_wanted()
+	if worker!=null and not worker.is_alive():
+		var result: Variant=worker.wait_to_finish()
+		worker=null
+		if not result is Dictionary or result.is_empty() or int(result.token)!=epoch:
+			metrics.stale+=1
+		elif result.has("page") and not is_cave and visible_pages.has(result.key):
+			metrics.prepare_us=int(result.us)
+			var page: Dictionary=result.page
+			if not page.is_empty():
+				page.epoch=surface.epoch
+				pending_surface[result.key]=page
+			else: errors.append("surface prepare empty "+str(result.key))
+		elif result.has("cave") and is_cave and result.signature==_signature(wanted):
+			metrics.prepare_us=int(result.us)
+			_begin_cave(result.cave,result.signature)
+		else: metrics.stale+=1
+	if is_instance_valid(surface):
+		for k: Vector2i in pending_surface.keys():
+			if not wanted.has(k):
+				pending_surface.erase(k)
+				continue
+			if surface.publish_page(pending_surface[k]): pending_surface.erase(k)
+			break
+	if is_cave and is_instance_valid(staged_root):
+		if staged_index<staged_group.size():
+			var node: Cave=staged_group[staged_index]
+			var start:=Time.get_ticks_usec()
+			if node.pump_publish(epoch,1,2000): staged_index+=1
+			metrics.cave_pump_peak_us=maxi(int(metrics.cave_pump_peak_us),Time.get_ticks_usec()-start)
+		if staged_index==staged_group.size():
+			if job_signature==_signature(wanted): _commit_cave()
+			else: _discard_staged()
+		return
+	if worker!=null or not permit_worker or wanted.is_empty(): return
+	if is_cave:
+		var signature:=_signature(wanted)
+		if signature==cave_signature: return
+		var facts: Dictionary={}
+		for k: Vector2i in wanted:
+			var snapshot:=_snapshot(k)
+			if snapshot==null: return
+			facts[k]=snapshot
+		worker=Thread.new()
+		if worker.start(_cave_job.bind(facts,signature,epoch),Thread.PRIORITY_LOW)!=OK: worker=null
+	else:
+		if not is_instance_valid(surface): return
+		for k: Vector2i in wanted:
+			if surface.pages.has(k) or pending_surface.has(k) or surface.queue.any(func(p: Dictionary)->bool: return p.sector==k): continue
+			var facts: Dictionary={}
+			for d: Vector2i in [Vector2i.ZERO,Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN,Vector2i(-1,-1)]:
+				var snapshot:=_snapshot(k+d)
+				if snapshot!=null: facts[k+d]=snapshot
+			if not facts.has(k): continue
+			worker=Thread.new()
+			if worker.start(_surface_job.bind(facts,k,seed,legacy,epoch,cache.epoch()),Thread.PRIORITY_LOW)!=OK: worker=null
+			break
+
+func _begin_cave(data: Array,signature: String) -> void:
+	_discard_staged()
+	staged_root=Node3D.new()
+	staged_root.position=-Vector3(origin.x*64.0,0,origin.y*64.0)
+	add_child(staged_root)
+	staged_index=0
+	job_signature=signature
+	for row: Dictionary in data:
+		var node:=Cave.new()
+		node.position=Vector3(row.page.x*64.0,0,row.page.y*64.0)
+		staged_root.add_child(node)
+		if not node.publish_page(row,epoch):
+			errors.append("cave stage rejected")
+			_discard_staged()
+			return
+		node.set_view(anchor-node.position,visual_radius,collision_radius)
+		staged_group.append(node)
+
+func _commit_cave() -> void:
+	var start:=Time.get_ticks_usec()
+	if not Cave.valid_group(staged_group,epoch,true):
+		errors.append("cave group rejected")
+		_discard_staged()
+		return
+	if not cave_group.is_empty():
+		var old: Cave=cave_group[0]
+		if not Cave.park_group(cave_group,old.epoch,true):
+			errors.append("cave old group park rejected")
+			_discard_staged()
+			return
+	if not Cave.commit_group(staged_group,epoch):
+		errors.append("cave commit rejected")
+		if not cave_group.is_empty(): Cave.park_group(cave_group,cave_group[0].epoch,false)
+		_discard_staged()
+		return
+	if is_instance_valid(cave_root): cave_root.queue_free()
+	cave_root=staged_root
+	cave_group=staged_group
+	cave_signature=job_signature
+	staged_root=null
+	staged_group=[]
+	staged_index=0
+	metrics.cave_commit_peak_us=maxi(int(metrics.cave_commit_peak_us),Time.get_ticks_usec()-start)
+
+func _discard_staged() -> void:
+	if is_instance_valid(staged_root):
+		for node: Cave in staged_group: node.cancel_publish(epoch+1)
+		staged_root.queue_free()
+	staged_root=null
+	staged_group=[]
+	staged_index=0
+
+func _clear_cave() -> void:
+	_discard_staged()
+	if is_instance_valid(cave_root):
+		if not cave_group.is_empty(): Cave.park_group(cave_group,cave_group[0].epoch,true)
+		cave_root.queue_free()
+	cave_root=null
+	cave_group=[]
+
+func page_ready(k: Vector2i,bounds: AABB,needs_collision: bool) -> bool:
+	if not visible_pages.has(k) or not records.has(k): return false
+	if headless: return records[k].get_ref()!=null # facts-only mode, no renderer/collider claim
+	if is_cave:
+		for node: Cave in cave_group:
+			if node.page==k: return node.is_ready(bounds,needs_collision)
+		return false
+	if not is_instance_valid(surface) or visual_radius>48.0: return false
+	# Exact gameplay queries use the same facts, no need to wait for smooth physics.
+	var global_bounds:=AABB(bounds.position+Vector3(k.x*64.0,0,k.y*64.0),bounds.size)
+	if legacy:
+		var p:=Vector2(bounds.position.x,bounds.position.z)
+		return surface.active.has(k) and Rect2(-Vector2.ONE*32.0,Vector2.ONE*64.0).encloses(Rect2(p,Vector2(bounds.size.x,bounds.size.z))) and Engine.get_physics_frames()>=surface.ready_after_frame
+	return surface.is_ready(global_bounds,false)
+
+func render_height(global_m: Vector3) -> float:
+	return surface.visual_height(global_m) if is_instance_valid(surface) else NAN
+
+func apply_patch(nav: Vector2i,delta: int) -> bool:
+	if is_cave: return false
+	if headless: return true
+	if not is_instance_valid(surface): return false
+	revision+=1
+	return surface.apply_patch(nav,delta,revision)
+
+func pick(query: PhysicsRayQueryParameters3D,terrain_handle: Node3D) -> Dictionary:
+	var state:=get_world_3d().direct_space_state
+	if is_cave or not is_instance_valid(surface): return state.intersect_ray(query)
+	if (query.collision_mask&1)==0: return state.intersect_ray(query)
+	var mask:=query.collision_mask
+	query.collision_mask=mask&~1
+	var object_hit:=state.intersect_ray(query) if query.collision_mask!=0 else {}
+	query.collision_mask=mask
+	var offset:=Vector3(origin.x*64.0,0,origin.y*64.0)
+	var a:=query.from+offset
+	var b:=query.to+offset
+	# Clip a camera ray to loaded domain? The DDA fails closed if absent facts.
+	var exact:=surface.gameplay_ray(a,b)
+	if exact.status=="hit":
+		var position: Vector3=exact.position-offset
+		if not object_hit.is_empty() and query.from.distance_squared_to(object_hit.position)<query.from.distance_squared_to(position): return object_hit
+		return {"position":position,"normal":exact.normal,"collider":terrain_handle}
+	if exact.status=="clear": return object_hit
+	# Object hit only if it precedes the first unknown interval.
+	if not object_hit.is_empty() and exact.has("t") and query.from.distance_to(object_hit.position)<query.from.distance_to(query.to)*float(exact.t): return object_hit
+	return {"unready":true,"collider":terrain_handle}
+
+func statistics() -> Dictionary:
+	var result:=metrics.duplicate()
+	result["epoch"]=epoch
+	result["registered"]=records.size()
+	result["visible"]=visible_pages.size()
+	result["errors"]=errors.duplicate()
+	result["surface"]=surface.statistics() if is_instance_valid(surface) else {}
+	result["cave_pages"]=cave_group.size()
+	result["cache"]=cache.stats()
+	result["headless"]=headless
+	return result
+
+func _exit_tree() -> void:
+	cache.advance_epoch(true)
+	if worker!=null:
+		worker.wait_to_finish()
+		worker=null

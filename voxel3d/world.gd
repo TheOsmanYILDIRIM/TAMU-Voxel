@@ -1,5 +1,8 @@
 extends Node3D
-const Generator = preload("res://voxel3d/terrain.gd")
+const Generator = preload("res://voxel3d/a2_terrain_sampler.gd")
+const TerrainRuntime = preload("res://voxel3d/tamu3d_runtime.gd")
+const TerrainPage = preload("res://voxel3d/tamu3d_page.gd")
+static var generation_cache=Generator.SnapshotCache.new()
 const NavSearch = preload("res://voxel3d/nav_search.gd")
 const Rules = preload("res://voxel3d/world_rules.gd")
 const S = preload("res://voxel3d/scale.gd")
@@ -10,10 +13,11 @@ const VoxelRocks = preload("res://voxel3d/voxel_rocks.gd")
 const Vegetation = preload("res://voxel3d/vegetation.gd")
 const LIMIT := S.NAV_HALF
 var generator: Generator
-var terrain: VoxelTerrain
-var tool: VoxelTool
-var viewer: VoxelViewer
-var collision_viewer: VoxelViewer
+var terrain: TerrainPage
+var terrain_runtime: TerrainRuntime
+var viewer: Node3D
+var collision_viewer: Node3D
+var owns_terrain_runtime:=false
 var nav_snapshot: Dictionary = {}
 var nav_index: Dictionary = {}
 var nav_index_job: NavSearch
@@ -125,7 +129,7 @@ var decor_root: Node3D
 var vegetation: Vegetation
 var decoration_count: int = 0
 
-func setup(seed_number: int, is_cave: bool, delta: Dictionary, legacy: bool = false, page: Vector2i=Vector2i.ZERO, prepared: Dictionary={}, preview_only: bool=false) -> void:
+func setup(seed_number: int, is_cave: bool, delta: Dictionary, legacy: bool = false, page: Vector2i=Vector2i.ZERO, prepared: Dictionary={}, preview_only: bool=false, shared_runtime: TerrainRuntime=null) -> void:
 	seed_value = seed_number
 	sector=page
 	pick_enabled=not preview_only
@@ -138,7 +142,9 @@ func setup(seed_number: int, is_cave: bool, delta: Dictionary, legacy: bool = fa
 	if prepared.has("generator"): generator=prepared["generator"]
 	else:
 		generator = Generator.new()
-		generator.configure(seed_number, cave, heights, legacy,page)
+		if not generator.configure_cached(seed_number,cave,heights,legacy,page,generation_cache,generation_cache.epoch()):
+			push_error("TAMU3D initial facts cancelled")
+			return
 	# Build the same immutable facts for the initial local page as for workers.
 	if not cave and not generator.legacy and heights.is_empty() and ecology_flat_facts.is_empty():
 		var facts:=prepare_ecology_facts(generator)
@@ -163,62 +169,59 @@ func setup(seed_number: int, is_cave: bool, delta: Dictionary, legacy: bool = fa
 	grass_material.set_shader_parameter("terrain_v4",not legacy)
 	grass_material.set_shader_parameter("diagnostic_simple",false)
 	apply_terrain_noise_trial()
-	var palette := VoxelColorPalette.new()
-	palette.set_color(0,Color(0,0,0,0))
-	var colors: Array[Color] = Rules.COLORS.duplicate()
-	if legacy: colors[3]=Color("#887957")
-	for i: int in range(colors.size()):
-		palette.set_color(i+1,colors[i])
-	var mesher := VoxelMesherCubes.new()
-	mesher.palette = palette
-	mesher.color_mode = VoxelMesherCubes.COLOR_SHADER_PALETTE
-	mesher.greedy_meshing_enabled = true
-	mesher.opaque_material = grass_material
-	terrain = VoxelTerrain.new()
-	terrain.scale = Vector3.ONE * S.VOXEL_M
-	terrain.bounds = AABB(Vector3(-S.VOXEL_HALF,0,-S.VOXEL_HALF), Vector3(S.VOXEL_HALF*2,32 if legacy else (64 if cave else Rules.MAX_Y),S.VOXEL_HALF*2))
-	terrain.mesh_block_size = S.MESH_SIZE
-	terrain.max_view_distance = 208
-	terrain.generator = generator
-	terrain.mesher = mesher
-	terrain.stream = VoxelStreamMemory.new()
-	terrain.generate_collisions = true
-	terrain.collision_layer = 1
+	terrain_runtime=shared_runtime
+	if terrain_runtime==null:
+		terrain_runtime=TerrainRuntime.new()
+		owns_terrain_runtime=true
+		add_child(terrain_runtime)
+		terrain_runtime.configure(seed_value,cave,generator.legacy,sector)
+	terrain=TerrainPage.new()
+	terrain.runtime=terrain_runtime
+	terrain.page=sector
 	add_child(terrain)
-	tool = terrain.get_voxel_tool()
-	tool.channel = Generator.CHANNEL
+	terrain_runtime.register_page(self)
 	if not preview_only: enable_viewer()
 	objects_root = Node3D.new()
 	add_child(objects_root)
-	if not cave or not legacy:
-		water = MeshInstance3D.new()
-		var mat := ShaderMaterial.new()
-		mat.shader = preload("res://voxel3d/water.gdshader")
-		water.material_override=mat
-		water.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(water)
-		if prepared.has("water"): apply_water_data(prepared["water"])
-		else: rebuild_water()
+	# Water is owned exclusively by the surface/cave backend.
+	if prepared.has("water"):
+		wet_columns=int(prepared.water.wet)
+		water_quads=int(prepared.water.quads)
+	elif not cave or not legacy:
+		var water_facts:=water_data(generator,heights)
+		wet_columns=int(water_facts.wet)
+		water_quads=int(water_facts.quads)
 
 func enable_viewer() -> void:
 	if is_instance_valid(viewer): return
-	viewer = VoxelViewer.new()
-	viewer.view_distance = S.VIEW_M
+	viewer=Node3D.new()
 	add_child(viewer)
-	viewer.position = Vector3(0,2,0)
-	if not generator.legacy:
-		# Visual distance may grow with aspect ratio; collision distance must not.
-		viewer.requires_collisions=false
-		collision_viewer=VoxelViewer.new()
-		collision_viewer.requires_visuals=false
-		collision_viewer.requires_collisions=true
-		collision_viewer.view_distance=ceili(MobConfig.SIM_FAR)
-		viewer.add_child(collision_viewer)
+	viewer.position=Vector3(0,2,0)
 
 func disable_viewer() -> void:
 	if is_instance_valid(viewer): viewer.free()
 	viewer=null
 	collision_viewer=null
+
+func set_terrain_anchor(at: Vector3) -> void:
+	if is_instance_valid(viewer): viewer.position=at
+	if owns_terrain_runtime: terrain_runtime.set_frame(sector,at,38.0,40.0,null,true)
+
+func terrain_ready(bounds_m: AABB,needs_collision: bool=true) -> bool:
+	return is_instance_valid(terrain_runtime) and terrain_runtime.page_ready(sector,bounds_m,needs_collision)
+
+func terrain_visibility(enabled: bool) -> void:
+	if is_instance_valid(terrain_runtime): terrain_runtime.set_page_visible(sector,enabled)
+
+func render_support_y(p: Vector3) -> float:
+	if is_instance_valid(terrain_runtime) and not cave:
+		var h:=terrain_runtime.render_height(p+Vector3(sector.x*64.0,0,sector.y*64.0))
+		if is_finite(h): return h
+	return surface_y_at(p)
+
+func _process(_dt: float) -> void:
+	if owns_terrain_runtime and is_instance_valid(viewer):
+		terrain_runtime.set_frame(sector,viewer.position,38.0,40.0,get_viewport().get_camera_3d(),true)
 
 func set_pick_enabled(enabled: bool) -> void:
 	pick_enabled=enabled
@@ -228,7 +231,7 @@ func set_pick_enabled(enabled: bool) -> void:
 # Worker prepares immutable generator arrays and water mesh inputs, no Nodes.
 static func prepare_sector(seed_number: int,is_cave: bool,delta: Dictionary,page: Vector2i) -> Dictionary:
 	var gen := Generator.new()
-	gen.configure_uncached(seed_number,is_cave,delta,page)
+	if not gen.configure_cached(seed_number,is_cave,delta,false,page,generation_cache,generation_cache.epoch()): return {}
 	var result: Dictionary={"generator":gen,"water":water_data(gen,delta)}
 	if not is_cave and delta.is_empty():
 		result["ecology_facts"]=prepare_ecology_facts(gen)
@@ -465,6 +468,9 @@ func surface_y_at(p: Vector3) -> float:
 
 # Continuous render support, independent of the authoritative stepped collider.
 func visual_surface_y(p: Vector3) -> float:
+	if is_instance_valid(terrain_runtime) and not cave:
+		var h:=terrain_runtime.render_height(p+Vector3(sector.x*64.0,0,sector.y*64.0))
+		if is_finite(h): return h
 	var sample := Vector2(p.x,p.z)/S.VOXEL_M-Vector2(0.5,0.5)
 	var v := Vector2i(floori(sample.x),floori(sample.y))
 	var f := sample-Vector2(v)
@@ -653,6 +659,7 @@ func take_path(channel: String, token: int) -> Dictionary:
 	return record if record.token==token and record.revision==nav_revision else {}
 
 func _exit_tree() -> void:
+	if is_instance_valid(terrain_runtime): terrain_runtime.unregister_page(self)
 	if nav_index_job!=null:
 		nav_index_job.cancel()
 		nav_index_job.thread.wait_to_finish()
@@ -698,7 +705,7 @@ func edit(p: Vector2i,amount: int) -> bool:
 			low=mini(low,mini(h,h+amount)-1)
 			high=maxi(high,maxi(h,h+amount))
 	var area := AABB(Vector3(start.x,maxi(0,low),start.y),Vector3(S.NAV_VOXELS,high-maxi(0,low),S.NAV_VOXELS))
-	if not tool.is_area_editable(area):
+	if not terrain_ready(AABB(area.position*S.VOXEL_M,area.size*S.VOXEL_M),true):
 		return false
 	for z: int in range(start.y,start.y+S.NAV_VOXELS):
 		for x: int in range(start.x,start.x+S.NAV_VOXELS):
@@ -706,13 +713,8 @@ func edit(p: Vector2i,amount: int) -> bool:
 			var base := generator.base_height(v)
 			if base+after<1 or base+after>generator.height_limit():
 				return false
-	for z: int in range(start.y,start.y+S.NAV_VOXELS):
-		for x: int in range(start.x,start.x+S.NAV_VOXELS):
-			var v := Vector2i(x,z)
-			var old_h := voxel_height(v)
-			var new_h := old_h+amount
-			for y: int in range(maxi(0,mini(old_h,new_h)-1),maxi(old_h,new_h)):
-				tool.set_voxel(Vector3i(x,y,z),generator.type_at(v,y,new_h))
+	# Backend updates derived geometry first; gameplay facts are committed once.
+	if not terrain_runtime.apply_patch(S.global_nav(sector,p),amount): return false
 	if after==0:
 		heights.erase(S.key(p))
 	else:
@@ -725,7 +727,10 @@ func edit(p: Vector2i,amount: int) -> bool:
 			var h := voxel_height(Vector2i(x,z))
 			if generator.fluid_at(Vector2i(x,z),h)!=Rules.NO_FLUID or generator.fluid_at(Vector2i(x,z),h-amount)!=Rules.NO_FLUID:
 				water_changed=true
-	if water_changed: rebuild_water()
+	if water_changed:
+		var current:=water_data(generator,heights)
+		wet_columns=int(current.wet)
+		water_quads=int(current.quads)
 	rebuild_decor(p)
 	rebuild_navigation()
 	return true

@@ -33,6 +33,8 @@ var quests := Quests.new()
 var clock := DayNightClock.new()
 var needs := SurvivalStats.new()
 var world: World
+const TerrainRuntime=preload("res://voxel3d/tamu3d_runtime.gd")
+var terrain_runtime:=TerrainRuntime.new()
 var wildlife: WoodlandDeerPopulation
 var armored_wildlife: KabukSirtiPopulation
 var prey_groups: Array[Node] = []
@@ -244,6 +246,7 @@ func _ready() -> void:
 	add_child(sun)
 	add_child(player)
 	add_child(camera)
+	add_child(terrain_runtime)
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.size = 20.0
 	camera.current = true
@@ -390,6 +393,7 @@ func switch_region(next: String, spawn: Vector2i,preserve_population: bool=true,
 		world.free()
 	region = next
 	active_sector=Vector2i.ZERO if legacy_generation else page
+	terrain_runtime.configure(SEED+(71 if next=="cave" else 0),next=="cave",legacy_generation,active_sector)
 	dormant_mobs=state().get("mob_state",{}).get("actors",{}).duplicate(true) if not legacy_generation else {}
 	# Old V4 automatic test enemies are retired on entry; test actors are session-local.
 	if not legacy_generation: dormant_mobs.erase(MobConfig.initial_id("core:legacy_enemy",0,region))
@@ -402,7 +406,7 @@ func switch_region(next: String, spawn: Vector2i,preserve_population: bool=true,
 	else:
 		world = World.new()
 		add_child(world)
-		world.setup(SEED + (71 if next == "cave" else 0), next == "cave", state()["edits"], legacy_generation,active_sector)
+		world.setup(SEED + (71 if next == "cave" else 0), next == "cave", state()["edits"], legacy_generation,active_sector,{},false,terrain_runtime)
 	select_marker = make_marker(Color(1.0,0.8,0.18,0.7))
 	select_marker.hide()
 	if not same_layer:
@@ -949,11 +953,11 @@ func camera_follow() -> void:
 	visual_height = player.position.y
 	player_visual.position = Vector3.ZERO
 	if is_instance_valid(player_character):
-		player_character.reset_motion(player.position,Callable(world,"surface_y_at"))
+		player_character.reset_motion(player.position,Callable(world,"render_support_y"))
 	camera_focus = player.position
 	camera.position = camera_focus + region_camera_offset()
 	camera.look_at(camera_focus + Vector3(0,0.5,0), Vector3.UP)
-	world.viewer.position = Vector3(player.position.x,2.0 if legacy_generation else player.position.y,player.position.z)
+	world.set_terrain_anchor(Vector3(player.position.x,2.0 if legacy_generation else player.position.y,player.position.z))
 	if is_instance_valid(enemy) and is_instance_valid(enemy_visual):
 		enemy_previous = enemy.position
 		enemy_visual_height = enemy.position.y
@@ -1009,7 +1013,7 @@ func _render_motion_impl(delta: float, fraction: float) -> void:
 		ambient.update(delta,busy or (moving and not afloat),afloat,moving,ambient_threat,ambient_threat_yaw,player_character.heading)
 		if not busy and not moving and not is_finite(look_yaw) and is_finite(ambient.body_yaw):
 			look_yaw=ambient.body_yaw
-		player_character.advance(pose,delta,Callable(world,"surface_y_at"),look_yaw)
+		player_character.advance(pose,delta,Callable(world,"render_support_y"),look_yaw)
 		update_player_action_visual(pose,delta)
 		update_ambient_visual(pose,delta,busy,afloat,moving,water)
 	elif is_instance_valid(player_character) and death and not paused_game:
@@ -1084,7 +1088,7 @@ func perceive_enemy(delta: float,old_position: Vector3,old_mode: String) -> void
 		var eye := player.position+Vector3.UP*1.4
 		var target := enemy.position+Vector3.UP*0.6
 		var query := PhysicsRayQueryParameters3D.create(eye,target)
-		var hit: Dictionary=get_world_3d().direct_space_state.intersect_ray(query)
+		var hit: Dictionary=terrain_pick(query)
 		if hit.is_empty() or hit.get("collider")==enemy:
 			ambient_threat=enemy_mode in ["chase","windup","recover"]
 			if ambient_threat: ambient_threat_yaw=yaw
@@ -1103,12 +1107,12 @@ func update_ambient_visual(pose: Vector3,delta: float,busy: bool,afloat: bool,mo
 		player_character.action_player.apply_water(ambient_water_clip,ambient_water_time,smoothstep(0.0,1.0,ambient_water_weight),ambient_water_surface-pose.y)
 		# A transition may reach a bank or a shallow bottom; lift only the
 		# presentation mesh enough to avoid penetrating the actual terrain.
-		if ambient_water_weight<1.0: player_character.settle_death_on_terrain(Callable(world,"surface_y_at"),false)
+		if ambient_water_weight<1.0: player_character.settle_death_on_terrain(Callable(world,"render_support_y"),false)
 		return
 	if moving or player_character.filtered_velocity.length()>0.08 or not player_character.is_planted(0) or not player_character.is_planted(1): return
 	if ambient.clip in ["swim","tread"]: return
 	var weight := smoothstep(0.0,0.18,ambient.time)
-	player_character.action_player.apply_stationary(ambient.clip,ambient.sample_time(),weight,world.surface_y_at(pose)-pose.y)
+	player_character.action_player.apply_stationary(ambient.clip,ambient.sample_time(),weight,world.render_support_y(pose)-pose.y)
 
 func update_player_death_visual(delta: float) -> void:
 	if death_visual_done: return
@@ -1127,7 +1131,7 @@ func update_player_death_visual(delta: float) -> void:
 		player_character.rig.set_bone_pose_position(0,death_start_p.lerp(state["pelvis"],blend))
 		for i: int in range(15):
 			player_character.rig.set_bone_pose_rotation(i,death_start_q[i].slerp(state["q"][i],blend))
-	player_character.settle_death_on_terrain(Callable(world,"surface_y_at"),death_visual_time>=length)
+	player_character.settle_death_on_terrain(Callable(world,"render_support_y"),death_visual_time>=length)
 	death_visual_done=death_visual_time>=length
 
 func update_player_action_visual(pose: Vector3, delta: float) -> void:
@@ -1135,7 +1139,7 @@ func update_player_action_visual(pose: Vector3, delta: float) -> void:
 		hurt_visual_time+=minf(delta,0.1)
 		if hurt_visual_time<CharacterVisual.ActionPlayer.duration("hit"):
 			var stationary := player_character.filtered_velocity.length()<=0.08 and player_character.is_planted(0) and player_character.is_planted(1)
-			player_character.action_player.apply_hit(hurt_visual_time,stationary,float(world.surface_y_at(pose))-pose.y)
+			player_character.action_player.apply_hit(hurt_visual_time,stationary,float(world.render_support_y(pose))-pose.y)
 			return
 		hurt_visual_time=-1.0
 	var clip := ""
@@ -1162,10 +1166,14 @@ func update_player_action_visual(pose: Vector3, delta: float) -> void:
 	# Existing game timers, inventory and damage remain authoritative.
 	var length := CharacterVisual.ActionPlayer.duration(clip)
 	var weight := smoothstep(0.0,0.09,progress)*(1.0-smoothstep(0.91,1.0,progress))
-	if not player_character.action_player.apply_stationary(clip,progress*length,weight,float(world.surface_y_at(pose))-pose.y):
+	if not player_character.action_player.apply_stationary(clip,progress*length,weight,float(world.render_support_y(pose))-pose.y):
 		player_character.action_player.clear_props()
 
 func _process(delta: float) -> void:
+	if ready_world:
+		var size:=get_viewport().get_visible_rect().size
+		var radius:=ceilf(clampf(camera.size*maxf(1.0,size.x/maxf(size.y,1.0))*0.75+20.0,float(S.VIEW_M),visual_stream_radius()))
+		terrain_runtime.set_frame(active_sector,player.position,radius,MobConfig.SIM_FAR,camera,stream_worker==null)
 	if ready_world:
 		render_motion(delta,Engine.get_physics_interpolation_fraction())
 	update_performance()
@@ -1900,6 +1908,9 @@ func award_xp(amount: int) -> void:
 	xp += amount
 	stat_points += floori(float(xp) / 25.0) - int(old)
 
+func terrain_pick(query: PhysicsRayQueryParameters3D) -> Dictionary:
+	return terrain_runtime.pick(query,world.terrain)
+
 func _unhandled_input(event: InputEvent) -> void:
 	if not ready_world or paused_game or death or seam_direction!=Vector2i.ZERO:
 		return
@@ -1911,8 +1922,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	var start := camera.project_ray_origin(screen)
 	var end := start + camera.project_ray_normal(screen)*150.0
 	var query := PhysicsRayQueryParameters3D.create(start,end,3 if placement.is_empty() else 1)
-	var result := get_world_3d().direct_space_state.intersect_ray(query)
-	if result.is_empty():
+	var result := terrain_pick(query)
+	if result.is_empty() or bool(result.get("unready",false)):
 		return
 	if result.collider.has_meta("id") and placement.is_empty():
 		select_object(String(result.collider.get_meta("id")))
@@ -2134,7 +2145,7 @@ func advance_player(delta: float, input: Vector2i) -> void:
 			break
 	var stream_position := Vector3(player.position.x,2.0 if legacy_generation else player.position.y,player.position.z)
 	if world.viewer.position.distance_squared_to(stream_position)>=0.16:
-		world.viewer.position = stream_position
+		world.set_terrain_anchor(stream_position)
 	if world.player_cell != old_cell:
 		world.update_roofs(world.player_cell)
 
@@ -2230,6 +2241,7 @@ func evict_oldest_warm_page() -> bool:
 func park_stream_page(page: Vector2i,target: World) -> void:
 	var began := Time.get_ticks_usec()
 	target.hide()
+	target.terrain_visibility(false)
 	target.neighbors.clear()
 	target.neighbor=null
 	stream_warm_pages[page]=target
@@ -2245,8 +2257,8 @@ func reuse_stream_page(page: Vector2i) -> bool:
 	if not is_instance_valid(target): return false
 	var rel := page-active_sector
 	target.position=Vector3(rel.x,0,rel.y)*S.SECTOR_METRES
-	target.terrain.max_view_distance=world.terrain.max_view_distance
 	target.show()
+	target.terrain_visibility(true)
 	stream_pages[page]=target
 	stream_cache_hits+=1
 	stream_peak_pages=maxi(stream_peak_pages,stream_pages.size())
@@ -2286,7 +2298,7 @@ func request_sector_preview(d: Vector2i) -> void:
 	if reuse_stream_page(destination):
 		select_stream_preview(destination)
 		return
-	if stream_worker!=null or is_instance_valid(preview_build_page) or stream_pages.size()>=MAX_STREAM_PREVIEWS: return
+	if stream_worker!=null or terrain_runtime.worker_busy() or is_instance_valid(preview_build_page) or stream_pages.size()>=MAX_STREAM_PREVIEWS: return
 	stream_cache_misses+=1
 	stream_event("cold_request",destination)
 	var record := page_state(region,destination)
@@ -2313,25 +2325,20 @@ func pump_sector_stream() -> void:
 	var size := get_viewport().get_visible_rect().size
 	# Keep a static preload margin, but draw only the useful screen footprint.
 	var native_radius := ceili(clampf(camera.size*maxf(1.0,size.x/maxf(1.0,size.y))*0.75+20.0,float(S.VIEW_M),window_visual_radius))
-	if world.viewer.view_distance!=native_radius: world.viewer.view_distance=native_radius
-	var terrain_limit := ceili(float(maxi(native_radius,ceili(MobConfig.SIM_FAR)))/S.VOXEL_M)+16
-	if world.terrain.max_view_distance!=terrain_limit: world.terrain.max_view_distance=terrain_limit
-	for target: World in stream_pages.values():
-		if target.terrain.max_view_distance!=terrain_limit: target.terrain.max_view_distance=terrain_limit
+	terrain_runtime.set_frame(active_sector,player.position,float(native_radius),MobConfig.SIM_FAR,camera,stream_worker==null)
 	if stream_worker!=null and not stream_worker.is_alive():
 		var prepared: Variant=stream_worker.wait_to_finish()
 		stream_worker=null
-		if stream_worker_epoch==stream_epoch and prepared is Dictionary and wanted.has(stream_worker_sector) and stream_pages.size()<MAX_STREAM_PREVIEWS:
+		if stream_worker_epoch==stream_epoch and prepared is Dictionary and not prepared.is_empty() and wanted.has(stream_worker_sector) and stream_pages.size()<MAX_STREAM_PREVIEWS:
 			var d := stream_worker_sector-active_sector
 			if d!=Vector2i.ZERO:
 				var publish_start := Time.get_ticks_usec()
 				var target := World.new()
 				target.position=Vector3(d.x,0,d.y)*S.SECTOR_METRES
 				add_child(target)
-				target.setup(SEED+(71 if region=="cave" else 0),region=="cave",page_state(region,stream_worker_sector)["edits"],false,stream_worker_sector,prepared,true)
+				target.setup(SEED+(71 if region=="cave" else 0),region=="cave",page_state(region,stream_worker_sector)["edits"],false,stream_worker_sector,prepared,true,terrain_runtime)
 				stream_pages[stream_worker_sector]=target
-				target.terrain.max_view_distance=world.terrain.max_view_distance
-				preview_build_page=target
+							preview_build_page=target
 				preview_build_record=page_state(region,stream_worker_sector).duplicate(true)
 				preview_build_rng.seed=target.sector_seed
 				preview_build_stage=0; preview_build_cursor=0
@@ -2666,6 +2673,7 @@ func try_cross_sector(d: Vector2i) -> bool:
 	# completes the destination before the real-time seam walk begins.
 	if region=="surface" and adjacent.ecology.is_empty():
 		return false
+	if not terrain_runtime.page_ready(adjacent.sector,AABB(Vector3(S.nav_center(world.player_cell+d-d*S.SECTOR_WIDTH).x-0.2,0,S.nav_center(world.player_cell+d-d*S.SECTOR_WIDTH).y-0.2),Vector3(0.4,1,0.4)),true): return false
 	select_stream_preview(active_sector+d)
 	if not legal_sector_edge(d):
 		queued_cross=Vector2i.ZERO; cross_target=Vector2i(999,999)
@@ -2689,7 +2697,7 @@ func advance_seam(delta: float) -> void:
 	var speed := player_travel_speed(sector_preview.dry(destination),world.swim_profile(player.position).y)
 	var travel := minf(distance,delta*speed)
 	player.position=world.move_on_surface(player.position,target,travel)
-	world.viewer.position=player.position
+	world.set_terrain_anchor(player.position)
 	if distance-travel>0.000001: return
 	player.position=target
 	var after := seam_after
