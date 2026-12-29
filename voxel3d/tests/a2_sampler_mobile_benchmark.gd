@@ -17,12 +17,27 @@ func check(ok: bool, label: String) -> void:
 		if failures<=30: push_error("A2 MOBILE FAIL: "+label)
 
 # Linux runner CPU ticks, not a device result. Portable fallback -1.
+func proc_text(name: String) -> String:
+	var output: Array = []
+	if OS.execute("cat",["/proc/%d/%s"%[OS.get_process_id(),name]],output,true)!=0 or output.is_empty():
+		return ""
+	return str(output[0])
+
 func cpu_ticks() -> int:
-	if not FileAccess.file_exists("/proc/self/stat"): return -1
-	var f := FileAccess.get_file_as_string("/proc/self/stat")
+	var f := proc_text("stat")
+	if f.is_empty() or f.rfind(")")<0: return -1
 	var fields := f.substr(f.rfind(")")+2).split(" ",false)
-	if fields.size()<15: return -1
+	if fields.size()<15 or not fields[11].is_valid_int() or not fields[12].is_valid_int(): return -1
 	return int(fields[11])+int(fields[12])
+
+func proc_memory() -> Dictionary:
+	var values := {"rss_kib":-1,"hwm_kib":-1}
+	for line: String in proc_text("status").split("\n"):
+		if line.begins_with("VmRSS:") or line.begins_with("VmHWM:"):
+			var fields := line.replace("\t"," ").split(" ",false)
+			if fields.size()>=2:
+				values["rss_kib" if line.begins_with("VmRSS:") else "hwm_kib"]=int(fields[1])
+	return values
 
 func mem_bytes() -> int:
 	return int(Performance.get_monitor(Performance.MEMORY_STATIC))
@@ -66,7 +81,14 @@ func metrics(name: String, started: int, cpu: int, memory: int, pages: Array, ca
 			reused+=p.lattice_reused
 			hits+=int(p.cache_hit)
 	var stats: Dictionary = cache.stats() if cache!=null else {"pages":0,"payload_bytes":0}
-	print("TAMU_A2_MOBILE_METRIC ",JSON.stringify({"name":name,"wall_us":Time.get_ticks_usec()-started,"cpu_ticks":cpu_ticks()-cpu,"static_delta_bytes":mem_bytes()-memory,"active_payload_bytes":bytes,"cache_payload_bytes":stats["payload_bytes"],"cache_pages":stats["pages"],"hits":hits,"reused_lattice_samples":reused}))
+	var wall := Time.get_ticks_usec()-started
+	var current_cpu := cpu_ticks()
+	var process := proc_memory()
+	var used_ticks := current_cpu-cpu if current_cpu>=0 and cpu>=0 else -1
+	if name.contains("cold") or name.begins_with("baseline_revisit"):
+		check(used_ticks>0,"nonzero CPU measurement "+name)
+	check(int(process["rss_kib"])>0 and int(process["hwm_kib"])>0,"process memory measurement "+name)
+	print("TAMU_A2_MOBILE_METRIC ",JSON.stringify({"name":name,"wall_us":wall,"cpu_ticks":used_ticks,"process_rss_kib":process["rss_kib"],"process_hwm_kib":process["hwm_kib"],"static_delta_bytes":mem_bytes()-memory,"active_payload_bytes":bytes,"cache_payload_bytes":stats["payload_bytes"],"cache_pages":stats["pages"],"hits":hits,"reused_lattice_samples":reused}))
 
 func run() -> void:
 	var sectors: Array[Vector2i] = []
@@ -81,12 +103,12 @@ func run() -> void:
 	first.configure(SEED,false,{},false,sectors[0])
 	metrics("baseline_cold_1",started,cpu,memory,[first])
 	reference_pages.append(first)
-	started=Time.get_ticks_usec()
-	cpu=cpu_ticks()
-	memory=mem_bytes()
 	# Include first page again for independent full 9-page timing.
 	reference_pages.clear()
 	first=null
+	started=Time.get_ticks_usec()
+	cpu=cpu_ticks()
+	memory=mem_bytes()
 	for sector: Vector2i in sectors:
 		var p := Baseline.new()
 		p.configure(SEED,false,{},false,sector)
