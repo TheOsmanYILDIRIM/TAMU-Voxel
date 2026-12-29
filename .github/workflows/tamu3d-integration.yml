@@ -311,7 +311,7 @@ jobs:
           if-no-files-found: error
 
   android-package:
-    needs: [candidate, baseline, c03-impostor]
+    needs: [candidate, baseline, c03-impostor, a2-parity, a3-parity]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -498,3 +498,173 @@ jobs:
             ${{ runner.temp }}/tamu-apk/tamu-apk-files.txt
           if-no-files-found: error
           retention-days: 14
+
+  a2-parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 1392b91ae8295f17d9e11a5be738c552b9de9422
+          path: a2-pin
+          persist-credentials: false
+      - name: Verify integration source equals pinned specialist source
+        run: |
+          set -euo pipefail
+          cmp voxel3d/a2_terrain_sampler.gd a2-pin/voxel3d/a2_terrain_sampler.gd
+      - name: Install exact verified Godot engine
+        run: |
+          set -euo pipefail
+          archive=Godot_v4.7.2-stable_linux.x86_64.zip
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          echo "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  $RUNNER_TEMP/$archive" | sha512sum -c
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot-bin"
+          mv "$RUNNER_TEMP/godot-bin/Godot_v4.7.2-stable_linux.x86_64" "$RUNNER_TEMP/godot-bin/godot"
+          chmod +x "$RUNNER_TEMP/godot-bin/godot"
+          echo "$RUNNER_TEMP/godot-bin" >> "$GITHUB_PATH"
+      - name: Verify standalone sampler without native voxel plugin
+        run: |
+          set -euo pipefail
+          mini="$RUNNER_TEMP/a2"
+          mkdir -p "$mini/voxel3d/tests"
+          cp voxel3d/{a2_terrain_sampler,scale,world_rules}.gd "$mini/voxel3d/"
+          printf 'config_version=5\n[application]\nconfig/name="A2 parity"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n' > "$mini/project.godot"
+          cat > "$mini/smoke.gd" <<'GDSCRIPT'
+          extends SceneTree
+          const Sampler = preload("res://voxel3d/a2_terrain_sampler.gd")
+          func _initialize() -> void:
+              var s := Sampler.new()
+              s.configure(20261205,false)
+              if s.base_levels.size()!=102400 or s.height_at(Vector2i.ZERO)!=66:
+                  push_error("A2 standalone smoke failed")
+                  quit(1)
+                  return
+              print("TAMU_A2_STANDALONE_OK")
+              quit()
+          GDSCRIPT
+          timeout 180 godot --headless --path "$mini" -s res://smoke.gd 2>&1 | tee "$RUNNER_TEMP/a2-standalone.log"
+          grep -q 'TAMU_A2_STANDALONE_OK' "$RUNNER_TEMP/a2-standalone.log"
+          ! grep -Eq 'SCRIPT ERROR|Parse Error' "$RUNNER_TEMP/a2-standalone.log"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 8643200c699753194a7ee0b1765b676eec25a840
+          path: a2-original
+          persist-credentials: false
+      - name: Same-engine mobile sampler comparison (pinned immutable baseline)
+        run: |
+          set -euo pipefail
+          mini="$RUNNER_TEMP/a2"
+          git -C a2-original show HEAD:voxel3d/a2_terrain_sampler.gd > "$mini/voxel3d/a2_terrain_sampler_pinned.gd"
+          test "$(git hash-object "$mini/voxel3d/a2_terrain_sampler_pinned.gd")" = '8db04d30b270fbc78afaaafffd0bea9a45359889'
+          cp a2-pin/voxel3d/tests/a2_sampler_mobile_benchmark.gd "$mini/voxel3d/tests/"
+          timeout 600 godot --headless --path "$mini" -s res://voxel3d/tests/a2_sampler_mobile_benchmark.gd 2>&1 | tee "$RUNNER_TEMP/a2-mobile.log"
+          grep -q 'TAMU_A2_MOBILE_PARITY' "$RUNNER_TEMP/a2-mobile.log"
+          ! grep -Eq 'SCRIPT ERROR|Parse Error' "$RUNNER_TEMP/a2-mobile.log"
+      - name: Install verified native plugin only for reference oracle
+        run: |
+          set -euo pipefail
+          (cd a2-pin && bash voxel3d/install_voxel.sh)
+          mini="$RUNNER_TEMP/a2"
+          mkdir -p "$mini/addons" "$mini/.godot"
+          cp -a a2-pin/addons/zylann.voxel "$mini/addons/"
+          printf 'res://addons/zylann.voxel/voxel.gdextension\n' > "$mini/.godot/extension_list.cfg"
+          cp a2-pin/voxel3d/terrain.gd "$mini/voxel3d/"
+          cp a2-pin/voxel3d/tests/a2_terrain_sampler_parity.gd "$mini/voxel3d/tests/"
+          test -f "$mini/addons/zylann.voxel/voxel.gdextension"
+          # No assets in this numerical oracle. Load the verified extension directly
+          # instead of importing unrelated addons/editor assets. Reference preload
+          # and the parity script will fail if native classes cannot be loaded.
+      - name: Execute original generator vs independent sampler parity
+        run: |
+          set -euo pipefail
+          timeout 600 godot --headless --path "$RUNNER_TEMP/a2" -s res://voxel3d/tests/a2_terrain_sampler_parity.gd 2>&1 | tee "$RUNNER_TEMP/a2-parity.log"
+          grep -q 'TAMU_A2_SAMPLER_PARITY' "$RUNNER_TEMP/a2-parity.log"
+          grep -Eq '"checked":16180015([,}])' "$RUNNER_TEMP/a2-parity.log"
+          grep -Eq '"failures":0([,}])' "$RUNNER_TEMP/a2-parity.log"
+          ! grep -Eq 'SCRIPT ERROR|Parse Error' "$RUNNER_TEMP/a2-parity.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TAMU-A2-integration-parity
+          path: ${{ runner.temp }}/a2-*.log
+          if-no-files-found: error
+
+  a3-parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 0580f4dbca8ab1bffee6757ecabb0bf91062d890
+          path: a3-pin
+          persist-credentials: false
+      - name: Verify integration source equals pinned specialist source
+        run: |
+          set -euo pipefail
+          cmp voxel3d/tamu3d_cave_backend.gd a3-pin/voxel3d/tamu3d_cave_backend.gd
+          cmp voxel3d/tamu3d_cave.gdshader a3-pin/voxel3d/tamu3d_cave.gdshader
+      - name: Install verified Godot and stage isolated project
+        run: |
+          set -euo pipefail
+          archive=Godot_v4.7.2-stable_linux.x86_64.zip
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          echo "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  $RUNNER_TEMP/$archive" | sha512sum -c
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot-bin"
+          mv "$RUNNER_TEMP/godot-bin/Godot_v4.7.2-stable_linux.x86_64" "$RUNNER_TEMP/godot-bin/godot"
+          chmod +x "$RUNNER_TEMP/godot-bin/godot"
+          echo "$RUNNER_TEMP/godot-bin" >> "$GITHUB_PATH"
+          mini="$RUNNER_TEMP/a3"
+          mkdir -p "$mini/voxel3d/tests" "$RUNNER_TEMP/a3-results"
+          cp voxel3d/a2_terrain_sampler.gd "$mini/voxel3d/"
+          cp voxel3d/{scale,world_rules,tamu3d_cave_backend}.gd "$mini/voxel3d/"
+          cp voxel3d/{tamu3d_cave,water}.gdshader "$mini/voxel3d/"
+          cp voxel3d/{grass_detail,rock_detail,soil_detail,sand_detail,mud_detail,gravel_detail,moss_detail,ore_mask,snow_detail,ice_detail}.png "$mini/voxel3d/"
+          cp a3-pin/voxel3d/tests/{tamu3d_cave_fixture,tamu3d_cave_bench}.gd "$mini/voxel3d/tests/"
+          printf 'config_version=5\n[application]\nconfig/name="A3 cave"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n[physics]\n3d/physics_engine="Jolt Physics"\n' > "$mini/project.godot"
+      - name: Import and run without any native voxel extension
+        run: |
+          set -euo pipefail
+          mini="$RUNNER_TEMP/a3"
+          timeout 120 godot --headless --editor --path "$mini" --import 2>&1 | tee "$RUNNER_TEMP/a3-results/import.log"
+          ! grep -Eq 'SCRIPT ERROR|Parse Error|SHADER ERROR' "$RUNNER_TEMP/a3-results/import.log"
+          test ! -d "$mini/addons"
+          godot --headless --path "$mini" --check-only -s res://voxel3d/tests/tamu3d_cave_fixture.gd
+          A3_OUT="$RUNNER_TEMP/a3-results" timeout 420 godot --headless --path "$mini" -s res://voxel3d/tests/tamu3d_cave_fixture.gd 2>&1 | tee "$RUNNER_TEMP/a3-results/standalone.log"
+          grep -E 'TAMU_A3_CAVE checked=[0-9]+ failures=0 oracle=false' "$RUNNER_TEMP/a3-results/standalone.log"
+          ! grep -Eq 'SCRIPT ERROR|Parse Error|SHADER ERROR|A3 cave:' "$RUNNER_TEMP/a3-results/standalone.log"
+      - name: Add native oracle only after standalone verification
+        run: |
+          set -euo pipefail
+          (cd a3-pin && bash voxel3d/install_voxel.sh)
+          mini="$RUNNER_TEMP/a3"
+          mkdir -p "$mini/addons" "$mini/.godot"
+          cp -a a3-pin/addons/zylann.voxel "$mini/addons/"
+          printf 'res://addons/zylann.voxel/voxel.gdextension\n' > "$mini/.godot/extension_list.cfg"
+          cp a3-pin/voxel3d/terrain.{gd,gdshader} "$mini/voxel3d/"
+          cp a3-pin/voxel3d/tests/tamu3d_cave_oracle.gd "$mini/voxel3d/tests/"
+      - name: Native oracle parity and real GL captures
+        run: |
+          set -euo pipefail
+          A3_NATIVE_ORACLE=1 A3_OUT="$RUNNER_TEMP/a3-results" timeout 800 xvfb-run -a -s "-screen 0 540x960x24" godot --path "$RUNNER_TEMP/a3" --resolution 540x960 --windowed --audio-driver Dummy --disable-vsync -s res://voxel3d/tests/tamu3d_cave_fixture.gd 2>&1 | tee "$RUNNER_TEMP/a3-results/oracle.log"
+          grep -E 'TAMU_A3_CAVE checked=[0-9]+ failures=0 oracle=true' "$RUNNER_TEMP/a3-results/oracle.log"
+          ! grep -Eq 'SCRIPT ERROR|Parse Error|SHADER ERROR|A3 cave:' "$RUNNER_TEMP/a3-results/oracle.log"
+      - name: Isolated cold warm resident peak memory and bounded publication
+        run: |
+          set -euo pipefail
+          for mode in candidate native; do
+            A3_BENCH_MODE="$mode" timeout 180 xvfb-run -a -s "-screen 0 540x960x24" /usr/bin/time -v godot --path "$RUNNER_TEMP/a3" --resolution 540x960 --windowed --audio-driver Dummy --disable-vsync -s res://voxel3d/tests/tamu3d_cave_bench.gd 2>&1 | tee "$RUNNER_TEMP/a3-results/bench-$mode.log"
+            grep -q "TAMU_A3_BENCH mode=$mode failures=0" "$RUNNER_TEMP/a3-results/bench-$mode.log"
+            ! grep -Eq 'SCRIPT ERROR|Parse Error|SHADER ERROR|A3 bench:' "$RUNNER_TEMP/a3-results/bench-$mode.log"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TAMU-A3-cave-evidence
+          path: ${{ runner.temp }}/a3-results/
+          if-no-files-found: error
