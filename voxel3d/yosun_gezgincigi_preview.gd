@@ -26,7 +26,7 @@ func _ready() -> void:
 	var stack := VBoxContainer.new(); margins.add_child(stack)
 	var title := Label.new(); title.text="Yosun Gezginciği — animasyonlar"
 	title.add_theme_font_size_override("font_size",22); stack.add_child(title)
-	var info := Label.new(); info.text="3.276 üçgen · 256² albedo · 8 klip\nBoyut adayı: 1,09 m × 0,61 m · 0,74 m yükseklik"
+	var info := Label.new(); info.text="556 üçgen · 512² albedo · 8 klip\nBoyut adayı: 1,09 m × 0,80 m · 0,75 m yükseklik"
 	stack.add_child(info)
 	var host := SubViewportContainer.new(); host.custom_minimum_size=Vector2(0,220)
 	host.size_flags_vertical=Control.SIZE_EXPAND_FILL; host.stretch=true; stack.add_child(host)

@@ -1,12 +1,13 @@
 extends Node3D
-## C04 approved V2 attack + seven unchanged clips. In-place rigid skin; live movement adapter below.
-const REST_PATH := "res://voxel3d/data/yosun_gezgincigi_v2.zip"
-const PATH := "res://voxel3d/data/yosun_gezgincigi_animation.zip"
-const REST_SHA := "d5180a875a890896081a678eed398d5f9ffaea25a194aae001d1d080b50fd259"
-const ANIM_SHA := "fc8dddca032698324e9121cfb10e5ee6d4125bce13fba9b70b8ceac52be1057d"
-const BONES := 103
-const VERTICES := 7004
-const TRIANGLES := 3276
+## C04 approved HY3D V3 mesh and adapted eight clips; weighted native skin.
+const Mobile = preload("res://voxel3d/mob_mobile_assets.gd")
+const REST_PATH := "res://voxel3d/data/yosun_gezgincigi_v3.zip"
+const PATH := "res://voxel3d/data/yosun_gezgincigi_v3_animation.zip"
+const REST_SHA := "ead5020b998cafe14802784a5e0496bdca4a5520f2feb396d11f293afb736e27"
+const ANIM_SHA := "f951ac65ffdc41ec2d4614fee5a7a4aee579dd76f1f95c2090c1a4427637dad2"
+const BONES := 24
+const VERTICES := 1668
+const TRIANGLES := 556
 const FRAMES := 568
 const CLIPS := ["idle", "walk", "run", "feed", "drink", "defend", "hurt", "death"]
 static var shared_mesh: ArrayMesh
@@ -45,7 +46,7 @@ static func load_source() -> bool:
 	var image := Image.new()
 	var err := image.load_webp_from_buffer(z.read_file("skin.webp"))
 	z.close()
-	if not rest_value is Dictionary or err != OK or image.get_size() != Vector2i(256, 256):
+	if not rest_value is Dictionary or err != OK or image.get_size() != Vector2i(512, 512):
 		return false
 	var rm: Dictionary = rest_value
 	if int(rm.get("vertex_count",0)) != VERTICES or int(rm.get("triangles",0)) != TRIANGLES or rm["part_keys"].size() != BONES:
@@ -56,11 +57,13 @@ static func load_source() -> bool:
 		return false
 	var value: Variant = JSON.parse_string(z.read_file("manifest.json").get_string_from_utf8())
 	var bank := z.read_file("poses.f32").to_float32_array()
+	var joints := z.read_file("joints.i32").to_int32_array()
+	var weights := z.read_file("weights.f32").to_float32_array()
 	z.close()
 	if not value is Dictionary:
 		return false
 	var m: Dictionary = value
-	if int(m.get("version",0)) != 1 or str(m.get("rest_sha256","")) != REST_SHA or int(m.get("vertex_count",0)) != VERTICES or int(m.get("triangles",0)) != TRIANGLES:
+	if int(m.get("version",0)) != 2 or str(m.get("rest_sha256","")) != REST_SHA or int(m.get("vertex_count",0)) != VERTICES or int(m.get("triangles",0)) != TRIANGLES:
 		return false
 	if int(m.get("bone_count",0)) != BONES or int(m.get("frame_count",0)) != FRAMES or bank.size() != FRAMES*BONES*7 or int(m.get("fps",0)) != 30:
 		return false
@@ -107,8 +110,7 @@ static func load_source() -> bool:
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var texcoords := PackedVector2Array()
-	var joints := PackedInt32Array()
-	var weights := PackedFloat32Array()
+	if joints.size() != VERTICES*4 or weights.size() != joints.size(): return false
 	var bone_owners := PackedInt32Array()
 	for i: int in range(VERTICES):
 		var v := Vector3(p[i*3], p[i*3+1], p[i*3+2])
@@ -120,15 +122,25 @@ static func load_source() -> bool:
 			return false
 		var bone := int(m["part_to_bone"][part[i]])
 		vertices.append(v); normals.append(normal); texcoords.append(t); bone_owners.append(bone)
-		joints.append_array(PackedInt32Array([bone,0,0,0]))
-		weights.append_array(PackedFloat32Array([1,0,0,0]))
+		var total := 0.0
+		var dominant := 0
+		for j: int in range(4):
+			var q := i*4+j
+			if joints[q]<0 or joints[q]>=BONES or not is_finite(weights[q]) or weights[q]<0.0: return false
+			total+=weights[q]
+			if weights[q]>weights[i*4+dominant]: dominant=j
+		if absf(total-1.0)>0.0001 or joints[i*4+dominant]!=bone: return false
 	for index: int in idx:
 		if index < 0 or index >= VERTICES:
 			return false
 	for i: int in range(0, idx.size(), 3):
 		var a := idx[i]; var b := idx[i+1]; var c := idx[i+2]
-		if part[a] != part[b] or part[a] != part[c] or (vertices[b]-vertices[a]).cross(vertices[c]-vertices[a]).dot(normals[a]) >= 0.0:
+		if a == b or b == c or a == c or (vertices[b]-vertices[a]).cross(vertices[c]-vertices[a]).dot(normals[a]) >= 0.0:
 			return false
+	var variant := Mobile.read_variant(REST_PATH, "res://voxel3d/data/yosun_mobile.zip", idx, 512)
+	if not variant.is_empty(): idx = variant["indices"]
+	var mobile_albedo := OS.has_feature("android") and not variant.is_empty()
+	var active_image: Image = variant["image"] if mobile_albedo else image
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
@@ -138,14 +150,14 @@ static func load_source() -> bool:
 	arrays[Mesh.ARRAY_BONES] = joints
 	arrays[Mesh.ARRAY_WEIGHTS] = weights
 	var material := StandardMaterial3D.new()
-	material.albedo_texture = ImageTexture.create_from_image(image)
+	material.albedo_texture = ImageTexture.create_from_image(active_image)
 	material.roughness = 1.0
 	# Moss and soil are matte; disable the default glossy highlight.
 	material.metallic = 0.0
 	material.metallic_specular = 0.0
 	material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 	material.normal_enabled = false
-	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS if mobile_albedo else BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	material.texture_repeat = false
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)

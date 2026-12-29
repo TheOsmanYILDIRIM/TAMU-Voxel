@@ -1,5 +1,6 @@
 extends Node3D
 ## Native Kırıkdiş V7 visual; original V6 60 Hz motion bank and gameplay retained.
+const Mobile = preload("res://voxel3d/mob_mobile_assets.gd")
 const PATH := "res://voxel3d/data/kirikdis_v7.zip"
 const SOURCE_SHA := "e4ec07737b1bddfd2df0cc03b76d81ccf69065da04063fba75d841fb9755ee64"
 const MOTION_SOURCE_SHA := "39288c756f1af12fbe1dc56af60bbf6e7a5be78df967500a2e723560b86266d3"
@@ -87,6 +88,10 @@ static func load_source() -> bool:
 		positions.append(v); normals.append(normal); texcoords.append(t)
 	for i: int in idx:
 		if i<0 or i>=VERTICES: return false
+	var variant := Mobile.read_variant(PATH, "res://voxel3d/data/kirikdis_mobile.zip", idx, 512)
+	if not variant.is_empty(): idx = variant["indices"]
+	var mobile_albedo := OS.has_feature("android") and not variant.is_empty()
+	var active_image: Image = variant["image"] if mobile_albedo else image
 	var arrays := []; arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX]=positions
 	arrays[Mesh.ARRAY_NORMAL]=normals
@@ -99,7 +104,7 @@ static func load_source() -> bool:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
 	var material := StandardMaterial3D.new()
 	image.generate_mipmaps()
-	material.albedo_texture=ImageTexture.create_from_image(image)
+	material.albedo_texture=ImageTexture.create_from_image(active_image)
 	material.roughness=0.94
 	normal_image.generate_mipmaps(true)
 	material.normal_enabled=true

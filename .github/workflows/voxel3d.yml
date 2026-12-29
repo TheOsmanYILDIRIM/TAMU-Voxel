@@ -66,6 +66,8 @@ jobs:
         run: |
           set -o pipefail
           timeout 75 godot --headless --editor --path . --import 2>&1 | tee "$RUNNER_TEMP/import.log"
+          timeout 75 godot --headless --path . -s res://voxel3d/tests/mob_mobile_assets_test.gd 2>&1 | tee "$RUNNER_TEMP/mob-mobile.log"
+          grep -F 'MOB_MOBILE_ASSETS_OK' "$RUNNER_TEMP/mob-mobile.log"
           if grep -E 'SCRIPT ERROR|Parse Error|Shader compilation failed|SHADER ERROR|Failed loading resource' "$RUNNER_TEMP/import.log"; then exit 1; fi
           timeout 75 godot --headless --path . -s res://voxel3d/tests/taskabuk_behavior_test.gd 2>&1 | tee "$RUNNER_TEMP/c03_behavior.log"
           grep -F 'C03_BEHAVIOR_FAILURES=0' "$RUNNER_TEMP/c03_behavior.log"
@@ -126,7 +128,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: TAMU-C04-animation-preview
-          path: ${{ runner.temp }}/c04-v2-game.png
+          path: ${{ runner.temp }}/c04-v3-game.png
           if-no-files-found: error
       - name: Measure dedicated terrain clips on original mesh and baked soles
         run: |
@@ -292,9 +294,9 @@ jobs:
           godot="$RUNNER_TEMP/godot-c03/Godot_v4.7.2-stable_linux.x86_64"
           mini="$RUNNER_TEMP/c03-impostor"
           mkdir -p "$mini/voxel3d/data" "$mini/voxel3d/tests"
-          cp voxel3d/{taskabuk,taskabuk_model,taskabuk_impostor,taskabuk_impostor_preview,mob_config,scale}.gd "$mini/voxel3d/"
+          cp voxel3d/{taskabuk,taskabuk_model,taskabuk_impostor,taskabuk_impostor_preview,mob_config,scale,mob_mobile_assets}.gd "$mini/voxel3d/"
           cp voxel3d/tests/taskabuk_impostor_{bake,test}.gd "$mini/voxel3d/tests/"
-          cp voxel3d/data/taskabuk_{v6,v6_animation}.zip "$mini/voxel3d/data/"
+          cp voxel3d/data/taskabuk_{v6,v6_animation,mobile}.zip "$mini/voxel3d/data/"
           printf 'config_version=5\n[application]\nconfig/name="C03 impostor"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n' > "$mini/project.godot"
           "$godot" --headless --editor --path "$mini" --import 2>&1 | tee "$RUNNER_TEMP/c03-impostor-import.log"
           if grep -E 'SCRIPT ERROR|Parse Error|ERROR:' "$RUNNER_TEMP/c03-impostor-import.log"; then exit 1; fi
@@ -433,8 +435,11 @@ jobs:
             test -s "voxel3d/baked/c03_v5_$clip.res"
             unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" "assets/voxel3d/baked/c03_v5_$clip.res" | cmp - "voxel3d/baked/c03_v5_$clip.res"
           done
-          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/yosun_gezgincigi_v2.zip | cmp - voxel3d/data/yosun_gezgincigi_v2.zip
-          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/yosun_gezgincigi_animation.zip | cmp - voxel3d/data/yosun_gezgincigi_animation.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/yosun_gezgincigi_v3.zip | cmp - voxel3d/data/yosun_gezgincigi_v3.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/yosun_gezgincigi_v3_animation.zip | cmp - voxel3d/data/yosun_gezgincigi_v3_animation.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/taskabuk_mobile.zip | cmp - voxel3d/data/taskabuk_mobile.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/kirikdis_mobile.zip | cmp - voxel3d/data/kirikdis_mobile.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/yosun_mobile.zip | cmp - voxel3d/data/yosun_mobile.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/o01_actions.zip | cmp - voxel3d/data/o01_actions.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/o01_defense.zip | cmp - voxel3d/data/o01_defense.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/o01_ambient.zip | cmp - voxel3d/data/o01_ambient.zip

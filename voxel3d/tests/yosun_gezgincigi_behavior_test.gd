@@ -38,7 +38,7 @@ func run() -> void:
 	var visual := Visual.new(); body.add_child(visual)
 	var a := {"body":body,"visual":visual,"previous":body.position,"cell":Vector2i.ZERO,"target":Vector2i.ZERO,"home":Vector2i.ZERO,"health":C.C04_HEALTH,"hunger":0.0,"thirst":0.0,"energy":1.0,"state":"idle","clip":"idle","time":0.0,"threat_memory":0.0,"decision":0.0,"threat_at":Vector3.ZERO,"speed":0.0}
 	p.animals[id]=a
-	check(visual.model.mesh==Visual.shared_mesh and visual.skeleton.get_bone_count()==103,"native shared geometry")
+	check(visual.model.mesh==Visual.shared_mesh and visual.skeleton.get_bone_count()==24,"native shared geometry")
 	visual.heading=0.0; visual.reset_motion(body.position,Callable(w,"surface_y_at"))
 	check((visual.basis*Vector3.RIGHT).normalized().distance_to(Vector3.BACK)<0.0001,"source +X maps to gameplay +Z")
 	var player := body.position+Vector3(0,0,1.05*C.C04_MODEL_SCALE)

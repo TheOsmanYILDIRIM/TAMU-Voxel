@@ -1,5 +1,6 @@
 extends RefCounted
 ## C03 V6 user-approved repaired organic mesh; native one-surface rest model.
+const Mobile = preload("res://voxel3d/mob_mobile_assets.gd")
 const PATH := "res://voxel3d/data/taskabuk_v6.zip"
 static var shared_mesh: ArrayMesh
 static var shared_material: StandardMaterial3D
@@ -71,6 +72,10 @@ static func load_source() -> bool:
 			return false
 		if (vertices[b] - vertices[a]).cross(vertices[c] - vertices[a]).dot(normals[a]) >= 0.0:
 			return false
+	var variant := Mobile.read_variant(PATH, "res://voxel3d/data/taskabuk_mobile.zip", idx, 512)
+	if not variant.is_empty(): idx = variant["indices"]
+	var mobile_albedo := OS.has_feature("android") and not variant.is_empty()
+	var active_image: Image = variant["image"] if mobile_albedo else image
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
@@ -78,14 +83,14 @@ static func load_source() -> bool:
 	arrays[Mesh.ARRAY_TEX_UV] = texcoords
 	arrays[Mesh.ARRAY_INDEX] = idx
 	var material := StandardMaterial3D.new()
-	material.albedo_texture = ImageTexture.create_from_image(image)
+	material.albedo_texture = ImageTexture.create_from_image(active_image)
 	material.roughness = 1.0
 	material.metallic = 0.0
 	material.metallic_specular = 0.0
 	material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 	material.normal_enabled = false
 	# Preserve the approved albedo and UV sampling; no unvalidated lower mips.
-	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS if mobile_albedo else BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	material.texture_repeat = false
 	var result := ArrayMesh.new()
 	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
