@@ -8,7 +8,7 @@ permissions:
 jobs:
   candidate:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -87,6 +87,13 @@ jobs:
             if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|INTEGRATION_FAIL' "$TAMU_INTEGRATION_OUTPUT/run.log"; then failed=1; fi
           done
           test "$failed" -eq 0
+      - name: Candidate real GL gameplay regression (V3 V4 streaming)
+        run: |
+          set -euo pipefail
+          cp .github/tamu3d-integration/candidate_smoke.gd voxel3d/tests/tamu3d_candidate_smoke.gd
+          timeout 1800 xvfb-run -a -s "-screen 0 540x960x24" godot --path . --resolution 540x960 --windowed --audio-driver Dummy --disable-vsync -s res://voxel3d/tests/tamu3d_candidate_smoke.gd 2>&1 | tee "$RUNNER_TEMP/integration/candidate-smoke.log"
+          grep -Fx 'TAMU_VOXEL_SMOKE_FAILURES=0' "$RUNNER_TEMP/integration/candidate-smoke.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|Compile Error|FAIL:' "$RUNNER_TEMP/integration/candidate-smoke.log"; then exit 1; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
