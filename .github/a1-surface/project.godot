@@ -1,0 +1,17 @@
+config_version=5
+[application]
+config/name="TAMU A1 Surface backend"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.7", "GL Compatibility")
+[display]
+window/size/viewport_width=540
+window/size/viewport_height=960
+window/handheld/orientation=1
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true
+lights_and_shadows/directional_shadow/size=1024
+
+[physics]
+3d/physics_engine="Jolt Physics"

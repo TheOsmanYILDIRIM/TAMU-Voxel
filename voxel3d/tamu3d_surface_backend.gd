@@ -33,6 +33,7 @@ var water_material: ShaderMaterial
 var collision_dirty: bool = true
 var ready_after_frame: int = 0
 var last_revision: int = -1
+var last_collision_snap := Vector2i(2147483647,2147483647)
 var counters: Dictionary = {"publishes":0,"stale":0,"evictions":0,"warm_hits":0,"max_cached":0,"publish_peak_us":0,"edit_us":0,"full_edit_us":0,"collision_shapes":0,"rebase_count":0}
 
 func _ready() -> void:
@@ -121,7 +122,9 @@ static func prepare_page(facts: Dictionary, edits: Dictionary, layer: String, se
 			var y := _smooth(facts,at)
 			if not is_finite(y): return {}
 			heights[z*SIDE+x]=y
-	return {"sector":sector,"epoch":page_epoch,"revision":-1,"base":base.duplicate(),"ids":ids.duplicate(),"fluid":fluid.duplicate(),"smooth":heights,"edits":edits.duplicate(true)}
+	var page: Dictionary={"sector":sector,"epoch":page_epoch,"revision":-1,"base":base.duplicate(),"ids":ids.duplicate(),"fluid":fluid.duplicate(),"smooth":heights,"edits":edits.duplicate(true)}
+	page["water"]=_water_data(page)
+	return page
 
 static func _column_height(page: Dictionary, x: int, z: int) -> int:
 	var nav := Vector2i(floori(float(x-160)/4.0),floori(float(z-160)/4.0))
@@ -178,7 +181,7 @@ static func _water_data(page: Dictionary) -> Dictionary:
 				colors.append(style)
 				normals.append(Vector3.UP)
 			wet+=x-first
-	return {"vertices":vertices,"colors":colors,"normals":normals,"wet":wet,"quads":vertices.size()/6}
+	return {"vertices":vertices,"colors":colors,"normals":normals,"wet":wet,"quads":vertices.size()/6.0}
 
 func publish_page(page: Dictionary) -> bool:
 	if disposed or parked or page.is_empty() or int(page.epoch)!=epoch or queue.size()>=MAX_QUEUE:
@@ -186,7 +189,6 @@ func publish_page(page: Dictionary) -> bool:
 		return false
 	# A producer hands off ownership; duplicate containers to protect pending revisions.
 	var snapshot := page.duplicate(true)
-	snapshot["water"]=_water_data(snapshot)
 	queue.append(snapshot)
 	return true
 
@@ -314,6 +316,7 @@ func _sync_view() -> void:
 		counters.evictions+=1
 	if changed:
 		var data: Object=terrain.get("data")
+		data.call("calc_height_range",true)
 		data.call("update_maps",3,true,false)
 		_refresh_materials()
 		_refresh_collision(true)
@@ -341,10 +344,14 @@ func set_view(p: Vector3, visual_radius_m: float, collision_radius_m: float) -> 
 	if not is_instance_valid(terrain) or parked or disposed: return
 	var c: Object=terrain.get("collision")
 	var r:=ceili(collision_radius/STEP)
-	if int(c.get("radius"))!=r: c.set("radius",r)
+	var changed: bool=int(c.get("radius"))!=r
+	if changed: c.set("radius",r)
 	_sync_view()
-	c.call("update")
-	ready_after_frame=Engine.get_physics_frames()+2
+	var snap:=Vector2i(roundi(focus.position.x/8.0),roundi(focus.position.z/8.0))
+	if changed or snap!=last_collision_snap:
+		last_collision_snap=snap
+		c.call("update")
+		ready_after_frame=Engine.get_physics_frames()+2
 
 ## Readiness is conservative: actual loaded page coverage with one-vertex halo,
 ## and a smaller inner disk of the native snapped collision window.
@@ -371,7 +378,7 @@ func apply_patch(nav_cell: Vector2i, delta: int, revision: int) -> bool:
 	var page: Dictionary=pages[k]
 	var local:=S.sector_local(nav_cell)
 	var key:=S.key(local)
-	var next:=int(page.edits.get(key,0))+delta
+	var next: int=int(page.edits.get(key,0))+delta
 	if absi(next)>1: return false
 	var t:=Time.get_ticks_usec()
 	if next==0: page.edits.erase(key)
@@ -390,7 +397,7 @@ func apply_patch(nav_cell: Vector2i, delta: int, revision: int) -> bool:
 			if x<0 or z<0 or x>=SIDE or z>=SIDE: continue
 			var pos:=Vector3((k.x-origin_sector.x)*64.0-32.0+x*STEP,0,(k.y-origin_sector.y)*64.0-32.0+z*STEP)
 			data.call("set_height",pos,_height(page,x,z))
-			dirty[base+Vector2i(x/REGION,z/REGION)]=true
+			dirty[base+Vector2i(x>>6,z>>6)]=true
 	for loc: Vector2i in dirty:
 		var region: Object=data.call("get_region",loc)
 		region.set("edited",true)
