@@ -20,6 +20,8 @@ var assigned_camera: Camera3D
 var origin_sector := Vector2i.ZERO
 var integration_origin_locked:=false
 var legacy_palette:=false
+var restrict_pages:=false
+var allowed_pages: Dictionary={}
 var anchor_m := Vector3.ZERO
 var visual_radius: float = 38.0
 var collision_radius: float = 16.0
@@ -407,6 +409,7 @@ func _remove_page(sector: Vector2i) -> void:
 	active.erase(sector)
 
 func _desired(sector: Vector2i) -> bool:
+	if restrict_pages and not allowed_pages.has(sector): return false
 	var center:=Vector2(sector)*64.0
 	var anchor:=Vector2(anchor_m.x,anchor_m.z)
 	var d: Vector2=(anchor-center).abs()-Vector2.ONE*32.0
@@ -681,7 +684,7 @@ func visual_height(p: Vector3) -> float:
 # First contact includes vertical risers as well as top faces. No second
 # physics collider, no collision-layer changes. Unloaded intervals fail closed.
 # This adapter is opt-in; caller combines object hits and analytic terrain hit.
-func gameplay_ray(a: Vector3,b: Vector3) -> Dictionary:
+func gameplay_ray(a: Vector3,b: Vector3,lookup: Callable=Callable()) -> Dictionary:
 	var d:=b-a
 	if d.length_squared()<1e-12: return {"status":"invalid"}
 	var v:=S.voxel_at(a)
@@ -699,7 +702,7 @@ func gameplay_ray(a: Vector3,b: Vector3) -> Dictionary:
 	var t: float=0.0
 	var entry_normal:=Vector3.ZERO
 	for i: int in range(4096):
-		var h:=gameplay_height_voxel(v)
+		var h: float=lookup.call(v) if lookup.is_valid() else gameplay_height_voxel(v)
 		if not is_finite(h): return {"status":"unready","t":t}
 		var end:=minf(1.0,minf(tx,tz))
 		var y:=a.y+d.y*t

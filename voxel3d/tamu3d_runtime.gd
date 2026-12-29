@@ -38,8 +38,8 @@ var pending_surface: Dictionary={}
 func _ready() -> void:
 	headless=DisplayServer.get_name()=="headless"
 
-func configure(seed_number: int,cave_value: bool,legacy_value: bool,sector: Vector2i) -> void:
-	if configured and seed==seed_number and is_cave==cave_value and legacy==legacy_value:
+func configure(seed_number: int,cave_value: bool,legacy_value: bool,sector: Vector2i,reset: bool=false) -> void:
+	if not reset and configured and seed==seed_number and is_cave==cave_value and legacy==legacy_value:
 		origin=sector
 		return
 	epoch+=1
@@ -65,12 +65,15 @@ func configure(seed_number: int,cave_value: bool,legacy_value: bool,sector: Vect
 		surface.origin_sector=origin
 		surface.integration_origin_locked=true
 		surface.legacy_palette=legacy
+		surface.restrict_pages=true
 		add_child(surface)
+		surface.terrain.get("collision").set("layer",0)
 
 func register_page(world: Node3D) -> void:
 	var k: Vector2i=world.get("sector")
 	records[k]=weakref(world)
 	visible_pages[k]=true
+	if is_instance_valid(surface): surface.allowed_pages[k]=true
 
 func unregister_page(world: Node3D) -> void:
 	var k: Vector2i=world.get("sector")
@@ -78,16 +81,19 @@ func unregister_page(world: Node3D) -> void:
 		records.erase(k)
 		visible_pages.erase(k)
 		pending_surface.erase(k)
+		if is_instance_valid(surface):
+			surface.allowed_pages.erase(k)
+			surface._sync_view()
+			surface.pages.erase(k)
+			surface.warm.erase(k)
 
 func set_page_visible(k: Vector2i,on: bool) -> void:
 	if on: visible_pages[k]=true
-	else:
-		visible_pages.erase(k)
-		if is_instance_valid(surface) and surface.active.has(k):
-			surface._remove_page(k)
-			surface.terrain.get("data").call("update_maps",3,true,false)
-			surface._refresh_materials()
-			surface._refresh_collision(true)
+	else: visible_pages.erase(k)
+	if is_instance_valid(surface):
+		surface.allowed_pages=visible_pages.duplicate()
+		surface._sync_view()
+	if not on:
 		for node: Cave in cave_group:
 			if node.page==k:
 				node.parked=true
@@ -126,6 +132,7 @@ func set_frame(sector: Vector2i,local_anchor: Vector3,visual_m: float,collision_
 	if visual_radius>48.0 and not is_cave:
 		if not errors.has("surface radius exceeds verified 48m"): errors.append("surface radius exceeds verified 48m")
 	if is_instance_valid(surface):
+		surface.allowed_pages=visible_pages.duplicate()
 		if is_instance_valid(camera) and surface.assigned_camera!=camera: surface.set_camera(camera)
 		if surface.origin_sector!=origin: surface.set_game_origin(origin)
 		surface.set_view(anchor,visual_radius,collision_radius)
@@ -328,6 +335,14 @@ func apply_patch(nav: Vector2i,delta: int) -> bool:
 	revision+=1
 	return surface.apply_patch(nav,delta,revision)
 
+func _gameplay_height_voxel(v: Vector2i) -> float:
+	var k:=Vector2i(floori(float(v.x+160)/320.0),floori(float(v.y+160)/320.0))
+	if not visible_pages.has(k) or not records.has(k): return NAN
+	if is_instance_valid(surface) and not surface.active.has(k): return NAN
+	var page: Node3D=records[k].get_ref()
+	if not is_instance_valid(page): return NAN
+	return float(page.call("voxel_height",v-k*320))*0.2
+
 func pick(query: PhysicsRayQueryParameters3D,terrain_handle: Node3D) -> Dictionary:
 	var state:=get_world_3d().direct_space_state
 	if is_cave or not is_instance_valid(surface): return state.intersect_ray(query)
@@ -340,7 +355,7 @@ func pick(query: PhysicsRayQueryParameters3D,terrain_handle: Node3D) -> Dictiona
 	var a:=query.from+offset
 	var b:=query.to+offset
 	# Clip a camera ray to loaded domain? The DDA fails closed if absent facts.
-	var exact:=surface.gameplay_ray(a,b)
+	var exact:=surface.gameplay_ray(a,b,_gameplay_height_voxel)
 	if exact.status=="hit":
 		var position: Vector3=exact.position-offset
 		if not object_hit.is_empty() and query.from.distance_squared_to(object_hit.position)<query.from.distance_squared_to(position): return object_hit
@@ -349,6 +364,12 @@ func pick(query: PhysicsRayQueryParameters3D,terrain_handle: Node3D) -> Dictiona
 	# Object hit only if it precedes the first unknown interval.
 	if not object_hit.is_empty() and exact.has("t") and query.from.distance_to(object_hit.position)<query.from.distance_to(query.to)*float(exact.t): return object_hit
 	return {"unready":true,"collider":terrain_handle}
+
+func water_stats(k: Vector2i) -> Dictionary:
+	if is_instance_valid(surface) and surface.pages.has(k):
+		var data: Dictionary=surface.pages[k].water
+		return {"wet":data.wet,"quads":data.quads}
+	return {}
 
 func statistics() -> Dictionary:
 	var result:=metrics.duplicate()

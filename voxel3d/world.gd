@@ -2,7 +2,6 @@ extends Node3D
 const Generator = preload("res://voxel3d/a2_terrain_sampler.gd")
 const TerrainRuntime = preload("res://voxel3d/tamu3d_runtime.gd")
 const TerrainPage = preload("res://voxel3d/tamu3d_page.gd")
-static var generation_cache=Generator.SnapshotCache.new()
 const NavSearch = preload("res://voxel3d/nav_search.gd")
 const Rules = preload("res://voxel3d/world_rules.gd")
 const S = preload("res://voxel3d/scale.gd")
@@ -142,7 +141,8 @@ func setup(seed_number: int, is_cave: bool, delta: Dictionary, legacy: bool = fa
 	if prepared.has("generator"): generator=prepared["generator"]
 	else:
 		generator = Generator.new()
-		if not generator.configure_cached(seed_number,cave,heights,legacy,page,generation_cache,generation_cache.epoch()):
+		var source_cache: Generator.SnapshotCache=shared_runtime.cache if shared_runtime!=null else Generator.SnapshotCache.new()
+		if not generator.configure_cached(seed_number,cave,heights,legacy,page,source_cache,source_cache.epoch()):
 			push_error("TAMU3D initial facts cancelled")
 			return
 	# Build the same immutable facts for the initial local page as for workers.
@@ -229,9 +229,12 @@ func set_pick_enabled(enabled: bool) -> void:
 		if is_instance_valid(body) and body is CollisionObject3D: body.collision_layer=2 if enabled else 0
 
 # Worker prepares immutable generator arrays and water mesh inputs, no Nodes.
-static func prepare_sector(seed_number: int,is_cave: bool,delta: Dictionary,page: Vector2i) -> Dictionary:
+static func prepare_sector(seed_number: int,is_cave: bool,delta: Dictionary,page: Vector2i,source_cache: Generator.SnapshotCache=null,token: int=-1) -> Dictionary:
 	var gen := Generator.new()
-	if not gen.configure_cached(seed_number,is_cave,delta,false,page,generation_cache,generation_cache.epoch()): return {}
+	if source_cache==null:
+		source_cache=Generator.SnapshotCache.new()
+		token=source_cache.epoch()
+	if not gen.configure_cached(seed_number,is_cave,delta,false,page,source_cache,token): return {}
 	var result: Dictionary={"generator":gen,"water":water_data(gen,delta)}
 	if not is_cave and delta.is_empty():
 		result["ecology_facts"]=prepare_ecology_facts(gen)
@@ -728,7 +731,8 @@ func edit(p: Vector2i,amount: int) -> bool:
 			if generator.fluid_at(Vector2i(x,z),h)!=Rules.NO_FLUID or generator.fluid_at(Vector2i(x,z),h-amount)!=Rules.NO_FLUID:
 				water_changed=true
 	if water_changed:
-		var current:=water_data(generator,heights)
+		var current:=terrain_runtime.water_stats(sector)
+		if current.is_empty(): current=water_data(generator,heights)
 		wet_columns=int(current.wet)
 		water_quads=int(current.quads)
 	rebuild_decor(p)

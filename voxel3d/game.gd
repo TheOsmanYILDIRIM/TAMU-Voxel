@@ -393,7 +393,7 @@ func switch_region(next: String, spawn: Vector2i,preserve_population: bool=true,
 		world.free()
 	region = next
 	active_sector=Vector2i.ZERO if legacy_generation else page
-	terrain_runtime.configure(SEED+(71 if next=="cave" else 0),next=="cave",legacy_generation,active_sector)
+	terrain_runtime.configure(SEED+(71 if next=="cave" else 0),next=="cave",legacy_generation,active_sector,not same_layer)
 	dormant_mobs=state().get("mob_state",{}).get("actors",{}).duplicate(true) if not legacy_generation else {}
 	# Old V4 automatic test enemies are retired on entry; test actors are session-local.
 	if not legacy_generation: dormant_mobs.erase(MobConfig.initial_id("core:legacy_enemy",0,region))
@@ -2033,6 +2033,7 @@ func _physics_process_impl(delta: float) -> void:
 	var stream_started := perf_probe.begin()
 	if not perf_probe.is_mode("no_stream_pump"): pump_sector_stream()
 	perf_probe.end("stream_pump",stream_started)
+	if not world.terrain_ready(AABB(player.position-Vector3(0.2,0,0.2),Vector3(0.4,1,0.4)),true): return
 	var input := Vector2i.ZERO
 	if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP): input.y -= 1
 	if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN): input.y += 1
@@ -2305,7 +2306,7 @@ func request_sector_preview(d: Vector2i) -> void:
 	var delta: Dictionary=record["edits"].duplicate(true)
 	stream_worker=Thread.new()
 	stream_worker_sector=destination; stream_worker_epoch=stream_epoch
-	var error := stream_worker.start(Callable(World,"prepare_sector").bind(SEED+(71 if region=="cave" else 0),region=="cave",delta,destination),Thread.PRIORITY_LOW)
+	var error := stream_worker.start(Callable(World,"prepare_sector").bind(SEED+(71 if region=="cave" else 0),region=="cave",delta,destination,terrain_runtime.cache,terrain_runtime.cache.epoch()),Thread.PRIORITY_LOW)
 	if error!=OK:
 		stream_worker=null
 		push_warning("Sector worker: "+error_string(error))
@@ -2338,7 +2339,7 @@ func pump_sector_stream() -> void:
 				add_child(target)
 				target.setup(SEED+(71 if region=="cave" else 0),region=="cave",page_state(region,stream_worker_sector)["edits"],false,stream_worker_sector,prepared,true,terrain_runtime)
 				stream_pages[stream_worker_sector]=target
-							preview_build_page=target
+				preview_build_page=target
 				preview_build_record=page_state(region,stream_worker_sector).duplicate(true)
 				preview_build_rng.seed=target.sector_seed
 				preview_build_stage=0; preview_build_cursor=0

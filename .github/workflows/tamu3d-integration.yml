@@ -1,0 +1,168 @@
+name: TAMU3D integration - first paired gate
+on:
+  push:
+    branches: ['experiment/tamu3d-integration']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install verified Godot and Terrain3D, no Voxel Tools
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/integration"
+          archive=Godot_v4.7.2-stable_linux.x86_64.zip
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          echo "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  $RUNNER_TEMP/$archive" | sha512sum -c
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot-bin"
+          mv "$RUNNER_TEMP/godot-bin/Godot_v4.7.2-stable_linux.x86_64" "$RUNNER_TEMP/godot-bin/godot"
+          chmod +x "$RUNNER_TEMP/godot-bin/godot"
+          echo "$RUNNER_TEMP/godot-bin" >> "$GITHUB_PATH"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/terrain.zip" https://github.com/TokisanGames/Terrain3D/releases/download/v1.1.0-stable/Terrain3D_v1.1.0-stable.zip
+          echo "51b78bc758f5759cbc8eaaab14e5cf4e8661717e265fdd760f5abf945f15b243  $RUNNER_TEMP/terrain.zip" | sha256sum -c
+          unzip -q "$RUNNER_TEMP/terrain.zip" -d "$RUNNER_TEMP/terrain-release"
+          mkdir -p addons
+          test ! -d addons/zylann.voxel
+          extension=$(find "$RUNNER_TEMP/terrain-release" -name terrain.gdextension -print -quit)
+          test -n "$extension"
+          cp -a "$(dirname "$extension")" addons/terrain_3d
+          git rev-parse HEAD > "$RUNNER_TEMP/integration/commit.txt"
+          python .github/tamu3d-integration/prepare.py "$RUNNER_TEMP/integration/oracle-only"
+          cp .github/tamu3d-integration/probe.gd voxel3d/tests/tamu3d_integration_probe.gd
+      - name: First runtime import (before expensive asset bakes)
+        run: |
+          set -euo pipefail
+          timeout 300 godot --headless --editor --path . --import 2>&1 | tee "$RUNNER_TEMP/integration/import.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed loading resource|Failed to load GDExtension' "$RUNNER_TEMP/integration/import.log"; then exit 1; fi
+      - name: Assemble approved C03 offline mesh
+        run: python tools/assemble_taskabuk_mesh.py
+      - name: Bake native O01 source animations
+        run: |
+          set -euo pipefail
+          python -m pip install numpy scipy numba Pillow opencv-python-headless
+          python tools/bake_terrain_noise.py
+          python tools/bake_o01.py
+          test -s voxel3d/data/o01_actions.zip
+          python tools/bake_defense.py --check
+          python tools/bake_ambient.py
+          python tools/bake_kabuk_sirti.py
+          OPENBLAS_NUM_THREADS=1 python tools/kabuk_sirti/bake_hy3d.py tools/kabuk_sirti/approved_hy3d_800.glb voxel3d/data/kabuk_sirti_animation.zip tools/kabuk_sirti/approved_hy3d_800_etc2.ktx "$RUNNER_TEMP/kabuk-hy3d"
+          cp "$RUNNER_TEMP/kabuk-hy3d/kabuk_sirti_hy3d.zip" voxel3d/data/kabuk_sirti_hy3d.zip
+          test -s voxel3d/data/kabuk_sirti_hy3d.zip
+          test -s voxel3d/data/kabuk_sirti_animation.zip
+          python tools/bake_iz_avcisi.py
+          test -s voxel3d/data/iz_avcisi_animation.zip
+          node tools/kirikdis/bake_v6.js tools/kirikdis/approved_v6_512.glb "$RUNNER_TEMP/kirikdis-v6-check.zip"
+          cmp "$RUNNER_TEMP/kirikdis-v6-check.zip" voxel3d/data/kirikdis_v6.zip
+          python tools/kirikdis/validate_v7.py
+          python tools/bake_fisilti_tavsani.py
+          test -s voxel3d/data/fisilti_tavsani_animation.zip
+      - name: Reimport approved asset banks
+        run: |
+          set -euo pipefail
+          timeout 240 godot --headless --editor --path . --import 2>&1 | tee "$RUNNER_TEMP/integration/asset-import.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed loading resource' "$RUNNER_TEMP/integration/asset-import.log"; then exit 1; fi
+      - name: Actual candidate game paired render and support
+        run: |
+          set -euo pipefail
+          failed=0
+          for height in 960 1200; do
+            export TAMU_INTEGRATION_OUTPUT="$RUNNER_TEMP/integration/$height"
+            mkdir -p "$TAMU_INTEGRATION_OUTPUT"
+            if ! timeout 600 xvfb-run -a -s "-screen 0 540x${height}x24" godot --path . --resolution "540x$height" --windowed --audio-driver Dummy --disable-vsync -s res://voxel3d/tests/tamu3d_integration_probe.gd 2>&1 | tee "$TAMU_INTEGRATION_OUTPUT/run.log"; then failed=1; fi
+            if ! grep -F 'TAMU_INTEGRATION_REPORT ' "$TAMU_INTEGRATION_OUTPUT/run.log"; then failed=1; fi
+            if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|INTEGRATION_FAIL' "$TAMU_INTEGRATION_OUTPUT/run.log"; then failed=1; fi
+          done
+          test "$failed" -eq 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TAMU3D-candidate-first-gate
+          path: ${{ runner.temp }}/integration/
+          if-no-files-found: error
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: e6c2bd253f02c5bdcaec583723b0fd675156bb52
+          path: oracle
+          persist-credentials: false
+      - name: Prepare immutable oracle
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/integration"
+          cp .github/tamu3d-integration/probe.gd oracle/voxel3d/tests/tamu3d_integration_probe.gd
+          cd oracle
+          git rev-parse HEAD > "$RUNNER_TEMP/integration/commit.txt"
+          archive=Godot_v4.7.2-stable_linux.x86_64.zip
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          echo "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  $RUNNER_TEMP/$archive" | sha512sum -c
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot-bin"
+          mv "$RUNNER_TEMP/godot-bin/Godot_v4.7.2-stable_linux.x86_64" "$RUNNER_TEMP/godot-bin/godot"
+          chmod +x "$RUNNER_TEMP/godot-bin/godot"
+          echo "$RUNNER_TEMP/godot-bin" >> "$GITHUB_PATH"
+          bash voxel3d/install_voxel.sh
+      - name: Assemble approved C03 offline mesh
+        working-directory: oracle
+        run: python tools/assemble_taskabuk_mesh.py
+      - name: Bake native O01 source animations
+        working-directory: oracle
+        run: |
+          set -euo pipefail
+          python -m pip install numpy scipy numba Pillow opencv-python-headless
+          python tools/bake_terrain_noise.py
+          python tools/bake_o01.py
+          test -s voxel3d/data/o01_actions.zip
+          python tools/bake_defense.py --check
+          python tools/bake_ambient.py
+          python tools/bake_kabuk_sirti.py
+          OPENBLAS_NUM_THREADS=1 python tools/kabuk_sirti/bake_hy3d.py tools/kabuk_sirti/approved_hy3d_800.glb voxel3d/data/kabuk_sirti_animation.zip tools/kabuk_sirti/approved_hy3d_800_etc2.ktx "$RUNNER_TEMP/kabuk-hy3d"
+          cp "$RUNNER_TEMP/kabuk-hy3d/kabuk_sirti_hy3d.zip" voxel3d/data/kabuk_sirti_hy3d.zip
+          test -s voxel3d/data/kabuk_sirti_hy3d.zip
+          test -s voxel3d/data/kabuk_sirti_animation.zip
+          python tools/bake_iz_avcisi.py
+          test -s voxel3d/data/iz_avcisi_animation.zip
+          node tools/kirikdis/bake_v6.js tools/kirikdis/approved_v6_512.glb "$RUNNER_TEMP/kirikdis-v6-check.zip"
+          cmp "$RUNNER_TEMP/kirikdis-v6-check.zip" voxel3d/data/kirikdis_v6.zip
+          python tools/kirikdis/validate_v7.py
+          python tools/bake_fisilti_tavsani.py
+          test -s voxel3d/data/fisilti_tavsani_animation.zip
+      - name: Original oracle import and regression smoke
+        working-directory: oracle
+        run: |
+          set -euo pipefail
+          timeout 300 godot --headless --editor --path . --import 2>&1 | tee "$RUNNER_TEMP/integration/import.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed loading resource' "$RUNNER_TEMP/integration/import.log"; then exit 1; fi
+          timeout 360 godot --headless --path . -s res://voxel3d/tests/smoke.gd 2>&1 | tee "$RUNNER_TEMP/integration/smoke.log"
+          grep -F 'TAMU_VOXEL_SMOKE_FAILURES=0' "$RUNNER_TEMP/integration/smoke.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "$RUNNER_TEMP/integration/smoke.log"; then exit 1; fi
+      - name: Actual oracle game paired render and support
+        working-directory: oracle
+        run: |
+          set -euo pipefail
+          failed=0
+          for height in 960 1200; do
+            export TAMU_INTEGRATION_OUTPUT="$RUNNER_TEMP/integration/$height"
+            mkdir -p "$TAMU_INTEGRATION_OUTPUT"
+            if ! timeout 600 xvfb-run -a -s "-screen 0 540x${height}x24" godot --path . --resolution "540x$height" --windowed --audio-driver Dummy --disable-vsync -s res://voxel3d/tests/tamu3d_integration_probe.gd 2>&1 | tee "$TAMU_INTEGRATION_OUTPUT/run.log"; then failed=1; fi
+            if ! grep -F 'TAMU_INTEGRATION_REPORT ' "$TAMU_INTEGRATION_OUTPUT/run.log"; then failed=1; fi
+            if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|INTEGRATION_FAIL' "$TAMU_INTEGRATION_OUTPUT/run.log"; then failed=1; fi
+          done
+          test "$failed" -eq 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TAMU3D-oracle-first-gate
+          path: ${{ runner.temp }}/integration/
+          if-no-files-found: error
