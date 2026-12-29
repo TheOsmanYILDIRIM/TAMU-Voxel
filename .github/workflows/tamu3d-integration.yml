@@ -82,6 +82,12 @@ jobs:
           set -euo pipefail
           timeout 240 godot --headless --editor --path . --import 2>&1 | tee "$RUNNER_TEMP/integration/asset-import.log"
           if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed loading resource' "$RUNNER_TEMP/integration/asset-import.log"; then exit 1; fi
+      - name: Unmodified 49-action regression
+        run: |
+          set -euo pipefail
+          timeout 120 godot --headless --audio-driver Dummy --path . -s res://voxel3d/tests/o01_action_test.gd 2>&1 | tee "$RUNNER_TEMP/integration/o01-action.log"
+          grep -Fx 'O01_ACTION_FAILURES=0 clips=49' "$RUNNER_TEMP/integration/o01-action.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|Compile Error|FAIL:' "$RUNNER_TEMP/integration/o01-action.log"; then exit 1; fi
       - name: Actual candidate game paired render and support
         run: |
           set -euo pipefail
@@ -168,6 +174,13 @@ jobs:
           timeout 360 godot --headless --path . -s res://voxel3d/tests/smoke.gd 2>&1 | tee "$RUNNER_TEMP/integration/smoke.log"
           grep -F 'TAMU_VOXEL_SMOKE_FAILURES=0' "$RUNNER_TEMP/integration/smoke.log"
           if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' "$RUNNER_TEMP/integration/smoke.log"; then exit 1; fi
+      - name: Unmodified 49-action regression
+        working-directory: oracle
+        run: |
+          set -euo pipefail
+          timeout 120 godot --headless --audio-driver Dummy --path . -s res://voxel3d/tests/o01_action_test.gd 2>&1 | tee "$RUNNER_TEMP/integration/o01-action.log"
+          grep -Fx 'O01_ACTION_FAILURES=0 clips=49' "$RUNNER_TEMP/integration/o01-action.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|Compile Error|FAIL:' "$RUNNER_TEMP/integration/o01-action.log"; then exit 1; fi
       - name: Actual oracle game paired render and support
         working-directory: oracle
         run: |

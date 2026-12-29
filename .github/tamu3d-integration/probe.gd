@@ -1,6 +1,8 @@
 extends SceneTree
 # Same script on pinned main and candidate, no native classes in this fixture.
 const S=preload("res://voxel3d/scale.gd")
+const Character=preload("res://voxel3d/character.gd")
+const Action=preload("res://voxel3d/o01_action_player.gd")
 var game: Node3D
 var candidate:=false
 var output: String
@@ -42,6 +44,15 @@ func capture(tag: String) -> void:
 	var img:=root.get_texture().get_image()
 	check(img!=null and img.save_png(output+"/"+tag+".png")==OK,"capture "+tag)
 
+func rss_bytes() -> float:
+	var file:=FileAccess.open("/proc/self/status",FileAccess.READ)
+	if file==null: return -1.0
+	while not file.eof_reached():
+		var line:=file.get_line()
+		if line.begins_with("VmRSS:"):
+			return float(line.trim_prefix("VmRSS:").strip_edges().split(" ",false)[0])*1024.0
+	return -1.0
+
 func measure(tag: String) -> void:
 	# Warm the same view in both engines; do not benchmark shader compilation.
 	for i: int in range(30):
@@ -51,6 +62,9 @@ func measure(tag: String) -> void:
 	var calls: Array[float]=[]
 	var tris: Array[float]=[]
 	var cpu: Array[float]=[]
+	var rss: Array[float]=[]
+	var mem: Array[float]=[]
+	var video: Array[float]=[]
 	for i: int in range(120):
 		var start:=Time.get_ticks_usec()
 		await process_frame
@@ -59,12 +73,75 @@ func measure(tag: String) -> void:
 		calls.append(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
 		tris.append(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
 		cpu.append(Performance.get_monitor(Performance.TIME_PROCESS)*1000.0)
+		rss.append(rss_bytes())
+		mem.append(Performance.get_monitor(Performance.MEMORY_STATIC))
+		video.append(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED))
 	samples.sort()
 	cpu.sort()
 	calls.sort()
 	tris.sort()
-	report[tag]={"frame_ms_p50":samples[60],"frame_ms_p95":samples[113],"frame_ms_p99":samples[118],"cpu_ms_p50":cpu[60],"cpu_ms_p95":cpu[113],"cpu_ms_p99":cpu[118],"draw_p50":calls[60],"triangle_p50":tris[60],"static_bytes":Performance.get_monitor(Performance.MEMORY_STATIC),"render_bytes":Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)}
+	rss.sort()
+	mem.sort()
+	video.sort()
+	check(rss[0]>0.0,"Linux process RSS available")
+	report[tag]={"frame_ms_p50":samples[60],"frame_ms_p95":samples[113],"frame_ms_p99":samples[118],"cpu_ms_p50":cpu[60],"cpu_ms_p95":cpu[113],"cpu_ms_p99":cpu[118],"draw_p50":calls[60],"draw_p95":calls[113],"draw_p99":calls[118],"triangle_p50":tris[60],"triangle_p95":tris[113],"triangle_p99":tris[118],"rss_bytes_p50":rss[60],"rss_bytes_p95":rss[113],"rss_bytes_p99":rss[118],"static_bytes_p50":mem[60],"static_bytes_p95":mem[113],"static_bytes_p99":mem[118],"video_bytes_p50":video[60],"video_bytes_p95":video[113],"video_bytes_p99":video[118],"static_bytes":Performance.get_monitor(Performance.MEMORY_STATIC),"render_bytes":Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)}
 	await capture(tag)
+
+# Diagnostic poses use the actual in-world rig and terrain callback, not a separate model.
+# The authoritative player root and save data are untouched.
+func action_views(layer: String, world: Node3D, player: Node3D, camera: Camera3D) -> void:
+	var actor: Character=game.get("player_character")
+	check(is_instance_valid(actor),"actual player rig "+layer)
+	if not is_instance_valid(actor): return
+	var visual: Node3D=actor.get_parent()
+	var old_transform:=visual.transform
+	var position:=player.global_position
+	var floor_at:=Callable(world,"render_support_y" if world.has_method("render_support_y") else "surface_y_at")
+	var pose:=position
+	pose.y=float(floor_at.call(pose))
+	visual.global_position=pose
+	game.set_process(false)
+	camera.size=3.0
+	var samples:=0
+	var max_sole_error:=0.0
+	for clip: String in ["axe","pick","build"]:
+		for phase: float in [0.25,0.5,0.75]:
+			actor.reset_motion(pose,floor_at)
+			actor.advance(pose,1.0/60.0,floor_at,0.0)
+			check(actor.action_player.apply_stationary(clip,Action.duration(clip)*phase,1.0,0.0),"stationary actual rig "+clip)
+			actor.rig.force_update_all_bone_transforms()
+			for side: int in range(2):
+				var bone:=8 if side==0 else 14
+				var ankle:=actor.rig.to_global(actor.rig.get_bone_global_pose(bone).origin)
+				var target: Vector3=actor.foot[side]+Vector3.UP*0.15
+				var error:=ankle.distance_to(target)
+				max_sole_error=maxf(max_sole_error,error)
+				samples+=1
+				check(error<0.08,"actual stationary ankle contact "+layer+" "+clip+" "+str(error))
+			for yaw: int in [0,1,2,3]:
+				camera.position=pose+Vector3(0,1.8,4).rotated(Vector3.UP,float(yaw)*PI*0.5)
+				camera.look_at(pose+Vector3.UP*0.65)
+				await process_frame
+				await capture(layer+"-action-"+clip+"-"+str(int(phase*100))+"-yaw"+str(yaw))
+	actor.reset_motion(pose,floor_at)
+	for frame: int in range(36):
+		# Controlled visual gait sample at walking speed. It does not assert legal gameplay movement.
+		var moving_pose:=pose+Vector3(0,0,float(frame)*0.65/60.0)
+		moving_pose.y=float(floor_at.call(moving_pose))
+		visual.global_position=moving_pose
+		actor.advance(moving_pose,1.0/60.0,floor_at,0.0)
+		if frame in [8,17,26,35]:
+			for yaw: int in [0,1,2,3]:
+				camera.position=moving_pose+Vector3(0,1.8,4).rotated(Vector3.UP,float(yaw)*PI*0.5)
+				camera.look_at(moving_pose+Vector3.UP*0.65)
+				await process_frame
+				await capture(layer+"-gait-"+str(frame)+"-yaw"+str(yaw))
+	report[layer+"_action_contact"]={"samples":samples,"max_ankle_error_m":max_sole_error}
+	visual.transform=old_transform
+	actor.reset_motion(position,floor_at)
+	check(player.global_position.is_equal_approx(position),"diagnostic root unchanged")
+	game.set_process(true)
+	game.call("camera_follow")
 
 func run() -> void:
 	output=OS.get_environment("TAMU_INTEGRATION_OUTPUT")
@@ -120,6 +197,7 @@ func run() -> void:
 				if hit.has("position"): max_error=maxf(max_error,absf(float(hit.position.y)-expected))
 		check(max_error<0.08,"gameplay terrain support "+layer+" "+str(max_error))
 		report[layer+"_support_max_m"]=max_error
+		await action_views(layer,world,player,camera)
 		if layer=="surface":
 			var cell:=Vector2i(999,999)
 			for z: int in range(-3,4):
