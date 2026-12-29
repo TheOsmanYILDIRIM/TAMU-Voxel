@@ -11,7 +11,7 @@ permissions:
 jobs:
   cave:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -65,10 +65,18 @@ jobs:
       - name: Isolated cold warm resident peak memory and bounded publication
         run: |
           set -euo pipefail
-          for mode in candidate native; do
-            A3_BENCH_MODE="$mode" timeout 180 xvfb-run -a -s "-screen 0 540x960x24" /usr/bin/time -v godot --path "$RUNNER_TEMP/a3" --resolution 540x960 --windowed --audio-driver Dummy --disable-vsync -s res://voxel3d/tests/tamu3d_cave_bench.gd 2>&1 | tee "$RUNNER_TEMP/a3-results/bench-$mode.log"
+          for mode in baseline index_only direct collision_only candidate native; do
+            A3_BENCH_MODE="$mode" timeout 240 xvfb-run -a -s "-screen 0 540x960x24" /usr/bin/time -v godot --path "$RUNNER_TEMP/a3" --resolution 540x960 --windowed --audio-driver Dummy --disable-vsync -s res://voxel3d/tests/tamu3d_cave_bench.gd 2>&1 | tee "$RUNNER_TEMP/a3-results/bench-$mode.log"
             grep -q "TAMU_A3_BENCH mode=$mode failures=0" "$RUNNER_TEMP/a3-results/bench-$mode.log"
             ! grep -Eq 'SCRIPT ERROR|Parse Error|SHADER ERROR|A3 bench:' "$RUNNER_TEMP/a3-results/bench-$mode.log"
+          done
+      - name: Headless A/B retention comparison (no GL driver)
+        run: |
+          set -euo pipefail
+          for mode in baseline candidate; do
+            A3_BENCH_MODE="$mode" timeout 240 /usr/bin/time -v godot --headless --path "$RUNNER_TEMP/a3" -s res://voxel3d/tests/tamu3d_cave_bench.gd 2>&1 | tee "$RUNNER_TEMP/a3-results/headless-$mode.log"
+            grep -q "TAMU_A3_BENCH mode=$mode failures=0" "$RUNNER_TEMP/a3-results/headless-$mode.log"
+            ! grep -Eq 'SCRIPT ERROR|Parse Error|SHADER ERROR|A3 bench:' "$RUNNER_TEMP/a3-results/headless-$mode.log"
           done
       - uses: actions/upload-artifact@v4
         if: always()

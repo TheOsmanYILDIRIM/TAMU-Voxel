@@ -58,11 +58,14 @@ func verify_faces(data: Dictionary,source: RefCounted,neighbors: Dictionary={}) 
 		var ns: PackedVector3Array=a[Mesh.ARRAY_NORMAL]
 		var cs: PackedColorArray=a[Mesh.ARRAY_COLOR]
 		var indices: PackedInt32Array=a[Mesh.ARRAY_INDEX]
-		for i: int in range(0,vs.size(),4):
+		for k: int in range(0,indices.size(),6):
+			var i := indices[k]
 			var lo:=vs[i]/S.VOXEL_M
 			var hi:=lo
-			for j: int in range(i+1,i+4):
-				lo=lo.min(vs[j]/S.VOXEL_M); hi=hi.max(vs[j]/S.VOXEL_M)
+			for j: int in range(k+1,k+6):
+				var idx:=indices[j]
+				lo=lo.min(vs[idx]/S.VOXEL_M); hi=hi.max(vs[idx]/S.VOXEL_M)
+				check(ns[idx]==ns[i] and cs[idx]==cs[i],"exact indexed attributes")
 			var low:=Vector3i(roundi(lo.x),roundi(lo.y),roundi(lo.z))
 			var high:=Vector3i(roundi(hi.x),roundi(hi.y),roundi(hi.z))
 			var n:=Vector3i(ns[i])
@@ -85,10 +88,42 @@ func verify_faces(data: Dictionary,source: RefCounted,neighbors: Dictionary={}) 
 						seen[key]=true
 						check(cell.y>=0 and cell.y<height and (outside.y<0 or outside.y>=oh),"exposure")
 						check(int(source.type_at(p,cell.y,height))==id,"material ID")
-			var k:=i/4*6
 			var cross: Vector3=(vs[indices[k+1]]-vs[indices[k]]).cross(vs[indices[k+2]]-vs[indices[k]])
 			check(cross.dot(ns[i])<0.0,"clockwise front face")
+			var cross2: Vector3=(vs[indices[k+4]]-vs[indices[k+3]]).cross(vs[indices[k+5]]-vs[indices[k+3]])
+			check(cross2.dot(ns[i])<0.0,"second clockwise triangle")
 	check(seen.size()==expected and int(data.metrics.unit_face_area)==expected,"all exposed unit faces exactly once")
+	# Compare collision union, not just a sampled ray: exact axis-aligned
+	# rectangular coverage, winding, no duplicate or hidden unit face.
+	var collision_seen: Dictionary={}
+	for entry: Dictionary in data.chunks:
+		if not entry.has("collision_faces"): continue
+		var faces: PackedVector3Array=entry.collision_faces
+		check(faces.size()%6==0,"collision triangle pairs")
+		for k: int in range(0,faces.size(),6):
+			var lo:=faces[k]/S.VOXEL_M
+			var hi:=lo
+			for j: int in range(k+1,k+6):
+				lo=lo.min(faces[j]/S.VOXEL_M); hi=hi.max(faces[j]/S.VOXEL_M)
+			var low:=Vector3i(roundi(lo.x),roundi(lo.y),roundi(lo.z))
+			var high:=Vector3i(roundi(hi.x),roundi(hi.y),roundi(hi.z))
+			var n:=Vector3i(-(faces[k+1]-faces[k]).cross(faces[k+2]-faces[k]).normalized().round())
+			var axis:=0 if n.x!=0 else (1 if n.y!=0 else 2)
+			var face:=axis*2+(1 if n[axis]>0 else 0)
+			var area: float=0.0
+			for j: int in [k,k+3]:
+				var cross: Vector3=(faces[j+1]-faces[j]).cross(faces[j+2]-faces[j])
+				check(cross.dot(Vector3(n))<0.0,"collision winding")
+				area+=cross.length()*0.5/(S.VOXEL_M*S.VOXEL_M)
+			var u: int=(axis+1)%3; var v: int=(axis+2)%3
+			check(low[axis]==high[axis] and high[u]>low[u] and high[v]>low[v] and absf(area-(high[u]-low[u])*(high[v]-low[v]))<0.01,"collision exact rectangle")
+			for z: int in range(low.z,maxi(high.z,low.z+1)):
+				for y: int in range(low.y,maxi(high.y,low.y+1)):
+					for x: int in range(low.x,maxi(high.x,low.x+1)):
+						var key:=Vector4i(x,y,z,face)
+						check(seen.has(key) and not collision_seen.has(key),"collision exact exposed face")
+						collision_seen[key]=true
+	check(collision_seen.size()==seen.size(),"collision full coverage")
 
 func verify_facts(a: RefCounted,b: RefCounted) -> void:
 	check(a.base_levels==b.base_levels and a.land_types==b.land_types and a.rock_types==b.rock_types and a.roof_levels==b.roof_levels and a.fluid_levels==b.fluid_levels,"exact packed cave facts")

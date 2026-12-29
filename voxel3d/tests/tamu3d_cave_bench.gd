@@ -47,19 +47,26 @@ func candidate_cycle(label: String) -> void:
 	var start:=Time.get_ticks_usec()
 	sample.configure(20261205,true)
 	var facts_us:=Time.get_ticks_usec()-start
-	var data:=Backend.prepare_page(sample,{},"cave",Vector2i.ZERO,1)
-	snapshot(label+"_prepared",{"facts_us":facts_us,"prepare_us":data.metrics.prepare_us})
+	var variant: String="optimized" if mode=="candidate" else mode
+	var data:=Backend.prepare_page(sample,{},"cave",Vector2i.ZERO,1,{},variant)
+	var prepared:=data.metrics.duplicate()
+	prepared["facts_us"]=facts_us
+	snapshot(label+"_prepared",prepared)
 	var node:=Backend.new(); scene.add_child(node)
 	node.set_view(Vector3.ZERO,100,100)
 	assert_ok(node.publish_page(data,1),"begin")
 	data.clear()
 	var intervals: Array[int]=[]
+	var count:=0
 	while true:
 		var began:=Time.get_ticks_usec()
 		var done:=node.pump_publish(1,1,2000)
 		await process_frame
 		intervals.append(Time.get_ticks_usec()-began)
+		count+=1
+		if count==50: snapshot(label+"_half_staged")
 		if done: break
+	snapshot(label+"_fully_staged")
 	assert_ok(Backend.commit_group([node],1),"commit")
 	await settle()
 	assert_ok(ray_ok(),"resident ray")
@@ -124,8 +131,8 @@ func run() -> void:
 		oracle=script.new()
 	await settle()
 	snapshot("baseline")
-	for label: String in ["cold","rebuild"]:
-		if mode=="candidate": await candidate_cycle(label)
+	for label: String in ["cold","rebuild","rebuild2"]:
+		if mode!="native": await candidate_cycle(label)
 		else: await native_cycle(label)
 	print("TAMU_A3_BENCH mode=",mode," failures=",int(failed))
 	quit(1 if failed else 0)
