@@ -7,6 +7,7 @@ var failures: int=0
 var checked: int=0
 var out: String
 var oracle_mode: bool=false
+var frozen_water: Shader
 
 func _initialize() -> void:
 	call_deferred("run")
@@ -102,7 +103,7 @@ func ray_facts(scene: Node3D,source: RefCounted) -> void:
 			hit=ray(scene,from,to)
 			check(not hit.is_empty() and absf(float(hit.get("position",Vector3.ZERO).x)-(x+1)*S.VOXEL_M)<0.02,"vertical wall collision")
 
-func capture(scene: Node3D,cam: Camera3D,source: RefCounted,label: String) -> void:
+func capture(_scene: Node3D,cam: Camera3D,source: RefCounted,label: String) -> void:
 	for zoom: int in [14,24]:
 		for angle: int in [45,135,225,315]:
 			var r:=deg_to_rad(float(angle))
@@ -118,11 +119,22 @@ func capture(scene: Node3D,cam: Camera3D,source: RefCounted,label: String) -> vo
 			for i: int in range(20): await RenderingServer.frame_post_draw
 			print("TAMU_A3_VIEW ",JSON.stringify({"label":label,"zoom":zoom,"angle":angle,"wall_ms_per_frame":float(Time.get_ticks_usec()-start)/20000.0,"draws":Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),"primitives":Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),"static_bytes":Performance.get_monitor(Performance.MEMORY_STATIC)}))
 
+# Freeze only the fixture water animation for pixel-equivalent comparison.
+# Production shaders remain unchanged; prior dynamic renders were also captured.
+func freeze_water(node: Node3D) -> void:
+	for child: Node in node.get_children():
+		if child is MeshInstance3D:
+			var mat := child.material_override as ShaderMaterial
+			if mat!=null and mat.shader.resource_path=="res://voxel3d/water.gdshader":
+				mat.shader=frozen_water
+
 func run() -> void:
 	oracle_mode=OS.get_environment("A3_NATIVE_ORACLE")=="1"
 	out=OS.get_environment("A3_OUT")
 	if out.is_empty(): out="user://a3"
 	DirAccess.make_dir_recursive_absolute(out)
+	frozen_water=Shader.new()
+	frozen_water.code=FileAccess.get_file_as_string("res://voxel3d/water.gdshader").replace("TIME","2.0")
 	var scene:=Node3D.new(); root.add_child(scene)
 	var env:=WorldEnvironment.new(); env.environment=Environment.new()
 	env.environment.background_mode=Environment.BG_COLOR
@@ -147,11 +159,17 @@ func run() -> void:
 		var data:=Backend.prepare_page(sample,{},"cave",Vector2i.ZERO,1)
 		check(not data.is_empty(),"worker result")
 		verify_faces(data,source)
+		if oracle_mode and not legacy:
+			var old_water: Dictionary=oracle.water_data_reference(source,{})
+			check(data.water.wet==old_water.wet and data.water.quads==old_water.quads,"water coverage")
+			check(data.water.arrays[Mesh.ARRAY_VERTEX]==old_water.vertices and data.water.arrays[Mesh.ARRAY_COLOR]==old_water.colors and data.water.arrays[Mesh.ARRAY_NORMAL]==old_water.normals,"exact water arrays")
 		var candidate:=Backend.new()
 		scene.add_child(candidate)
 		candidate.set_view(Vector3.ZERO,100.0,100.0)
 		check(not candidate.publish_page(data,0),"stale epoch rejected")
 		check(candidate.publish_page(data,1),"publish")
+		data.clear() # release worker transfer arrays before steady state measurement
+		freeze_water(candidate)
 		check(not candidate.apply_patch(Vector2i.ZERO,1,2),"cave edit rejected")
 		await physics_frame
 		await physics_frame
@@ -166,11 +184,11 @@ func run() -> void:
 		var tag: String="v3" if legacy else "v4"
 		if DisplayServer.get_name()!="headless": await capture(scene,cam,source,tag+"-candidate")
 		candidate.free()
-		data.clear()
 		await physics_frame; await physics_frame
 		if oracle_mode:
 			var reference: Node3D=oracle.make_reference(source)
 			scene.add_child(reference)
+			freeze_water(reference)
 			var deadline:=Time.get_ticks_msec()+90000
 			while Time.get_ticks_msec()<deadline and not oracle.ready(reference,source):
 				await create_timer(0.25).timeout

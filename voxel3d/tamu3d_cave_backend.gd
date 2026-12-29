@@ -78,6 +78,10 @@ static func column_height(source: RefCounted,p: Vector2i) -> int:
 
 # Pure packed arrays; worker-safe. Chunks own only their exposed faces.
 # At internal chunk seams sample the same page, never emit internal walls.
+static func cached_height(heights: PackedByteArray,p: Vector2i) -> int:
+	var stride := S.SECTOR_VOXELS+2
+	return int(heights[(p.y+S.VOXEL_HALF+1)*stride+p.x+S.VOXEL_HALF+1])
+
 static func prepare_page(source: RefCounted,edits: Dictionary,layer: String,sector: Vector2i,revision: int) -> Dictionary:
 	if source==null or not source.cave or layer!="cave" or source.edits!=edits: return {}
 	if not source.legacy and source.voxel_origin!=sector*S.SECTOR_VOXELS: return {}
@@ -86,7 +90,12 @@ static func prepare_page(source: RefCounted,edits: Dictionary,layer: String,sect
 	var total_triangles := 0
 	var total_vertices := 0
 	var total_area := 0
-	var limit: int=source.height_limit()
+	var stride := S.SECTOR_VOXELS+2
+	var heights := PackedByteArray()
+	heights.resize(stride*stride)
+	for z: int in range(-S.VOXEL_HALF,S.VOXEL_HALF):
+		for x: int in range(-S.VOXEL_HALF,S.VOXEL_HALF):
+			heights[(z+S.VOXEL_HALF+1)*stride+x+S.VOXEL_HALF+1]=column_height(source,Vector2i(x,z))
 	for z0: int in range(-S.VOXEL_HALF,S.VOXEL_HALF,CHUNK):
 		for x0: int in range(-S.VOXEL_HALF,S.VOXEL_HALF,CHUNK):
 			var b := Builder.new()
@@ -96,7 +105,7 @@ static func prepare_page(source: RefCounted,edits: Dictionary,layer: String,sect
 			for z: int in range(CHUNK):
 				for x: int in range(CHUNK):
 					var p := Vector2i(x0+x,z0+z)
-					var h := column_height(source,p)
+					var h := cached_height(heights,p)
 					if h<=0: continue
 					top[z*CHUNK+x]=(h<<5)|int(source.type_at(p,h-1,h))
 					bottom[z*CHUNK+x]=int(source.type_at(p,0,h))
@@ -105,17 +114,28 @@ static func prepare_page(source: RefCounted,edits: Dictionary,layer: String,sect
 			b.rectangles(bottom,CHUNK,CHUNK,origin,Vector3.RIGHT,Vector3.BACK,Vector3.DOWN)
 			for direction: Vector2i in [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]:
 				for plane: int in range(CHUNK):
-					var mask := PackedInt32Array()
-					mask.resize(CHUNK*limit)
+					var low := 256
+					var high := 0
 					for u: int in range(CHUNK):
 						var p := Vector2i(x0+plane,z0+u) if direction.x!=0 else Vector2i(x0+u,z0+plane)
-						var h := column_height(source,p)
-						var other := column_height(source,p+direction)
+						var h := cached_height(heights,p)
+						var other := cached_height(heights,p+direction)
+						if h>other:
+							low=mini(low,other)
+							high=maxi(high,h)
+					if high<=low: continue
+					var span := high-low
+					var mask := PackedInt32Array()
+					mask.resize(CHUNK*span)
+					for u: int in range(CHUNK):
+						var p := Vector2i(x0+plane,z0+u) if direction.x!=0 else Vector2i(x0+u,z0+plane)
+						var h := cached_height(heights,p)
+						var other := cached_height(heights,p+direction)
 						for y: int in range(other,h):
-							mask[y*CHUNK+u]=int(source.type_at(p,y,h))
+							mask[(y-low)*CHUNK+u]=int(source.type_at(p,y,h))
 					var n := Vector3(direction.x,0,direction.y)
 					var o := Vector3(x0+plane+(1 if direction.x>0 else 0),0,z0) if direction.x!=0 else Vector3(x0,0,z0+plane+(1 if direction.y>0 else 0))
-					b.rectangles(mask,CHUNK,limit,o,Vector3.BACK if direction.x!=0 else Vector3.RIGHT,Vector3.UP,n)
+					b.rectangles(mask,CHUNK,span,o+Vector3.UP*low,Vector3.BACK if direction.x!=0 else Vector3.RIGHT,Vector3.UP,n)
 			total_triangles+=b.indices.size()/3
 			total_vertices+=b.vertices.size()
 			total_area+=b.area
