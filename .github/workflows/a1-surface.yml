@@ -58,7 +58,7 @@ jobs:
             if ! timeout 300 xvfb-run -a -s "-screen 0 540x${height}x24" godot --path "$RUNNER_TEMP/a1-surface-project" --resolution "540x$height" --windowed --audio-driver Dummy --disable-vsync 2>&1 | tee "$A1_OUTPUT/run.log"; then failed=1; fi
             if ! grep -F A1_SURFACE_REPORT "$A1_OUTPUT/run.log"; then failed=1; fi
             if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|A1_FAIL|A1 native|A1 height map upload|validate_map_size|Failed to load GDExtension' "$A1_OUTPUT/run.log"; then failed=1; fi
-            if ! python3 -c 'import json,os,struct,sys; from pathlib import Path; d=Path(os.environ["A1_OUTPUT"]); r=json.load(open(d/"report.json")); assert r["failures"]==0 and r["renderer"]=="gl_compatibility" and r["physics_engine"]=="Jolt Physics"; assert len(list(d.glob("*.png")))==12; assert all(struct.unpack(">II",p.read_bytes()[16:24])==(540,int(sys.argv[1])) for p in d.glob("*.png"))' "$height"; then failed=1; fi
+            if ! python3 -c 'import json,os,struct,sys; from pathlib import Path; d=Path(os.environ["A1_OUTPUT"]); r=json.load(open(d/"report.json")); assert r["failures"]==0 and r["renderer"]=="gl_compatibility" and r["physics_engine"]=="Jolt Physics"; assert len(list(d.glob("*.png")))==13; assert all(struct.unpack(">II",p.read_bytes()[16:24])==(540,int(sys.argv[1])) for p in d.glob("*.png"))' "$height"; then failed=1; fi
           done
           test "$failed" -eq 0
       - name: Install verified official Android debug template

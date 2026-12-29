@@ -62,6 +62,19 @@ func _ready() -> void:
 	m.set("auto_shader_enabled",false)
 	m.set("shader_override",SURFACE_SHADER)
 	m.set("shader_override_enabled",true)
+	# Terrain3D injects checkered debug view whenever asset count is zero.
+	# One valid native asset suppresses it; custom shader uses original detail PNGs.
+	var asset: Object=ClassDB.instantiate("Terrain3DTextureAsset")
+	var albedo:=Image.create_empty(64,64,false,Image.FORMAT_RGBA8)
+	albedo.fill(Color(0.8,0.8,0.8,0.5))
+	albedo.generate_mipmaps()
+	var normal:=Image.create_empty(64,64,false,Image.FORMAT_RGBA8)
+	normal.fill(Color(0.5,0.5,1.0,0.8))
+	normal.generate_mipmaps()
+	asset.set("albedo_texture",ImageTexture.create_from_image(albedo))
+	asset.set("normal_texture",ImageTexture.create_from_image(normal))
+	terrain.get("assets").call("set_texture_asset",0,asset)
+	m.set("show_checkered",false)
 	for name: String in DETAIL_NAMES:
 		m.call("set_shader_param",name,load("res://voxel3d/"+name+".png"))
 	m.call("set_shader_param","terrain_v4",true)
@@ -110,7 +123,7 @@ static func prepare_page(facts: Dictionary, edits: Dictionary, layer: String, se
 	if layer!="surface" or not S.valid_sector(sector) or not facts.has(sector): return {}
 	var source: Object = facts[sector]
 	if source.get("cave") or source.get("legacy") or source.get("voxel_origin")!=sector*320: return {}
-	for d: Vector2i in [Vector2i.ZERO,Vector2i.LEFT,Vector2i.UP,Vector2i(-1,-1)]:
+	for d: Vector2i in [Vector2i.ZERO,Vector2i.LEFT,Vector2i.UP,Vector2i.RIGHT,Vector2i.DOWN,Vector2i(-1,-1)]:
 		if not facts.has(sector+d): return {}
 	var base: PackedByteArray = source.get("base_levels")
 	var ids: PackedByteArray = source.get("land_types")
@@ -127,6 +140,8 @@ static func prepare_page(facts: Dictionary, edits: Dictionary, layer: String, se
 			if not is_finite(y): return {}
 			heights[z*SIDE+x]=y
 	var page: Dictionary={"sector":sector,"epoch":page_epoch,"revision":-1,"base":base.duplicate(),"ids":ids.duplicate(),"fluid":fluid.duplicate(),"smooth":heights,"edits":edits.duplicate(true)}
+	page["halo"]=_water_halo(facts,sector)
+	page["water_rows"]=[]
 	page["water"]=_water_data(page)
 	return page
 
@@ -134,7 +149,25 @@ static func _column_height(page: Dictionary, x: int, z: int) -> int:
 	var nav := Vector2i(floori(float(x-160)/4.0),floori(float(z-160)/4.0))
 	return clampi(int(page.base[z*320+x])+int(page.edits.get(S.key(nav),0)),1,Rules.MAX_Y)
 
+static func _water_halo(facts: Dictionary, sector: Vector2i) -> Dictionary:
+	var result: Dictionary={}
+	for d: Vector2i in [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]:
+		var src: Object=facts[sector+d]
+		var strip:=PackedInt32Array()
+		strip.resize(320)
+		for i: int in range(320):
+			var cell:=Vector2i(i-160,i-160)
+			if d.x!=0: cell.x=159 if d.x<0 else -160
+			else: cell.y=159 if d.y<0 else -160
+			strip[i]=src.call("fluid_at",cell,src.call("height_at",cell))
+		result[d]=strip
+	return result
+
 static func _fluid(page: Dictionary,x: int,z: int) -> int:
+	if x<0 and z>=0 and z<320: return page.halo[Vector2i.LEFT][z]
+	if x>=320 and z>=0 and z<320: return page.halo[Vector2i.RIGHT][z]
+	if z<0 and x>=0 and x<320: return page.halo[Vector2i.UP][x]
+	if z>=320 and x>=0 and x<320: return page.halo[Vector2i.DOWN][x]
 	if x<0 or z<0 or x>=320 or z>=320: return NO_FLUID
 	var i := z*320+x
 	var h := _column_height(page,x,z)
@@ -142,49 +175,53 @@ static func _fluid(page: Dictionary,x: int,z: int) -> int:
 	if level==NO_FLUID and h<Rules.SEA and int(page.ids[i])!=23: level=Rules.SEA
 	return level if level!=NO_FLUID and absi(level)>h else NO_FLUID
 
-static func _water_data(page: Dictionary) -> Dictionary:
-	var levels := PackedInt32Array()
-	levels.resize(322*322)
-	levels.fill(NO_FLUID)
-	var styles := PackedByteArray()
-	styles.resize(320*320)
-	for z: int in range(320):
-		for x: int in range(320):
-			var level := _fluid(page,x,z)
-			levels[(z+1)*322+x+1]=level
-			if level!=NO_FLUID: styles[z*320+x]=clampi(absi(level)-_column_height(page,x,z)+1,0,4)
-	for z: int in range(320):
-		for x: int in range(320):
-			var i := (z+1)*322+x+1
-			var level := levels[i]
-			if level==NO_FLUID: continue
-			if levels[i-1]!=level or levels[i+1]!=level or levels[i-322]!=level or levels[i+322]!=level: styles[z*320+x]|=8
-	var vertices := PackedVector3Array()
-	var colors := PackedColorArray()
-	var normals := PackedVector3Array()
+static func _style(page: Dictionary,x: int,z: int,level: int) -> int:
+	var edge: bool=_fluid(page,x-1,z)!=level or _fluid(page,x+1,z)!=level or _fluid(page,x,z-1)!=level or _fluid(page,x,z+1)!=level
+	return clampi(absi(level)-_column_height(page,x,z)+1,0,4)+(8 if edge else 0)
+
+static func _water_row(page: Dictionary,z: int) -> Dictionary:
+	var vertices:=PackedVector3Array()
+	var colors:=PackedColorArray()
+	var x: int=0
 	var wet: int=0
-	for z: int in range(320):
-		var x: int=0
-		while x<320:
-			var level := levels[(z+1)*322+x+1]
-			if level==NO_FLUID:
-				x+=1
-				continue
-			var first := x
-			var code := int(styles[z*320+x])
+	while x<320:
+		var level:=_fluid(page,x,z)
+		if level==NO_FLUID:
 			x+=1
-			while x<320 and levels[(z+1)*322+x+1]==level and int(styles[z*320+x])==code: x+=1
-			var style := Color(float(code&7)/4.0,1.0 if (code&8)!=0 else 0.0,1.0 if level<0 else 0.0)
-			var y := float(absi(level))*0.2+0.025
-			var a := Vector3((first-160)*0.2,y,(z-160)*0.2)
-			var b := Vector3((x-160)*0.2,y,(z-160)*0.2)
-			var c := Vector3(b.x,y,a.z+0.2)
-			var d := Vector3(a.x,y,c.z)
-			for point: Vector3 in [a,b,c,a,c,d]:
-				vertices.append(point)
-				colors.append(style)
-				normals.append(Vector3.UP)
-			wet+=x-first
+			continue
+		var first:=x
+		var code:=_style(page,x,z,level)
+		x+=1
+		while x<320 and _fluid(page,x,z)==level and _style(page,x,z,level)==code: x+=1
+		var style:=Color(float(code&7)/4.0,1.0 if (code&8)!=0 else 0.0,1.0 if level<0 else 0.0)
+		var y:=float(absi(level))*0.2+0.025
+		var a:=Vector3((first-160)*0.2,y,(z-160)*0.2)
+		var b:=Vector3((x-160)*0.2,y,a.z)
+		var c:=Vector3(b.x,y,a.z+0.2)
+		var d:=Vector3(a.x,y,c.z)
+		for point: Vector3 in [a,b,c,a,c,d]:
+			vertices.append(point)
+			colors.append(style)
+		wet+=x-first
+	return {"vertices":vertices,"colors":colors,"wet":wet}
+
+static func _water_data(page: Dictionary,z0: int=0,z1: int=320) -> Dictionary:
+	var rows: Array=page.water_rows
+	if rows.size()!=320:
+		rows.resize(320)
+		z0=0
+		z1=320
+	for z: int in range(maxi(z0,0),mini(z1,320)): rows[z]=_water_row(page,z)
+	var vertices:=PackedVector3Array()
+	var colors:=PackedColorArray()
+	var wet: int=0
+	for row: Dictionary in rows:
+		vertices.append_array(row.vertices)
+		colors.append_array(row.colors)
+		wet+=int(row.wet)
+	var normals:=PackedVector3Array()
+	normals.resize(vertices.size())
+	normals.fill(Vector3.UP)
 	return {"vertices":vertices,"colors":colors,"normals":normals,"wet":wet,"quads":vertices.size()/6.0}
 
 func publish_page(page: Dictionary) -> bool:
@@ -424,8 +461,22 @@ func apply_patch(nav_cell: Vector2i, delta: int, revision: int) -> bool:
 			var i:=z*320+x
 			if page.fluid[i]!=NO_FLUID or _column_height(page,x,z)<Rules.SEA+2: water_changed=true
 	if water_changed:
-		page.water=_water_data(page)
+		var row0:=local.y*4+160
+		page.water=_water_data(page,row0-1,row0+5)
 		_install_water(k)
+		# Border edits also change the adjacent page shoreline; update only touched rows.
+		for d: Vector2i in [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]:
+			if not pages.has(k+d): continue
+			if (d.x<0 and local.x!=-40) or (d.x>0 and local.x!=39) or (d.y<0 and local.y!=-40) or (d.y>0 and local.y!=39): continue
+			var neighbour: Dictionary=pages[k+d]
+			var strip: PackedInt32Array=neighbour.halo[-d]
+			var first:=local.y*4+160 if d.x!=0 else local.x*4+160
+			for i: int in range(first,first+4):
+				strip[i]=_fluid(page,0 if d.x<0 else (319 if d.x>0 else i),0 if d.y<0 else (319 if d.y>0 else i))
+			neighbour.halo[-d]=strip
+			var nr0:=first if d.x!=0 else (319 if d.y<0 else 0)
+			neighbour.water=_water_data(neighbour,nr0,nr0+(4 if d.x!=0 else 1))
+			if active.has(k+d): _install_water(k+d)
 	counters.full_edit_us=Time.get_ticks_usec()-t
 	return true
 

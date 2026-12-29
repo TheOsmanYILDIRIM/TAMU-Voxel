@@ -18,8 +18,8 @@ func check(ok: bool,reason: String) -> void:
 
 func make_sources() -> Dictionary:
 	var result: Dictionary={}
-	for z: int in range(-1,2):
-		for x: int in range(-1,2):
+	for z: int in range(-1,3):
+		for x: int in range(-1,3):
 			var s:=Source.new()
 			s.configure(20261205,false,{},false,Vector2i(x,z))
 			result[Vector2i(x,z)]=s
@@ -172,6 +172,16 @@ func _ready() -> void:
 	check(backend.active.size()==4,"four active pages")
 	check(int(backend.terrain.get("region_size"))==64,"actual native region 64 vertices")
 	check(data.get("region_locations").size()==16,"sixteen 32m native regions")
+	var mat: Object=backend.terrain.get("material")
+	check(not bool(mat.get("show_checkered")),"native checkered debug off")
+	check(bool(mat.get("shader_override_enabled")),"custom material active")
+	for k: Vector2i in backend.active:
+		for d: Vector2i in [Vector2i.RIGHT,Vector2i.DOWN]:
+			if not backend.pages.has(k+d): continue
+			var a: Dictionary=backend.pages[k]
+			var b: Dictionary=backend.pages[k+d]
+			for i: int in range(320):
+				check(int(a.halo[d][i])==Backend._fluid(b,0 if d.x>0 else i,0 if d.y>0 else i),"water halo parity")
 	for k: Vector2i in backend.active:
 		var page: Dictionary=backend.pages[k]
 		for z: int in [0,1,63,64,127]:
@@ -191,6 +201,18 @@ func _ready() -> void:
 	report["seam24"]=await capture("seam24")
 	await view(center,14.0,Vector3(34,33.8,34))
 	report["center14"]=await capture("center14")
+	# Dry 20cm patch visible on land, in addition to the original wet corner test.
+	var dry_nav:=Vector2i.ZERO
+	var dry_center:=Vector3(0.4,center.y,0.4)
+	var dry_original:=ray_at(dry_center)
+	check(backend.apply_patch(dry_nav,-1,1),"dry dig")
+	await settle()
+	check(ray_at(dry_center)<dry_original-0.05,"dry dig response")
+	report["dry_dig_us"]=backend.statistics().full_edit_us
+	await capture("dry-dig14")
+	check(backend.apply_patch(dry_nav,1,2),"dry restore")
+	await settle()
+	check(absf(ray_at(dry_center)-dry_original)<0.001,"dry restore exact")
 	await view(center,24.0,Vector3(34,33.8,34))
 	report["center24"]=await capture("center24")
 	var rugged:=Vector3(10,0,-8)
@@ -203,7 +225,7 @@ func _ready() -> void:
 	var nav:=Vector2i(40,40)
 	var patch_center:=Vector3(32.4,seam.y,32.4)
 	var original: float=ray_at(patch_center)
-	check(backend.apply_patch(nav,-1,1),"dig")
+	check(backend.apply_patch(nav,-1,3),"dig")
 	await settle()
 	var dug: float=ray_at(patch_center)
 	check(dug<original-0.05,"visible dig response")
@@ -211,17 +233,17 @@ func _ready() -> void:
 	report["dig_edit_us"]=backend.statistics().edit_us
 	report["dig_full_edit_us"]=backend.statistics().full_edit_us
 	report["dig"]=await capture("dig14")
-	check(not backend.apply_patch(nav,-1,2),"depth limit")
-	check(not backend.apply_patch(nav,1,1),"stale revision")
-	check(backend.apply_patch(nav,1,2),"restore")
+	check(not backend.apply_patch(nav,-1,4),"depth limit")
+	check(not backend.apply_patch(nav,1,3),"stale revision")
+	check(backend.apply_patch(nav,1,4),"restore")
 	await settle()
 	check(absf(ray_at(patch_center)-original)<0.001,"exact restore")
-	check(backend.apply_patch(nav,1,3),"fill")
+	check(backend.apply_patch(nav,1,5),"fill")
 	await settle()
 	check(ray_at(patch_center)>original+0.05,"visible fill response")
 	report["fill_rays"]=rays(seam,"fill")
 	report["fill"]=await capture("fill14")
-	check(backend.apply_patch(nav,-1,4),"restore fill")
+	check(backend.apply_patch(nav,-1,6),"restore fill")
 	await settle()
 	report["restore_rays"]=rays(seam,"restore")
 	check(absf(ray_at(patch_center)-original)<0.001,"restored")
