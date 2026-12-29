@@ -199,6 +199,35 @@ func run() -> void:
 	var stats := cache.stats()
 	check(int(stats["pages"])<=Sampler.SnapshotCache.MAX_PAGES and int(stats["payload_bytes"])<=Sampler.SnapshotCache.MAX_PAYLOAD_BYTES,"bounded cache")
 	hot.clear()
+	# Measure lower concurrency without changing the sampler or existing checks.
+	# All cases start with an empty cache; retain the same reference pages.
+	for workers: int in [1,2]:
+		token=cache.advance_epoch(true)
+		started=Time.get_ticks_usec()
+		cpu=cpu_ticks()
+		memory=mem_bytes()
+		var low := coordinator.prepare_batch(SEED,sectors,cache,token,workers)
+		metrics("candidate_cold_9_workers_"+str(workers),started,cpu,memory,low,cache)
+		check(low.size()==9,"lower concurrency batch")
+		if low.size()!=9:
+			quit(1)
+			return
+		for i: int in range(9):
+			compare(reference_pages[i],low[i],"lower concurrency "+str(workers)+":"+str(i))
+		low.clear()
+		started=Time.get_ticks_usec()
+		cpu=cpu_ticks()
+		memory=mem_bytes()
+		var low_hot := coordinator.prepare_batch(SEED,sectors,cache,token,workers)
+		metrics("candidate_warm_9_workers_"+str(workers),started,cpu,memory,low_hot,cache)
+		check(low_hot.size()==9,"lower concurrency warm batch")
+		if low_hot.size()!=9:
+			quit(1)
+			return
+		for i: int in range(9):
+			compare(reference_pages[i],low_hot[i],"lower concurrency warm "+str(workers)+":"+str(i))
+			check(low_hot[i].cache_hit,"lower concurrency hit")
+		low_hot.clear()
 	# Same sector, alternate seed; no stale hit and no neighboring seed reuse.
 	var different := Sampler.new()
 	check(different.configure_cached(SEED+1,false,{},false,sectors[0],cache,token),"different seed")
