@@ -100,6 +100,15 @@ jobs:
             if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|INTEGRATION_FAIL' "$TAMU_INTEGRATION_OUTPUT/run.log"; then failed=1; fi
           done
           test "$failed" -eq 0
+      - name: Wide game and 100-region native capacity gate
+        run: |
+          set -euo pipefail
+          cp .github/tamu3d-integration/wide.gd voxel3d/tests/tamu3d_wide.gd
+          export TAMU_WIDE_OUTPUT="$RUNNER_TEMP/integration/wide"
+          mkdir -p "$TAMU_WIDE_OUTPUT"
+          timeout 480 xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --resolution 1280x720 --windowed --audio-driver Dummy --disable-vsync -s res://voxel3d/tests/tamu3d_wide.gd 2>&1 | tee "$TAMU_WIDE_OUTPUT/run.log"
+          grep -Fx 'TAMU3D_WIDE_FAILURES=0' "$TAMU_WIDE_OUTPUT/run.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|Compile Error|SHADER ERROR|WIDE_FAIL' "$TAMU_WIDE_OUTPUT/run.log"; then exit 1; fi
       - name: Candidate real GL gameplay regression (V3 V4 streaming)
         run: |
           set -euo pipefail

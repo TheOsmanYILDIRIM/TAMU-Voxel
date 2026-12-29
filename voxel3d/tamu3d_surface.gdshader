@@ -64,13 +64,13 @@ uniform float grass_detail_strength : hint_range(0.0,1.0)=0.0;
 uniform float grass_tile_metres : hint_range(0.5,8.0)=2.0;
 
 uniform highp sampler2DArray a1_material_ids : filter_nearest, repeat_disable;
-uniform vec2 a1_page_keys[9];
+uniform vec2 a1_page_keys[25];
 uniform int a1_page_count = 0;
 uniform vec2 a1_origin_m = vec2(0.0);
 float a1_id(vec2 local_xz) {
     vec2 page=floor((local_xz+vec2(32.0))/64.0);
     ivec2 pixel=ivec2(clamp(floor((local_xz-page*64.0+vec2(32.0))/0.2),vec2(0.0),vec2(319.0)));
-    for (int i=0;i<9;i++) {
+    for (int i=0;i<25;i++) {
         if (i>=a1_page_count) break;
         if (all(equal(page,a1_page_keys[i]))) return floor(texelFetch(a1_material_ids,ivec3(pixel,i),0).r*255.0+0.5);
     }

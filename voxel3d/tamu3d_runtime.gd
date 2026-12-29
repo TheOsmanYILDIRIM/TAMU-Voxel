@@ -130,8 +130,8 @@ func set_frame(sector: Vector2i,local_anchor: Vector3,visual_m: float,collision_
 	collision_radius=collision_m
 	permit_worker=can_start
 	if headless or not configured: return
-	if visual_radius>48.0 and not is_cave:
-		if not errors.has("surface radius exceeds verified 48m"): errors.append("surface radius exceeds verified 48m")
+	if visual_radius>Surface.MAX_VISUAL_RADIUS and not is_cave:
+		if not errors.has("surface radius exceeds 120m"): errors.append("surface radius exceeds 120m")
 	if is_instance_valid(surface):
 		surface.allowed_pages=visible_pages.duplicate()
 		if is_instance_valid(camera) and surface.assigned_camera!=camera: surface.set_camera(camera)
@@ -316,7 +316,7 @@ func page_ready(k: Vector2i,bounds: AABB,needs_collision: bool) -> bool:
 		for node: Cave in cave_group:
 			if node.page==k: return node.is_ready(bounds,needs_collision)
 		return false
-	if not is_instance_valid(surface) or visual_radius>48.0: return false
+	if not is_instance_valid(surface) or visual_radius>Surface.MAX_VISUAL_RADIUS: return false
 	# Exact gameplay queries use the same facts, no need to wait for smooth physics.
 	var global_bounds:=AABB(bounds.position+Vector3(k.x*64.0,0,k.y*64.0),bounds.size)
 	if legacy:

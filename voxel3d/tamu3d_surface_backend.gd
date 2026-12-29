@@ -7,7 +7,10 @@ const Rules = preload("res://voxel3d/world_rules.gd")
 const STEP: float = 0.5
 const SIDE: int = 128
 const REGION: int = 64
-const MAX_ACTIVE: int = 9
+const MAX_ACTIVE: int = 25
+const MAX_VISUAL_RADIUS: float = 120.0
+const NATIVE_RETAIN_NORMAL: int = 48
+const NATIVE_RETAIN_WIDE: int = 112
 const MAX_WARM: int = 3
 const MAX_QUEUE: int = 3
 const NO_FLUID: int = Rules.NO_FLUID
@@ -464,6 +467,8 @@ func set_game_origin(sector: Vector2i) -> void:
 	integration_origin_locked=true
 	if sector==origin_sector: return
 	var started:=Time.get_ticks_usec()
+	var retained: Dictionary=terrain.get("data").call("get_regions_all")
+	counters["rebase_retained_regions"]=retained.size()
 	_reset_native()
 	origin_sector=sector
 	counters.rebase_count+=1
@@ -491,8 +496,14 @@ func _sync_view() -> void:
 	var pending_regions: int=0
 	for k: Vector2i in pages.keys():
 		if _desired(k) and not active.has(k): pending_regions+=4
-	if native_all.size()+pending_regions>48:
+	# Normal portrait keeps the proven 48-region retention cap. Wide view can
+	# legitimately request 25 pages (100 active regions), below the native 128 limit.
+	var retain_limit:=NATIVE_RETAIN_NORMAL if visual_radius<=48.0 else NATIVE_RETAIN_WIDE
+	if native_all.size()+pending_regions>retain_limit:
+		var reset_started:=Time.get_ticks_usec()
+		counters["retention_reset_regions"]=native_all.size()
 		_reset_native()
+		counters["retention_reset_peak_us"]=maxi(int(counters.get("retention_reset_peak_us",0)),Time.get_ticks_usec()-reset_started)
 		changed=true
 	focus.position=local_position(anchor_m)
 	for k: Vector2i in pages.keys():
@@ -559,7 +570,7 @@ func _process(_dt: float) -> void:
 
 func set_view(p: Vector3, visual_radius_m: float, collision_radius_m: float) -> void:
 	anchor_m=p
-	visual_radius=clampf(visual_radius_m,0.0,48.0)
+	visual_radius=clampf(visual_radius_m,0.0,MAX_VISUAL_RADIUS)
 	collision_radius=clampf(collision_radius_m,8.0,40.0)
 	if not is_instance_valid(terrain) or parked or disposed: return
 	if not native_collision_enabled:
