@@ -40,6 +40,13 @@ jobs:
           set -euo pipefail
           timeout 300 godot --headless --editor --path . --import 2>&1 | tee "$RUNNER_TEMP/integration/import.log"
           if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed loading resource|Failed to load GDExtension' "$RUNNER_TEMP/integration/import.log"; then exit 1; fi
+      - name: Check actual runtime script dependency graph
+        run: |
+          set -euo pipefail
+          for script in boot game world tamu3d_runtime tamu3d_surface_backend tamu3d_cave_backend; do
+            timeout 60 godot --headless --path . --check-only -s "res://voxel3d/$script.gd" 2>&1 | tee "$RUNNER_TEMP/integration/check-$script.log"
+            if grep -E 'SCRIPT ERROR|Parse Error|Failed loading resource|Failed to load script' "$RUNNER_TEMP/integration/check-$script.log"; then exit 1; fi
+          done
       - name: Assemble approved C03 offline mesh
         run: python tools/assemble_taskabuk_mesh.py
       - name: Bake native O01 source animations

@@ -78,7 +78,7 @@ func _ready() -> void:
 		var player: Node3D=game.get("player")
 		var terrain_ready:=false
 		if is_instance_valid(world) and is_instance_valid(player):
-			var v:=world.to_local(player.global_position)
+			var v: Vector3=world.to_local(player.global_position)
 			var area:=AABB(Vector3(v.x-10.0,maxf(0.0,v.y-1.6),v.z-10.0),Vector3(20,3.2,20))
 			terrain_ready=bool(world.call("terrain_ready",area,true))
 		if terrain_ready and bool(game.get("tree_bake_finished")):
