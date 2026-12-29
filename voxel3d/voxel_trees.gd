@@ -282,6 +282,7 @@ static func frame_bounds(bounds: AABB, direction: Vector3) -> Dictionary:
 	return {"center": center, "basis": basis, "span": half * 2.24}
 
 static func capture(host: Node, mesh: Mesh, direction: Vector3, light_basis: Basis, is_shadow: bool, resolution: int = SIZE, pose: Transform3D = Transform3D.IDENTITY, fixed_frame: Dictionary = {}) -> Dictionary:
+	if not capture_host_alive(host): return {}
 	var fit := frame_bounds(pose*mesh.get_aabb(), direction)
 	if not fixed_frame.is_empty():
 		fit["span"]=float(fixed_frame["span"])
@@ -321,7 +322,13 @@ static func capture(host: Node, mesh: Mesh, direction: Vector3, light_basis: Bas
 	cam.look_at(center, Vector3.UP)
 	cam.current = true
 	await RenderingServer.frame_post_draw
+	if not capture_host_alive(host) or not is_instance_valid(vp):
+		if is_instance_valid(vp): vp.queue_free()
+		return {}
 	await RenderingServer.frame_post_draw
+	if not capture_host_alive(host) or not is_instance_valid(vp):
+		if is_instance_valid(vp): vp.queue_free()
+		return {}
 	var img: Image = vp.get_texture().get_image()
 	vp.queue_free()
 	if img == null or img.is_empty():
@@ -491,8 +498,12 @@ static func batch_mesh(family: String,kind: String) -> Mesh:
 	if has_array_pair(family): return array_batch_meshes[baked[family][kind]["array_key"]]
 	return baked[family][kind]["mesh"]
 
+static func capture_host_alive(host: Node) -> bool:
+	return is_instance_valid(host) and host.is_inside_tree() and not host.is_queued_for_deletion()
+
 ## Called once from the persistent game node; headless tests use source meshes.
 static func prepare(host: Node) -> bool:
+	if not capture_host_alive(host): return false
 	if baked.size() == BAKE_FAMILIES.size():
 		return await prepare_wood_if_requested(host)
 	if load_packaged():
@@ -502,7 +513,10 @@ static func prepare(host: Node) -> bool:
 		var resolution := bake_size(family)
 		var mesh: Mesh = source(family)["full"] if sources.has(family) or family in Hybrid.VARIANTS else Hybrid.source(family)["full"]
 		var color := await capture(host, mesh, VIEW_DIR, light_basis, false,resolution)
+		# Cancel a destroyed game without clearing the replacement game's shared bake cache.
+		if not capture_host_alive(host): return false
 		var shadow := await capture(host, mesh, light_basis.z, light_basis, true,bake_size(family,"shadow"))
+		if not capture_host_alive(host): return false
 		if not sources.has(family): Hybrid.cache.erase(family)
 		if color.is_empty() or shadow.is_empty():
 			baked.clear()
@@ -649,6 +663,7 @@ static func trim_wood_cache(keep: String="") -> void:
 		wood_recent.erase(family)
 
 static func prepare_wood_if_requested(host: Node) -> bool:
+	if not capture_host_alive(host): return false
 	var review:=OS.get_environment("TAMU_WOOD_IMPOSTOR_BAKE")=="1"
 	if not review:
 		wood_lazy=ResourceLoader.exists("res://voxel3d/baked/"+str(BAKE_FAMILIES[0])+"-wood_color.res")
@@ -679,6 +694,7 @@ static func prepare_wood_if_requested(host: Node) -> bool:
 					push_error("TAMU_WOOD_BOUNDS_MISMATCH "+family)
 					return false
 				fit=await capture(host,mesh,direction,light_basis,is_shadow,resolution)
+				if not capture_host_alive(host): return false
 				if not had_source: sources.erase(family)
 				if not had_hybrid: Hybrid.cache.erase(family)
 				if fit.is_empty():
