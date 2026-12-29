@@ -1,0 +1,93 @@
+name: A1 Terrain3D isolated prototype
+on:
+  push:
+    branches: ['experiment/tamu3d-a1-terrain3d']
+    paths: ['.github/a1-terrain3d/**', '.github/workflows/a1-terrain3d.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Pin engine and Terrain3D release
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/a1-results"
+          archive=Godot_v4.7.2-stable_linux.x86_64.zip
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          echo "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  $RUNNER_TEMP/$archive" | sha512sum -c
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot-bin"
+          mv "$RUNNER_TEMP/godot-bin/Godot_v4.7.2-stable_linux.x86_64" "$RUNNER_TEMP/godot-bin/godot"
+          chmod +x "$RUNNER_TEMP/godot-bin/godot"
+          echo "$RUNNER_TEMP/godot-bin" >> "$GITHUB_PATH"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/terrain.zip" https://github.com/TokisanGames/Terrain3D/releases/download/v1.1.0-stable/Terrain3D_v1.1.0-stable.zip
+          echo "51b78bc758f5759cbc8eaaab14e5cf4e8661717e265fdd760f5abf945f15b243  $RUNNER_TEMP/terrain.zip" | sha256sum -c
+          unzip -q "$RUNNER_TEMP/terrain.zip" -d "$RUNNER_TEMP/terrain-release"
+          python3 .github/a1-terrain3d/prepare.py "$RUNNER_TEMP/a1-project"
+          mkdir -p "$RUNNER_TEMP/a1-project/addons"
+          extension=$(find "$RUNNER_TEMP/terrain-release" -name terrain.gdextension -print -quit)
+          test -n "$extension"
+          cp -a "$(dirname "$extension")" "$RUNNER_TEMP/a1-project/addons/terrain_3d"
+          cp .github/a1-terrain3d/export_presets.cfg "$RUNNER_TEMP/a1-project/"
+          for mode in debug release; do
+            lib="$RUNNER_TEMP/a1-project/addons/terrain_3d/bin/libterrain.android.$mode.arm64.so"
+            test -s "$lib"
+            readelf -h "$lib" | tee -a "$RUNNER_TEMP/a1-results/abi.txt"
+            readelf -h "$lib" | grep -F AArch64
+          done
+          cp "$extension" "$RUNNER_TEMP/a1-results/terrain.gdextension"
+          git rev-parse HEAD > "$RUNNER_TEMP/a1-results/commit.txt"
+      - name: Import standalone project with actual GL renderer
+        run: |
+          set -euo pipefail
+          godot --version | tee "$RUNNER_TEMP/a1-results/engine.txt"
+          timeout 150 xvfb-run -a -s "-screen 0 1280x960x24" godot --editor --path "$RUNNER_TEMP/a1-project" --rendering-method gl_compatibility --audio-driver Dummy --import 2>&1 | tee "$RUNNER_TEMP/a1-results/import.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed loading resource|Failed to load GDExtension' "$RUNNER_TEMP/a1-results/import.log"; then exit 1; fi
+      - name: Execute GL render, edit, collision and seam tests
+        run: |
+          set -euo pipefail
+          export A1_OUTPUT="$RUNNER_TEMP/a1-results"
+          timeout 240 xvfb-run -a -s "-screen 0 540x960x24" godot --path "$RUNNER_TEMP/a1-project" --resolution 540x960 --windowed --audio-driver Dummy --disable-vsync 2>&1 | tee "$A1_OUTPUT/run.log"
+          grep -F A1_REPORT "$A1_OUTPUT/run.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|A1_FAIL|Failed to load GDExtension' "$A1_OUTPUT/run.log"; then exit 1; fi
+          python3 -c 'import json,os; r=json.load(open(os.environ["A1_OUTPUT"]+"/report.json")); assert r["failures"]==0 and r["renderer"]=="gl_compatibility"'
+          for tag in before-game14 before-game24 dig-game14 fill-game14 after-game14 after-north after-south after-east after-west after-top; do test -s "$A1_OUTPUT/$tag.png"; done
+      - name: Install verified official Android debug template
+        run: |
+          set -euo pipefail
+          archive=Godot_v4.7.2-stable_export_templates.tpz
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          echo "f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011  $RUNNER_TEMP/$archive" | sha256sum -c
+          mkdir -p "$HOME/.local/share/godot/export_templates/4.7.2.stable"
+          unzip -p "$RUNNER_TEMP/$archive" templates/android_debug.apk > "$HOME/.local/share/godot/export_templates/4.7.2.stable/android_debug.apk"
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
+      - name: Export isolated ARM64 APK and verify signature
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
+          mkdir -p "$HOME/.local/share/godot/keystores"
+          key="$HOME/.local/share/godot/keystores/debug.keystore"
+          if [ ! -s "$key" ]; then keytool -genkeypair -keystore "$key" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"; fi
+          apk="$RUNNER_TEMP/a1-results/TAMU-A1-TerrainProbe.apk"
+          godot --headless --path "$RUNNER_TEMP/a1-project" --export-debug "Android Debug" "$apk" 2>&1 | tee "$RUNNER_TEMP/a1-results/export.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed to load GDExtension' "$RUNNER_TEMP/a1-results/export.log"; then exit 1; fi
+          unzip -t "$apk" >/dev/null
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/a1-results/apk-files.txt"
+          grep -E 'lib/arm64-v8a/.*terrain.*\.so$' "$RUNNER_TEMP/a1-results/apk-files.txt"
+          if grep -Ei 'lib/[^/]*/[^/]*voxel[^/]*\.so$' "$RUNNER_TEMP/a1-results/apk-files.txt"; then exit 1; fi
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk" | tee "$RUNNER_TEMP/a1-results/apksigner.txt"
+          sha256sum "$apk" > "$RUNNER_TEMP/a1-results/apk.sha256"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TAMU-A1-Terrain3D
+          path: ${{ runner.temp }}/a1-results/
+          if-no-files-found: error
