@@ -119,7 +119,7 @@ func run() -> void:
 	frame_work.sort()
 	print("A2_RUNTIME_PUBLISH ",JSON.stringify({"set_frame_p95_us":frame_work[mini(frame_work.size()-1,floori(frame_work.size()*0.95))] if not frame_work.is_empty() else -1,"stats":runtime.statistics()}))
 	if failures==0:
-		var old:=runtime.surface.pages[Vector2i.LEFT].duplicate(true)
+		var old: Dictionary=runtime.surface.pages[Vector2i.LEFT].duplicate(true)
 		await screenshot("surface-west",Vector3(-45,65,70),Vector3(-24,4,0))
 		await screenshot("surface-east",Vector3(45,60,-70),Vector3(-24,4,0))
 		runtime.set_frame(Vector2i.LEFT,Vector3(20,0,0),60,20,camera,false)
