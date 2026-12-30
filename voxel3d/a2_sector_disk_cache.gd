@@ -104,6 +104,9 @@ func _prune(protected_path: String) -> void:
 	var entries: Array[Dictionary] = []
 	bytes=0
 	for name: String in dir.get_files():
+		if name.ends_with(".facts.tmp") and name.length()==74 and name.left(64).is_valid_hex_number():
+			DirAccess.remove_absolute(root.path_join(name))
+			continue
 		if not name.ends_with(".facts") or name.length()!=70 or not name.left(64).is_valid_hex_number(): continue
 		var path := root.path_join(name)
 		var size := FileAccess.get_size(path)

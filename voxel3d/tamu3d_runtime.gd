@@ -16,6 +16,7 @@ var cave_signature: String=""
 var job_signature: String=""
 var worker: Thread
 var worker_key:=Vector2i.ZERO
+var worker_key_center:=Vector2i.ZERO
 var worker_epoch: int=-1
 var epoch: int=0
 var revision: int=0
@@ -50,6 +51,10 @@ var prebake_queue: Array[Vector2i]=[]
 var prebake_done: int=0
 var prebake_total: int=0
 var prebake_generated: int=0
+var prebake_radius: int=PREBAKE_RADIUS
+var prebake_selected: bool=false
+var prebake_worker: bool=false
+var prebake_hold_until: int=0
 
 class HaloBorder extends RefCounted:
 	var raw:=PackedFloat32Array()
@@ -125,6 +130,8 @@ func configure(seed_number: int,cave_value: bool,legacy_value: bool,sector: Vect
 	epoch+=1
 	cache.advance_epoch(true)
 	prebake_center=Vector2i(2147483647,2147483647)
+	prebake_selected=false
+	prebake_radius=PREBAKE_RADIUS
 	prebake_queue.clear()
 	prebake_done=0
 	prebake_total=0
@@ -190,6 +197,13 @@ func set_page_visible(k: Vector2i,on: bool) -> void:
 				node.set_view(node.anchor,node.visual_radius,node.collision_radius)
 
 func worker_busy() -> bool:
+	# Existing gameplay stream requests take precedence over speculative bake.
+	# Only this worker owns the cache epoch at this point; never cancel live
+	# surface/cave workers. Keep the interrupted sector queued for a later idle.
+	if worker!=null and prebake_worker:
+		if worker.is_alive() and Time.get_ticks_msec()>=prebake_hold_until:
+			cache.advance_epoch(false)
+		prebake_hold_until=Time.get_ticks_msec()+500
 	return worker!=null
 
 func _snapshot(k: Vector2i) -> Source:
@@ -297,8 +311,11 @@ func _process(_delta: float) -> void:
 	if worker!=null and not worker.is_alive():
 		var result: Variant=worker.wait_to_finish()
 		worker=null
+		var was_prebake:=prebake_worker
+		prebake_worker=false
 		if not result is Dictionary or result.is_empty() or int(result.token)!=epoch:
 			metrics.stale+=1
+			if was_prebake and prebake_center==worker_key_center and not prebake_queue.has(worker_key): prebake_queue.push_front(worker_key)
 		elif result.has("prebake"):
 			if result.center==prebake_center:
 				prebake_done+=1
@@ -339,7 +356,10 @@ func _process(_delta: float) -> void:
 			if job_signature==_signature(wanted): _commit_cave()
 			else: _discard_staged()
 		return
-	if worker!=null or not permit_worker or wanted.is_empty(): return
+	if worker!=null or not permit_worker: return
+	if wanted.is_empty():
+		if prebake_selected: _pump_prebake()
+		return
 	if is_cave:
 		var signature:=_signature(wanted)
 		if signature==cave_signature:
@@ -369,24 +389,43 @@ func _process(_delta: float) -> void:
 # Explicit finite selection around the current sector; no global world bake.
 # A moving camera reprioritizes the region. Already written immutable facts
 # remain reusable; stale results never attach to gameplay.
+# Optional explicit finite region selection before spawning. The caller owns
+# loading UI and may poll statistics().prebake; never wait_to_finish in a frame.
+# Set permit_worker via set_frame (or loading coordinator) to start work.
+func request_prebake(center: Vector2i,radius: int=2) -> bool:
+	if not configured or cache.disk==null or not S.valid_sector(center) or radius<0 or radius>PREBAKE_RADIUS: return false
+	prebake_selected=true
+	_reset_prebake(center,radius)
+	return true
+
+func _reset_prebake(center: Vector2i,radius: int) -> void:
+	prebake_center=center
+	prebake_radius=radius
+	prebake_queue.clear()
+	prebake_done=0
+	prebake_generated=0
+	for z: int in range(-radius,radius+1):
+		for x: int in range(-radius,radius+1):
+			var k:=center+Vector2i(x,z)
+			if S.valid_sector(k) and (not legacy or k==Vector2i.ZERO): prebake_queue.append(k)
+	prebake_queue.sort_custom(func(a: Vector2i,b: Vector2i)->bool: return (a-center).length_squared()<(b-center).length_squared())
+	prebake_total=prebake_queue.size()
+
 func _pump_prebake() -> void:
-	if cache.disk==null or worker!=null or not permit_worker: return
-	if prebake_center!=origin:
-		prebake_center=origin
-		prebake_queue.clear()
-		prebake_done=0
-		prebake_generated=0
-		for z: int in range(-PREBAKE_RADIUS,PREBAKE_RADIUS+1):
-			for x: int in range(-PREBAKE_RADIUS,PREBAKE_RADIUS+1):
-				var k:=origin+Vector2i(x,z)
-				if S.valid_sector(k) and (not legacy or k==origin): prebake_queue.append(k)
-		prebake_queue.sort_custom(func(a: Vector2i,b: Vector2i)->bool: return (a-origin).length_squared()<(b-origin).length_squared())
-		prebake_total=prebake_queue.size()
+	if cache.disk==null or worker!=null or not permit_worker or Time.get_ticks_msec()<prebake_hold_until: return
+	if prebake_selected and prebake_done==prebake_total and prebake_total>0 and not records.is_empty() and prebake_center!=origin:
+		prebake_selected=false
+	if not prebake_selected and prebake_center!=origin:
+		_reset_prebake(origin,PREBAKE_RADIUS)
 	if prebake_queue.is_empty(): return
 	var k: Vector2i=prebake_queue.pop_front()
 	worker=Thread.new()
+	worker_key=k
+	worker_key_center=prebake_center
+	prebake_worker=true
 	if worker.start(_prebake_job.bind(seed,is_cave,legacy,k,prebake_center,epoch,cache.epoch()),Thread.PRIORITY_LOW)!=OK:
 		worker=null
+		prebake_worker=false
 		prebake_queue.push_front(k)
 
 func _prebake_job(seed_number: int,cave_value: bool,legacy_value: bool,k: Vector2i,center: Vector2i,token: int,cache_token: int) -> Dictionary:
@@ -527,7 +566,7 @@ func statistics() -> Dictionary:
 	result["surface_preparation_history"]=surface_preparation_history.duplicate(true)
 	result["worker_busy"]=worker!=null
 	result["halo_cache"]={"pages":halo_borders.size(),"payload_bytes":halo_borders.size()*HALO_BYTES,"hits":halo_cache_hits,"misses":halo_cache_misses}
-	result["prebake"]={"center":str(prebake_center),"done":prebake_done,"total":prebake_total,"generated":prebake_generated,"remaining":prebake_queue.size()}
+	result["prebake"]={"center":str(prebake_center),"done":prebake_done,"total":prebake_total,"generated":prebake_generated,"remaining":prebake_queue.size(),"selected":prebake_selected,"worker":prebake_worker}
 	result["headless"]=headless
 	return result
 
