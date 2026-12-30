@@ -1,0 +1,126 @@
+name: A2 persistent sector prebake
+on:
+  push:
+    branches: ['experiment/tamu3d-a2-prebake']
+    paths:
+      - 'voxel3d/a2_*.gd'
+      - 'voxel3d/tamu3d_runtime.gd'
+      - 'voxel3d/tests/a2_prebake*.gd'
+      - '.github/workflows/a2-prebake.yml'
+permissions:
+  contents: read
+jobs:
+  prebake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install exact verified Godot engine
+        run: |
+          set -euo pipefail
+          archive=Godot_v4.7.2-stable_linux.x86_64.zip
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          echo "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  $RUNNER_TEMP/$archive" | sha512sum -c
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot-bin"
+          mv "$RUNNER_TEMP/godot-bin/Godot_v4.7.2-stable_linux.x86_64" "$RUNNER_TEMP/godot-bin/godot"
+          chmod +x "$RUNNER_TEMP/godot-bin/godot"
+          echo "$RUNNER_TEMP/godot-bin" >> "$GITHUB_PATH"
+      - name: Isolated exact facts and persistent disk fixture
+        run: |
+          set -euo pipefail
+          mini="$RUNNER_TEMP/a2"
+          mkdir -p "$mini/voxel3d/tests"
+          cp voxel3d/{a2_terrain_sampler,a2_sector_disk_cache,scale,world_rules}.gd "$mini/voxel3d/"
+          cp voxel3d/tests/a2_prebake.gd "$mini/voxel3d/tests/"
+          printf 'config_version=5\n[application]\nconfig/name="A2 prebake"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n' > "$mini/project.godot"
+          godot --headless --path "$mini" --check-only -s res://voxel3d/a2_sector_disk_cache.gd
+          timeout 600 godot --headless --path "$mini" -s res://voxel3d/tests/a2_prebake.gd 2>&1 | tee "$RUNNER_TEMP/a2-prebake.log"
+          grep -Eq 'TAMU_A2_PREBAKE_PARITY .*"failures":0([,}])' "$RUNNER_TEMP/a2-prebake.log"
+          if grep -Eq 'SCRIPT ERROR|Parse Error|A2_PREBAKE_FAIL' "$RUNNER_TEMP/a2-prebake.log"; then exit 1; fi
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 1392b91ae8295f17d9e11a5be738c552b9de9422
+          path: a2-pin
+          persist-credentials: false
+          sparse-checkout: |
+            voxel3d/install_voxel.sh
+            voxel3d/terrain.gd
+            voxel3d/tests/a2_terrain_sampler_parity.gd
+          sparse-checkout-cone-mode: false
+      - name: Install pinned native oracle only
+        run: |
+          set -euo pipefail
+          cd a2-pin
+          bash voxel3d/install_voxel.sh
+          mini="$RUNNER_TEMP/a2"
+          mkdir -p "$mini/addons" "$mini/.godot"
+          cp -a addons/zylann.voxel "$mini/addons/"
+          printf 'res://addons/zylann.voxel/voxel.gdextension\n' > "$mini/.godot/extension_list.cfg"
+          cp voxel3d/terrain.gd "$mini/voxel3d/"
+          cp voxel3d/tests/a2_terrain_sampler_parity.gd "$mini/voxel3d/tests/"
+      - name: Preserve all 16 million original parity checks
+        run: |
+          set -euo pipefail
+          timeout 600 godot --headless --path "$RUNNER_TEMP/a2" -s res://voxel3d/tests/a2_terrain_sampler_parity.gd 2>&1 | tee "$RUNNER_TEMP/a2-oracle.log"
+          grep -Eq '"checked":16180015([,}])' "$RUNNER_TEMP/a2-oracle.log"
+          grep -Eq '"failures":0([,}])' "$RUNNER_TEMP/a2-oracle.log"
+          if grep -Eq 'SCRIPT ERROR|Parse Error' "$RUNNER_TEMP/a2-oracle.log"; then exit 1; fi
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install exact verified Godot engine
+        run: |
+          set -euo pipefail
+          archive=Godot_v4.7.2-stable_linux.x86_64.zip
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          echo "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  $RUNNER_TEMP/$archive" | sha512sum -c
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot-bin"
+          mv "$RUNNER_TEMP/godot-bin/Godot_v4.7.2-stable_linux.x86_64" "$RUNNER_TEMP/godot-bin/godot"
+          chmod +x "$RUNNER_TEMP/godot-bin/godot"
+          echo "$RUNNER_TEMP/godot-bin" >> "$GITHUB_PATH"
+      - name: Install pinned Terrain3D and isolated actual renderer
+        run: |
+          set -euo pipefail
+          mini="$RUNNER_TEMP/runtime"
+          mkdir -p "$mini/voxel3d/tests" "$mini/addons" "$RUNNER_TEMP/a2-captures"
+          cp voxel3d/{a2_terrain_sampler,a2_sector_disk_cache,a2_prebake_region,scale,world_rules,tamu3d_runtime,tamu3d_surface_backend,tamu3d_cave_backend}.gd "$mini/voxel3d/"
+          cp voxel3d/tamu3d_surface*.gdshader voxel3d/tamu3d_cave.gdshader voxel3d/water.gdshader "$mini/voxel3d/"
+          cp voxel3d/{grass_detail,rock_detail,soil_detail,sand_detail,mud_detail,gravel_detail,moss_detail,ore_mask,snow_detail,ice_detail}.png "$mini/voxel3d/"
+          cp voxel3d/tests/a2_prebake_runtime.gd "$mini/voxel3d/tests/"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/terrain.zip" https://github.com/TokisanGames/Terrain3D/releases/download/v1.1.0-stable/Terrain3D_v1.1.0-stable.zip
+          echo "51b78bc758f5759cbc8eaaab14e5cf4e8661717e265fdd760f5abf945f15b243  $RUNNER_TEMP/terrain.zip" | sha256sum -c
+          unzip -q "$RUNNER_TEMP/terrain.zip" -d "$RUNNER_TEMP/terrain-release"
+          extension=$(find "$RUNNER_TEMP/terrain-release" -name terrain.gdextension -print -quit)
+          test -n "$extension"
+          printf 'config_version=5\n[application]\nconfig/name="A2 runtime"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n' > "$mini/project.godot"
+          timeout 180 godot --headless --editor --path "$mini" --import 2>&1 | tee "$RUNNER_TEMP/a2-runtime-import.log"
+          if grep -Eq 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed loading resource|Failed to load GDExtension' "$RUNNER_TEMP/a2-runtime-import.log"; then exit 1; fi
+          # Import textures before loading native extension; headless editor shutdown
+          # aborted in the previous run with Terrain3D already loaded.
+          cp -a "$(dirname "$extension")" "$mini/addons/terrain_3d"
+          printf 'res://addons/terrain_3d/terrain.gdextension\n' > "$mini/.godot/extension_list.cfg"
+          test -f "$mini/addons/terrain_3d/terrain.gdextension"
+      - name: Real GL finite prebake, reopen, halo publish and negative rebase
+        run: |
+          set -euo pipefail
+          export A2_CAPTURE_DIR="$RUNNER_TEMP/a2-captures"
+          timeout 420 xvfb-run -a -s "-screen 0 960x540x24" godot --path "$RUNNER_TEMP/runtime" --resolution 960x540 --windowed --audio-driver Dummy -s res://voxel3d/tests/a2_prebake_runtime.gd 2>&1 | tee "$RUNNER_TEMP/a2-runtime.log"
+          grep -Eq 'TAMU_A2_RUNTIME_PARITY .*"failures":0([,}])' "$RUNNER_TEMP/a2-runtime.log"
+          if grep -Eq 'SCRIPT ERROR|Parse Error|SHADER ERROR|A2_RUNTIME_FAIL' "$RUNNER_TEMP/a2-runtime.log"; then exit 1; fi
+          test -s "$A2_CAPTURE_DIR/surface-west.png"
+          test -s "$A2_CAPTURE_DIR/surface-east.png"
+          test -s "$A2_CAPTURE_DIR/surface-rebased.png"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: A2-prebake-render-proof
+          path: |
+            ${{ runner.temp }}/a2-captures/
+            ${{ runner.temp }}/a2-runtime.log
+          if-no-files-found: warn

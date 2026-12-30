@@ -68,7 +68,26 @@ func _ready() -> void:
 	await get_tree().process_frame
 	game=scene.instantiate()
 	game.set("paused_game",true)
+	game.set("startup_async",true)
 	add_child(game)
+	while is_instance_valid(game) and bool(game.get("startup_in_progress")):
+		var runtime: Node=game.get("terrain_runtime")
+		var stats: Dictionary=runtime.call("statistics")
+		var bake: Dictionary=stats.get("prebake",{})
+		var total:=int(bake.get("total",0))
+		var done:=int(bake.get("done",0))
+		if total>0:
+			progress.value=1.0+0.8*float(done)/float(total)
+			phase.text="Arazi hazırlanıyor: %d / %d sektör" % [done,total]
+		if String(game.get("startup_phase"))=="center": phase.text="Başlangıç sektörü hazırlanıyor…"
+		if not delayed and Time.get_ticks_msec()-started>120000:
+			delayed=true
+			push_warning("TAMU_BOOT_DELAYED")
+		await get_tree().process_frame
+	if not is_instance_valid(game): return
+	if not String(game.get("startup_error")).is_empty():
+		fail(String(game.get("startup_error")))
+		return
 	if not bool(game.get("ready_world")):
 		fail("Dünya başlatılamadı.")
 		return

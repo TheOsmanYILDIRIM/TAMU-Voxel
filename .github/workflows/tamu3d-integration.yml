@@ -11,6 +11,7 @@ jobs:
     timeout-minutes: 3
     outputs:
       diagnostic_only: ${{ steps.route.outputs.diagnostic_only }}
+      prebake_only: ${{ steps.route.outputs.prebake_only }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -23,11 +24,15 @@ jobs:
         run: |
           set -euo pipefail
           mode=false
+          prebake=false
           # Runtime, assets, shaders and ordinary workflow edits always use full CI.
           # One-time bootstrap is permitted only from the exact green checkpoint.
           if [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             changed="$(git diff --name-only "$BEFORE" HEAD)"
-            if [ "$changed" = ".github/tamu3d-integration/surface_diagnostic.gd" ]; then
+            if [ "$BEFORE" = 9ad2a9610614567e4ef3a4b7ee4bb5bab07d0389 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/boot_fixture.gd .github/workflows/a2-prebake.yml .github/workflows/tamu3d-integration.yml voxel3d/a2_prebake_region.gd voxel3d/a2_sector_disk_cache.gd voxel3d/a2_terrain_sampler.gd voxel3d/boot.gd voxel3d/game.gd voxel3d/tamu3d_runtime.gd voxel3d/tests/a2_prebake.gd voxel3d/tests/a2_prebake_runtime.gd)" ]; then
+              mode=true
+              prebake=true
+            elif [ "$changed" = ".github/tamu3d-integration/surface_diagnostic.gd" ]; then
               mode=true
             elif [ "$BEFORE" = f990d6d506fe6dc10f28121d83fd5e30bbab32ab ] && [ "$changed" = ".github/workflows/tamu3d-integration.yml" ]; then
               # Isolated import infrastructure retry, exact diagnostic parent.
@@ -37,10 +42,11 @@ jobs:
             fi
           fi
           echo "diagnostic_only=$mode" >> "$GITHUB_OUTPUT"
+          echo "prebake_only=$prebake" >> "$GITHUB_OUTPUT"
           echo "Diagnostic-only route: $mode"
   surface-diagnostic:
     needs: scope
-    if: needs.scope.outputs.diagnostic_only == 'true'
+    if: needs.scope.outputs.diagnostic_only == 'true' && needs.scope.outputs.prebake_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -122,7 +128,7 @@ jobs:
           if-no-files-found: error
   candidate:
     needs: scope
-    if: needs.scope.outputs.diagnostic_only != 'true'
+    if: needs.scope.outputs.diagnostic_only != 'true' || needs.scope.outputs.prebake_only == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -198,13 +204,38 @@ jobs:
           set -euo pipefail
           timeout 240 godot --headless --editor --path . --import 2>&1 | tee "$RUNNER_TEMP/integration/asset-import.log"
           if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed loading resource' "$RUNNER_TEMP/integration/asset-import.log"; then exit 1; fi
+      - name: Actual boot cold and warm finite-sector fixture
+        run: |
+          set -euo pipefail
+          cp .github/tamu3d-integration/boot_fixture.gd voxel3d/tests/tamu3d_boot_fixture.gd
+          export XDG_DATA_HOME="$RUNNER_TEMP/boot-user-data"
+          export LIBGL_ALWAYS_SOFTWARE=1
+          for mode in cold warm; do
+            export TAMU_BOOT_OUTPUT="$RUNNER_TEMP/integration/boot-$mode"
+            mkdir -p "$TAMU_BOOT_OUTPUT"
+            export TAMU_BOOT_WARM=0
+            if [ "$mode" = warm ]; then export TAMU_BOOT_WARM=1; fi
+            timeout 330 python -u .github/tamu3d-integration/fail_fast.py xvfb-run -a -s "-screen 0 540x960x24" godot --path . --resolution 540x960 --windowed --audio-driver Dummy --disable-vsync -s res://voxel3d/tests/tamu3d_boot_fixture.gd 2>&1 | tee "$TAMU_BOOT_OUTPUT/run.log"
+            grep -F 'TAMU_BOOT_FIXTURE ' "$TAMU_BOOT_OUTPUT/run.log"
+            test -s "$TAMU_BOOT_OUTPUT/report.json"
+          done
+          python - <<'PY'
+          import json,os,pathlib
+          d=pathlib.Path(os.environ['RUNNER_TEMP'])/'integration'
+          a,b=(json.load(open(d/('boot-'+m)/'report.json')) for m in ('cold','warm'))
+          assert a['failures']==b['failures']==0
+          for k in ('base_sha','id_sha','spawn'): assert a[k]==b[k],k
+          print('TAMU_BOOT_REOPEN_EXACT')
+          PY
       - name: Unmodified 49-action regression
+        if: needs.scope.outputs.prebake_only != 'true'
         run: |
           set -euo pipefail
           timeout 120 godot --headless --audio-driver Dummy --path . -s res://voxel3d/tests/o01_action_test.gd 2>&1 | tee "$RUNNER_TEMP/integration/o01-action.log"
           grep -Fx 'O01_ACTION_FAILURES=0 clips=49' "$RUNNER_TEMP/integration/o01-action.log"
           if grep -E 'SCRIPT ERROR|Parse Error|Compile Error|FAIL:' "$RUNNER_TEMP/integration/o01-action.log"; then exit 1; fi
       - name: Actual candidate game paired render and support
+        if: needs.scope.outputs.prebake_only != 'true'
         run: |
           set -euo pipefail
           failed=0
@@ -217,6 +248,7 @@ jobs:
           done
           test "$failed" -eq 0
       - name: Wide game and 100-region native capacity gate
+        if: needs.scope.outputs.prebake_only != 'true'
         run: |
           set -euo pipefail
           cp .github/tamu3d-integration/wide.gd voxel3d/tests/tamu3d_wide.gd
@@ -226,6 +258,7 @@ jobs:
           grep -Fx 'TAMU3D_WIDE_FAILURES=0' "$TAMU_WIDE_OUTPUT/run.log"
           if grep -E 'SCRIPT ERROR|Parse Error|Compile Error|SHADER ERROR|WIDE_FAIL ' "$TAMU_WIDE_OUTPUT/run.log"; then exit 1; fi
       - name: Candidate real GL gameplay regression (V3 V4 streaming)
+        if: needs.scope.outputs.prebake_only != 'true'
         run: |
           set -euo pipefail
           cp .github/tamu3d-integration/candidate_smoke.gd voxel3d/tests/tamu3d_candidate_smoke.gd
@@ -633,10 +666,15 @@ jobs:
           ref: 1392b91ae8295f17d9e11a5be738c552b9de9422
           path: a2-pin
           persist-credentials: false
-      - name: Verify integration source equals pinned specialist source
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: c50aa02900b04522ee61121d82e9bc180c446aeb
+          path: a2-prebake-pin
+          persist-credentials: false
+      - name: Verify integration source equals accepted specialist source
         run: |
           set -euo pipefail
-          cmp voxel3d/a2_terrain_sampler.gd a2-pin/voxel3d/a2_terrain_sampler.gd
+          for file in a2_terrain_sampler.gd a2_sector_disk_cache.gd tamu3d_runtime.gd a2_prebake_region.gd; do cmp "voxel3d/$file" "a2-prebake-pin/voxel3d/$file"; done
       - name: Install exact verified Godot engine
         run: |
           set -euo pipefail
@@ -652,7 +690,7 @@ jobs:
           set -euo pipefail
           mini="$RUNNER_TEMP/a2"
           mkdir -p "$mini/voxel3d/tests"
-          cp voxel3d/{a2_terrain_sampler,scale,world_rules}.gd "$mini/voxel3d/"
+          cp voxel3d/{a2_terrain_sampler,a2_sector_disk_cache,scale,world_rules}.gd "$mini/voxel3d/"
           printf 'config_version=5\n[application]\nconfig/name="A2 parity"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n' > "$mini/project.godot"
           cat > "$mini/smoke.gd" <<'GDSCRIPT'
           extends SceneTree
@@ -669,12 +707,20 @@ jobs:
           GDSCRIPT
           timeout 180 godot --headless --path "$mini" -s res://smoke.gd 2>&1 | tee "$RUNNER_TEMP/a2-standalone.log"
           grep -q 'TAMU_A2_STANDALONE_OK' "$RUNNER_TEMP/a2-standalone.log"
-          ! grep -Eq 'SCRIPT ERROR|Parse Error' "$RUNNER_TEMP/a2-standalone.log"
+          if grep -Eq 'SCRIPT ERROR|Parse Error' "$RUNNER_TEMP/a2-standalone.log"; then exit 1; fi
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: 8643200c699753194a7ee0b1765b676eec25a840
           path: a2-original
           persist-credentials: false
+      - name: Accepted persistent disk and bounded cache parity
+        run: |
+          set -euo pipefail
+          mini="$RUNNER_TEMP/a2"
+          cp voxel3d/tests/a2_prebake.gd "$mini/voxel3d/tests/"
+          timeout 600 godot --headless --path "$mini" -s res://voxel3d/tests/a2_prebake.gd 2>&1 | tee "$RUNNER_TEMP/a2-prebake.log"
+          grep -Eq 'TAMU_A2_PREBAKE_PARITY .*"failures":0([,}])' "$RUNNER_TEMP/a2-prebake.log"
+          if grep -Eq 'SCRIPT ERROR|Parse Error|A2_PREBAKE_FAIL' "$RUNNER_TEMP/a2-prebake.log"; then exit 1; fi
       - name: Same-engine mobile sampler comparison (pinned immutable baseline)
         run: |
           set -euo pipefail
@@ -684,7 +730,7 @@ jobs:
           cp a2-pin/voxel3d/tests/a2_sampler_mobile_benchmark.gd "$mini/voxel3d/tests/"
           timeout 600 godot --headless --path "$mini" -s res://voxel3d/tests/a2_sampler_mobile_benchmark.gd 2>&1 | tee "$RUNNER_TEMP/a2-mobile.log"
           grep -q 'TAMU_A2_MOBILE_PARITY' "$RUNNER_TEMP/a2-mobile.log"
-          ! grep -Eq 'SCRIPT ERROR|Parse Error' "$RUNNER_TEMP/a2-mobile.log"
+          if grep -Eq 'SCRIPT ERROR|Parse Error' "$RUNNER_TEMP/a2-mobile.log"; then exit 1; fi
       - name: Install verified native plugin only for reference oracle
         run: |
           set -euo pipefail
@@ -706,7 +752,7 @@ jobs:
           grep -q 'TAMU_A2_SAMPLER_PARITY' "$RUNNER_TEMP/a2-parity.log"
           grep -Eq '"checked":16180015([,}])' "$RUNNER_TEMP/a2-parity.log"
           grep -Eq '"failures":0([,}])' "$RUNNER_TEMP/a2-parity.log"
-          ! grep -Eq 'SCRIPT ERROR|Parse Error' "$RUNNER_TEMP/a2-parity.log"
+          if grep -Eq 'SCRIPT ERROR|Parse Error' "$RUNNER_TEMP/a2-parity.log"; then exit 1; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -1151,3 +1197,62 @@ jobs:
             ${{ runner.temp }}/tamu-apk/tamu-apk-files.txt
           if-no-files-found: error
           retention-days: 14
+  prebake-runtime:
+    needs: scope
+    if: needs.scope.outputs.prebake_only == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install exact verified Godot engine
+        run: |
+          set -euo pipefail
+          archive=Godot_v4.7.2-stable_linux.x86_64.zip
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          echo "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  $RUNNER_TEMP/$archive" | sha512sum -c
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot-bin"
+          mv "$RUNNER_TEMP/godot-bin/Godot_v4.7.2-stable_linux.x86_64" "$RUNNER_TEMP/godot-bin/godot"
+          chmod +x "$RUNNER_TEMP/godot-bin/godot"
+          echo "$RUNNER_TEMP/godot-bin" >> "$GITHUB_PATH"
+      - name: Install pinned Terrain3D and isolated actual renderer
+        run: |
+          set -euo pipefail
+          mini="$RUNNER_TEMP/runtime"
+          mkdir -p "$mini/voxel3d/tests" "$mini/addons" "$RUNNER_TEMP/a2-captures"
+          cp voxel3d/{a2_terrain_sampler,a2_sector_disk_cache,a2_prebake_region,scale,world_rules,tamu3d_runtime,tamu3d_surface_backend,tamu3d_cave_backend}.gd "$mini/voxel3d/"
+          cp voxel3d/tamu3d_surface*.gdshader voxel3d/tamu3d_cave.gdshader voxel3d/water.gdshader "$mini/voxel3d/"
+          cp voxel3d/{grass_detail,rock_detail,soil_detail,sand_detail,mud_detail,gravel_detail,moss_detail,ore_mask,snow_detail,ice_detail}.png "$mini/voxel3d/"
+          cp voxel3d/tests/a2_prebake_runtime.gd "$mini/voxel3d/tests/"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/terrain.zip" https://github.com/TokisanGames/Terrain3D/releases/download/v1.1.0-stable/Terrain3D_v1.1.0-stable.zip
+          echo "51b78bc758f5759cbc8eaaab14e5cf4e8661717e265fdd760f5abf945f15b243  $RUNNER_TEMP/terrain.zip" | sha256sum -c
+          unzip -q "$RUNNER_TEMP/terrain.zip" -d "$RUNNER_TEMP/terrain-release"
+          extension=$(find "$RUNNER_TEMP/terrain-release" -name terrain.gdextension -print -quit)
+          test -n "$extension"
+          printf 'config_version=5\n[application]\nconfig/name="A2 runtime"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n' > "$mini/project.godot"
+          timeout 180 godot --headless --editor --path "$mini" --import 2>&1 | tee "$RUNNER_TEMP/a2-runtime-import.log"
+          if grep -Eq 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed loading resource|Failed to load GDExtension' "$RUNNER_TEMP/a2-runtime-import.log"; then exit 1; fi
+          # Import textures before loading native extension; headless editor shutdown
+          # aborted in the previous run with Terrain3D already loaded.
+          cp -a "$(dirname "$extension")" "$mini/addons/terrain_3d"
+          printf 'res://addons/terrain_3d/terrain.gdextension\n' > "$mini/.godot/extension_list.cfg"
+          test -f "$mini/addons/terrain_3d/terrain.gdextension"
+      - name: Real GL finite prebake, reopen, halo publish and negative rebase
+        run: |
+          set -euo pipefail
+          export A2_CAPTURE_DIR="$RUNNER_TEMP/a2-captures"
+          timeout 420 xvfb-run -a -s "-screen 0 960x540x24" godot --path "$RUNNER_TEMP/runtime" --resolution 960x540 --windowed --audio-driver Dummy -s res://voxel3d/tests/a2_prebake_runtime.gd 2>&1 | tee "$RUNNER_TEMP/a2-runtime.log"
+          grep -Eq 'TAMU_A2_RUNTIME_PARITY .*"failures":0([,}])' "$RUNNER_TEMP/a2-runtime.log"
+          if grep -Eq 'SCRIPT ERROR|Parse Error|SHADER ERROR|A2_RUNTIME_FAIL' "$RUNNER_TEMP/a2-runtime.log"; then exit 1; fi
+          test -s "$A2_CAPTURE_DIR/surface-west.png"
+          test -s "$A2_CAPTURE_DIR/surface-east.png"
+          test -s "$A2_CAPTURE_DIR/surface-rebased.png"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: A2-prebake-render-proof
+          path: |
+            ${{ runner.temp }}/a2-captures/
+            ${{ runner.temp }}/a2-runtime.log
+          if-no-files-found: warn

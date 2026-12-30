@@ -218,6 +218,13 @@ var enemy_nav_revision: int = -1
 var attack_cooldown: float = 0.0
 var paused_game := false
 var ready_world := false
+# Boot opts in; direct main-scene fixtures retain their synchronous entry contract.
+var startup_async:=false
+var startup_in_progress:=false
+var startup_error: String=""
+var startup_worker: Thread
+var startup_prebake_stats: Dictionary={}
+var startup_phase: String=""
 var tree_bake_finished := false
 var tree_bake_ok := false
 var refresh_timer: float = 0.0
@@ -251,13 +258,66 @@ func _ready() -> void:
 	camera.size = 20.0
 	camera.current = true
 	make_ui()
-	switch_region("surface", Vector2i.ZERO)
-	call_deferred("_prepare_tree_impostors")
+	if startup_async and not terrain_runtime.headless:
+		startup_in_progress=true
+		call_deferred("_prepare_initial_world")
+	else:
+		switch_region("surface", Vector2i.ZERO)
+		call_deferred("_prepare_tree_impostors")
 	crafting.craft_finished.connect(func(result: Dictionary):
 		if result.get("ok", false):
 			award_xp(4)
 		message("Üretim: " + String(result.get("status", ""))))
+	if not startup_in_progress: refresh()
+
+# Prepare finite immutable facts on the existing renderer worker. The
+# center's derived ecology/water is built using the normal stream worker API.
+func _prepare_initial_world() -> void:
+	startup_phase="prebake"
+	terrain_runtime.configure(SEED,false,legacy_generation,Vector2i.ZERO,true)
+	if not terrain_runtime.request_prebake(Vector2i.ZERO,0 if legacy_generation else 1):
+		startup_error="Arazi ön hazırlığı başlatılamadı."
+		startup_in_progress=false
+		return
+	terrain_runtime.set_frame(Vector2i.ZERO,Vector3.ZERO,38.0,MobConfig.SIM_FAR,camera,true)
+	while is_inside_tree():
+		var progress: Dictionary=terrain_runtime.statistics().prebake
+		if int(progress.total)>0 and int(progress.done)==int(progress.total) and not bool(progress.worker):
+			startup_prebake_stats=progress.duplicate(true)
+			break
+		await get_tree().process_frame
+	if not is_inside_tree(): return
+	terrain_runtime.set_frame(Vector2i.ZERO,Vector3.ZERO,38.0,MobConfig.SIM_FAR,camera,false)
+	startup_phase="center"
+	var prepared: Dictionary={}
+	if not legacy_generation:
+		var delta: Dictionary=page_state("surface",Vector2i.ZERO)["edits"].duplicate(true)
+		startup_worker=Thread.new()
+		var err:=startup_worker.start(Callable(World,"prepare_sector").bind(SEED,false,delta,Vector2i.ZERO,terrain_runtime.cache,terrain_runtime.cache.epoch()),Thread.PRIORITY_LOW)
+		if err!=OK:
+			startup_worker=null
+			startup_error="Başlangıç sektörü işçisi başlatılamadı."
+			startup_in_progress=false
+			return
+		while startup_worker.is_alive(): await get_tree().process_frame
+		var result: Variant=startup_worker.wait_to_finish()
+		startup_worker=null
+		if not result is Dictionary or result.is_empty():
+			startup_error="Başlangıç sektörü hazırlanamadı."
+			startup_in_progress=false
+			return
+		prepared=result
+	startup_phase="world"
+	switch_region("surface",Vector2i.ZERO,true,Vector2i.ZERO,null,prepared,true)
+	startup_in_progress=false
+	startup_phase="render"
+	if not ready_world:
+		startup_error="Dünya başlatılamadı."
+		return
+	call_deferred("_prepare_tree_impostors")
 	refresh()
+	if not legacy_generation: terrain_runtime.request_prebake(Vector2i.ZERO,2)
+	print("TAMU_STARTUP_PREBAKE ",JSON.stringify(startup_prebake_stats))
 
 func _prepare_tree_impostors() -> void:
 	if DisplayServer.get_name() == "headless":
@@ -353,7 +413,7 @@ func retire_active_page() -> World:
 	retired.static_ready=true
 	return retired
 
-func switch_region(next: String, spawn: Vector2i,preserve_population: bool=true,page: Vector2i=Vector2i.ZERO,prepared_world: World=null) -> void:
+func switch_region(next: String, spawn: Vector2i,preserve_population: bool=true,page: Vector2i=Vector2i.ZERO,prepared_world: World=null, initial_facts: Dictionary={}, reuse_initial_runtime: bool=false) -> void:
 	var prepared_static := is_instance_valid(prepared_world) and prepared_world.static_ready
 	var same_layer := prepared_static and ready_world and next==region and preserve_population
 	var old_page := active_sector
@@ -393,7 +453,7 @@ func switch_region(next: String, spawn: Vector2i,preserve_population: bool=true,
 		world.free()
 	region = next
 	active_sector=Vector2i.ZERO if legacy_generation else page
-	terrain_runtime.configure(SEED+(71 if next=="cave" else 0),next=="cave",legacy_generation,active_sector,not same_layer)
+	terrain_runtime.configure(SEED+(71 if next=="cave" else 0),next=="cave",legacy_generation,active_sector,not same_layer and not reuse_initial_runtime)
 	dormant_mobs=state().get("mob_state",{}).get("actors",{}).duplicate(true) if not legacy_generation else {}
 	# Old V4 automatic test enemies are retired on entry; test actors are session-local.
 	if not legacy_generation: dormant_mobs.erase(MobConfig.initial_id("core:legacy_enemy",0,region))
@@ -406,7 +466,7 @@ func switch_region(next: String, spawn: Vector2i,preserve_population: bool=true,
 	else:
 		world = World.new()
 		add_child(world)
-		world.setup(SEED + (71 if next == "cave" else 0), next == "cave", state()["edits"], legacy_generation,active_sector,{},false,terrain_runtime)
+		world.setup(SEED + (71 if next == "cave" else 0), next == "cave", state()["edits"], legacy_generation,active_sector,initial_facts,false,terrain_runtime)
 	select_marker = make_marker(Color(1.0,0.8,0.18,0.7))
 	select_marker.hide()
 	if not same_layer:
@@ -1170,6 +1230,7 @@ func update_player_action_visual(pose: Vector3, delta: float) -> void:
 		player_character.action_player.clear_props()
 
 func _process(delta: float) -> void:
+	if startup_in_progress or not startup_error.is_empty(): return
 	if ready_world:
 		var size:=get_viewport().get_visible_rect().size
 		var radius:=ceilf(clampf(camera.size*maxf(1.0,size.x/maxf(size.y,1.0))*0.75+20.0,float(S.VIEW_M),visual_stream_radius()))
@@ -2718,6 +2779,10 @@ func advance_seam(delta: float) -> void:
 	if S.valid_nav(after) and after!=destination: request_player_path([after])
 
 func _exit_tree() -> void:
+	if startup_worker!=null:
+		terrain_runtime.cache.advance_epoch(false)
+		startup_worker.wait_to_finish()
+		startup_worker=null
 	World.terrain_noise_trial=false
 	VoxelTrees.wood_impostor_enabled=VoxelTrees.WOOD_TRIAL_DEFAULT
 	if is_instance_valid(stream_ecology_target): cancel_stream_ecology()
