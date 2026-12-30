@@ -31,7 +31,10 @@ jobs:
           # One-time bootstrap is permitted only from the exact green checkpoint.
           if [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             changed="$(git diff --name-only "$BEFORE" HEAD)"
-            if [ "$BEFORE" = 02bbf138faef6714d413d6ab91b721024296dde5 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/northern_bake.gd .github/tamu3d-integration/northern_fixture.gd .github/workflows/tamu3d-integration.yml export_presets.cfg voxel3d/data/northern_forest/manifest.json voxel3d/data/northern_forest/northern_tree_preview.glb voxel3d/game.gd voxel3d/voxel_trees.gd voxel3d/world.gd)" ]; then
+            if [ "$BEFORE" = 98c812b6afc5c4c98582d265bd9b861caf79810d ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/northern_fixture.gd .github/workflows/tamu3d-integration.yml)" ]; then
+              mode=true
+              northern=true
+            elif [ "$BEFORE" = 02bbf138faef6714d413d6ab91b721024296dde5 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/northern_bake.gd .github/tamu3d-integration/northern_fixture.gd .github/workflows/tamu3d-integration.yml export_presets.cfg voxel3d/data/northern_forest/manifest.json voxel3d/data/northern_forest/northern_tree_preview.glb voxel3d/game.gd voxel3d/voxel_trees.gd voxel3d/world.gd)" ]; then
               mode=true
               northern=true
             elif [ "$BEFORE" = 9ad2a9610614567e4ef3a4b7ee4bb5bab07d0389 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/boot_fixture.gd .github/workflows/a2-prebake.yml .github/workflows/tamu3d-integration.yml voxel3d/a2_prebake_region.gd voxel3d/a2_sector_disk_cache.gd voxel3d/a2_terrain_sampler.gd voxel3d/boot.gd voxel3d/game.gd voxel3d/tamu3d_runtime.gd voxel3d/tests/a2_prebake.gd voxel3d/tests/a2_prebake_runtime.gd)" ]; then

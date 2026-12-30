@@ -62,7 +62,7 @@ func run() -> void:
 			var body: Node3D=world.get("objects")[id]
 			if not targets.has(species) or body.position.distance_to(player.position)<(world.get("objects")[targets[species]] as Node3D).position.distance_to(player.position):
 				targets[species]=id
-	check(not targets.is_empty(),"naturally generated pilot adults")
+	check(targets.size()==3,"all three naturally generated pilot species")
 	report["natural_targets"]=targets.duplicate()
 	report["tree_count"]=facts.size()
 	game.set_process(false)
@@ -112,6 +112,66 @@ func run() -> void:
 				camera.look_at(center,Vector3.FORWARD)
 				await process_frame
 				await capture(mode+"-"+species+"-top")
+	# Separate inspection of actual meshes in the real terrain. The normal
+	# views above retain gameplay occlusion; only these diagnostic views
+	# suppress it so every approved model can actually be evaluated.
+	var previous_hidden: Dictionary={}
+	for id: String in facts:
+		var body: Node3D=world.get("objects")[id]
+		previous_hidden[id]=bool(body.get_meta("voxel_canopy_hidden",false))
+	for mode: String in ["original-source","pilot-native"]:
+		Trees.northern_batch_enabled=false
+		check(bool(game.call("set_northern_trial",mode=="pilot-native")),"geometry review "+mode)
+		for id: String in facts:
+			var body: Node3D=world.get("objects")[id]
+			if not Trees.northern_family(facts[id].variant): continue
+			Trees.set_occluded(body,false)
+		world.call("rebuild_tree_batches")
+		if mode=="original-source":
+			# The old cards are fixed-view images; source geometry is needed
+			# for meaningful side and top comparison. This is not a benchmark.
+			for group: Dictionary in world.get("tree_batches").values():
+				group.color.hide()
+				group.shadow.hide()
+			for id: String in facts:
+				var body: Node3D=world.get("objects")[id]
+				body.get_node("VoxelWood").show()
+				body.get_node("VoxelFoliage").show()
+		else:
+			for id: String in facts:
+				var body: Node3D=world.get("objects")[id]
+				if Trees.northern_family(facts[id].variant):
+					var native:=body.get_node("NorthernPilot") as MeshInstance3D
+					check(native.is_visible_in_tree() and not body.get_node("VoxelWood").visible and not body.get_node("VoxelFoliage").visible,"actual native pilot visible "+id)
+				else: Trees.set_occluded(body,bool(previous_hidden[id]))
+			for group: Dictionary in world.get("tree_batches").values():
+				group.color.show()
+				group.shadow.show()
+		for species: String in targets:
+			var body: Node3D=world.get("objects")[targets[species]]
+			var center:=body.position+Vector3.UP*2.8
+			camera.size=10.0
+			for yaw: int in range(4):
+				camera.position=center+Vector3(9,5,9).rotated(Vector3.UP,float(yaw)*PI*0.5)
+				camera.look_at(center)
+				await process_frame
+				await capture(mode+"-"+species+"-yaw"+str(yaw))
+			camera.position=center+Vector3.UP*25
+			camera.look_at(center,Vector3.FORWARD)
+			await process_frame
+			await capture(mode+"-"+species+"-top")
+		var grove: Node3D=world.get("objects")[targets["birch"]]
+		for zoom: float in [14.0,24.0]:
+			camera.size=zoom
+			camera.position=grove.position+offset
+			camera.look_at(grove.position+Vector3.UP*0.5)
+			await process_frame
+			await capture(mode+"-grove-"+str(int(zoom)))
+	for id: String in facts:
+		var body: Node3D=world.get("objects")[id]
+		Trees.set_occluded(body,bool(previous_hidden[id]))
+	Trees.northern_batch_enabled=true
+	world.call("rebuild_tree_batches")
 	# Real harvest route, unchanged 1.5s action and inventory. Position at a
 	# valid interaction cell as a test setup, not an assertion of path travel.
 	check(bool(game.call("set_northern_trial",true)),"pilot reenable")
@@ -121,8 +181,16 @@ func run() -> void:
 		var cells: Array=world.call("interaction_targets",body)
 		if not cells.is_empty():
 			target_id=id
-			player.position=world.call("center",cells[0])
-			world.set("player_cell",cells[0])
+			var cell: Vector2i=cells[0]
+			var best:=-INF
+			for candidate: Vector2i in cells:
+				var point: Vector3=world.call("center",candidate)
+				var score: float=(point-body.position).dot(Vector3(offset.x,0,offset.z))
+				if score>best:
+					best=score
+					cell=candidate
+			player.position=world.call("center",cell)
+			world.set("player_cell",cell)
 			break
 	check(not target_id.is_empty(),"reachable adult tree")
 	if not target_id.is_empty():
@@ -136,10 +204,14 @@ func run() -> void:
 		check(not game.get("harvest").is_empty(),"real harvest started")
 		game.set_physics_process(false)
 		camera.size=7.0
+		await process_frame
+		await capture("harvest-before")
+		var visible_samples:=0
 		for i: int in range(90):
 			game.call("_physics_process_impl",1.0/60.0)
 			game.call("render_motion",1.0/60.0,1.0)
 			if i in [15,45,75]:
+				if is_instance_valid(body) and not bool(body.get_meta("voxel_canopy_hidden",false)): visible_samples+=1
 				await process_frame
 				await capture("harvest-"+str(i))
 		for i: int in range(3):
@@ -150,7 +222,19 @@ func run() -> void:
 		await process_frame
 		await capture("harvest-after")
 		report["harvest_id"]=target_id
-		report["save_removed"]=game.call("snapshot").has("pages")
+		report["harvest_native_visible_samples"]=visible_samples
+		game.set("paused_game",true)
+		var snapshot: Dictionary=game.call("snapshot")
+		var saved: Dictionary=JSON.parse_string(JSON.stringify(snapshot))
+		check(saved.regions.surface.removed.has(target_id),"removed ID in actual JSON save")
+		check(not saved.has("northern_enabled"),"pilot setting not serialized")
+		check(int(game.call("restore",saved))==OK,"actual JSON restore")
+		game.set("paused_game",true)
+		world=game.get("world")
+		check(not world.get("objects").has(target_id) and game.call("state").removed.has(target_id),"harvest removal survives restore")
+		check(inv.count_item(inv.bag,&"core:wood_log")==initial+3,"wood reward survives restore")
+		report["save_removed"]=not world.get("objects").has(target_id) and game.call("state").removed.has(target_id)
+		check(Trees.northern_enabled,"session pilot survives restore without save schema changes")
 	report["failures"]=failures
 	var file:=FileAccess.open(out+"/report.json",FileAccess.WRITE)
 	file.store_string(JSON.stringify(report,"  "))
