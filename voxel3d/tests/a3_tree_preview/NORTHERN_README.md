@@ -1,0 +1,5 @@
+# Northern Forest pilot (A3, issue #9)
+Manual one-shot workflow only. Never run at boot or on push/schedule.
+Original author Hendrik Creates; source and license manifest produced by importer.
+Only the selected oak/pine/birch models actually loaded by northern_preview.gd are part of this experimental project component. No standalone asset redistribution. Do not extract or redistribute this component as an asset pack.
+The preview component is not a production tree mapping. Existing age variants, willow, fall/harvest/collision, stable IDs, save and all world distribution remain unchanged. No runtime scale or source replacement. Adult authoring conversion is normalized to 5m for this review; verify silhouette and physical requirements before further integration. Other ages stay unmapped unless exact source criteria pass. The one-shot workflow stops without writing if archive license is absent/ambiguous, actual Godot GL fixture fails, or branch HEAD moves. Source ZIP is temporary and not uploaded. Use issue #9 for acceptance.

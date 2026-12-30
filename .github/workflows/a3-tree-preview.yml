@@ -1,39 +1,102 @@
 name: A3 isolated tree preview
 on:
-  push:
-    branches: ['experiment/tamu3d-a3-tree-preview']
-    paths: ['.github/workflows/a3-tree-preview.yml','voxel3d/tests/a3_tree_preview/**']
+  workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
+concurrency:
+  group: a3-northern-one-shot-import
+  cancel-in-progress: false
 jobs:
   review:
+    if: github.ref == 'refs/heads/experiment/tamu3d-a3-tree-preview'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Install isolated review tools
+      - name: Check one-shot marker
+        id: gate
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/a3-tree-source" "$RUNNER_TEMP/a3-tree-evidence"
+          if test -f voxel3d/data/northern_forest/manifest.json; then
+            test -s voxel3d/data/northern_forest/northern_tree_preview.glb
+            echo "already=true" >> "$GITHUB_OUTPUT"
+            echo "A3_ALREADY_IMPORTED" | tee "$RUNNER_TEMP/a3-tree-evidence/status.log"
+          else
+            echo "already=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install isolated tools
+        if: steps.gate.outputs.already == 'false'
+        run: |
+          set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq blender python3-numpy
+          sudo apt-get install -y -qq blender python3-numpy xvfb
           python -m pip install playwright==1.51.0
           python -m playwright install --with-deps chromium
-          mkdir -p "$RUNNER_TEMP/a3-tree-source" "$RUNNER_TEMP/a3-tree-evidence"
-      - name: Free downloads and license provenance
+          archive=Godot_v4.7.2-stable_linux.x86_64.zip
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot-bin"
+          "$RUNNER_TEMP/godot-bin/Godot_v4.7.2-stable_linux.x86_64" --version | grep -E '^4\.7\.2\.stable\.'
+      - name: Northern Forest public zero-price source and license
+        if: steps.gate.outputs.already == 'false'
         run: |
           set -euo pipefail
-          python voxel3d/tests/a3_tree_preview/download.py "$RUNNER_TEMP/a3-tree-source" "$RUNNER_TEMP/a3-tree-evidence" | tee "$RUNNER_TEMP/a3-tree-evidence/download.log"
-      - name: Real source model inspect and render
+          python voxel3d/tests/a3_tree_preview/download_northern.py "$RUNNER_TEMP/a3-tree-source" "$RUNNER_TEMP/a3-tree-evidence" | tee "$RUNNER_TEMP/a3-tree-evidence/download.log"
+      - name: Actual source mesh, project component and multi-view render
+        if: steps.gate.outputs.already == 'false'
         run: |
           set -euo pipefail
-          blender -b -t 4 --python-exit-code 3 --python voxel3d/tests/a3_tree_preview/render.py -- "$RUNNER_TEMP/a3-tree-source" "$RUNNER_TEMP/a3-tree-evidence" > "$RUNNER_TEMP/a3-tree-evidence/render.log" 2>&1 || { tail -30 "$RUNNER_TEMP/a3-tree-evidence/render.log"; exit 1; }
+          blender -b -t 4 --python-exit-code 3 --python voxel3d/tests/a3_tree_preview/northern.py -- "$RUNNER_TEMP/a3-tree-source" "$RUNNER_TEMP/a3-tree-evidence" "$PWD/voxel3d/data/northern_forest" > "$RUNNER_TEMP/a3-tree-evidence/render.log" 2>&1 || { tail -50 "$RUNNER_TEMP/a3-tree-evidence/render.log"; exit 1; }
           tail -20 "$RUNNER_TEMP/a3-tree-evidence/render.log"
+      - name: Actual Godot GL import and scene usage
+        if: steps.gate.outputs.already == 'false'
+        run: |
+          set -euo pipefail
+          mini="$RUNNER_TEMP/a3-tree-godot"
+          mkdir -p "$mini/voxel3d/data" "$mini/voxel3d/tests/a3_tree_preview"
+          cp -R voxel3d/data/northern_forest "$mini/voxel3d/data/"
+          cp voxel3d/tests/a3_tree_preview/northern_preview.gd "$mini/voxel3d/tests/a3_tree_preview/"
+          printf 'config_version=5\n[application]\nconfig/name="TAMU Northern Forest isolated fixture"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n' > "$mini/project.godot"
+          godot="$RUNNER_TEMP/godot-bin/Godot_v4.7.2-stable_linux.x86_64"
+          "$godot" --headless --editor --path "$mini" --import 2>&1 | tee "$RUNNER_TEMP/a3-tree-evidence/godot-import.log"
+          A3_TREE_EVIDENCE="$RUNNER_TEMP/a3-tree-evidence" timeout 120 xvfb-run -a -s "-screen 0 540x960x24" "$godot" --path "$mini" --rendering-method gl_compatibility --audio-driver Dummy -s res://voxel3d/tests/a3_tree_preview/northern_preview.gd 2>&1 | tee "$RUNNER_TEMP/a3-tree-evidence/godot-preview.log"
+          grep -q A3_NORTHERN_GODOT_OK "$RUNNER_TEMP/a3-tree-evidence/godot-preview.log"
+          ! grep -Eq 'SCRIPT ERROR|Parse Error|ERROR:' "$RUNNER_TEMP/a3-tree-evidence/godot-preview.log"
+      - name: Commit only validated in-project component
+        if: steps.gate.outputs.already == 'false'
+        env:
+          A3_PUSH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import pathlib,json,hashlib
+          p=pathlib.Path("voxel3d/data/northern_forest")
+          assert sorted(x.name for x in p.iterdir())==["manifest.json","northern_tree_preview.glb"]
+          d=json.loads((p/"manifest.json").read_text())
+          assert d["source"]["publication_license_confirmed"] is True, "archive license not confirmed; publication blocked"
+          assert hashlib.sha256((p/"northern_tree_preview.glb").read_bytes()).hexdigest()==d["asset_sha256"]
+          assert all(k in d["mapping"] for k in ["oak_adult_preview","pine_adult_preview","birch_adult_preview"])
+          PY
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          branch=experiment/tamu3d-a3-tree-preview
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- voxel3d/data/northern_forest/manifest.json voxel3d/data/northern_forest/northern_tree_preview.glb
+          test "$(git diff --cached --name-only | wc -l)" -eq 2
+          git commit -m "A3: add licensed Northern Forest project pilot component"
+          auth="$(printf 'x-access-token:%s' "$A3_PUSH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          remote="$(git -c http.extraheader="AUTHORIZATION: basic $auth" ls-remote origin "refs/heads/$branch" | cut -f1)"
+          test "$remote" = "$GITHUB_SHA"
+          git -c http.extraheader="AUTHORIZATION: basic $auth" push origin "HEAD:refs/heads/$branch"
+          remote="$(git -c http.extraheader="AUTHORIZATION: basic $auth" ls-remote origin "refs/heads/$branch" | cut -f1)"
+          test "$remote" = "$(git rev-parse HEAD)"
+          echo "A3_IMPORTED $remote" | tee "$RUNNER_TEMP/a3-tree-evidence/status.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: A3-tree-preview-evidence
+          name: A3-northern-preview-evidence
           path: ${{ runner.temp }}/a3-tree-evidence/
           if-no-files-found: error
