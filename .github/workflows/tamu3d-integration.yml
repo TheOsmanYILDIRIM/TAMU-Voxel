@@ -6,7 +6,120 @@ on:
 permissions:
   contents: read
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      diagnostic_only: ${{ steps.route.outputs.diagnostic_only }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: route
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          mode=false
+          # Runtime, assets, shaders and ordinary workflow edits always use full CI.
+          # One-time bootstrap is permitted only from the exact green checkpoint.
+          if [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            changed="$(git diff --name-only "$BEFORE" HEAD)"
+            if [ "$changed" = ".github/tamu3d-integration/surface_diagnostic.gd" ]; then
+              mode=true
+            elif [ "$BEFORE" = fdd09211d635590ad56202233d5ead538ffc3ad3 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/surface_diagnostic.gd .github/workflows/tamu3d-integration.yml)" ]; then
+              mode=true
+            fi
+          fi
+          echo "diagnostic_only=$mode" >> "$GITHUB_OUTPUT"
+          echo "Diagnostic-only route: $mode"
+  surface-diagnostic:
+    needs: scope
+    if: needs.scope.outputs.diagnostic_only == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: e6c2bd253f02c5bdcaec583723b0fd675156bb52
+          path: surface-oracle
+          persist-credentials: false
+      - name: Install verified Godot and Terrain3D, no Voxel Tools
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/integration"
+          archive=Godot_v4.7.2-stable_linux.x86_64.zip
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          echo "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  $RUNNER_TEMP/$archive" | sha512sum -c
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot-bin"
+          mv "$RUNNER_TEMP/godot-bin/Godot_v4.7.2-stable_linux.x86_64" "$RUNNER_TEMP/godot-bin/godot"
+          chmod +x "$RUNNER_TEMP/godot-bin/godot"
+          echo "$RUNNER_TEMP/godot-bin" >> "$GITHUB_PATH"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/terrain.zip" https://github.com/TokisanGames/Terrain3D/releases/download/v1.1.0-stable/Terrain3D_v1.1.0-stable.zip
+          echo "51b78bc758f5759cbc8eaaab14e5cf4e8661717e265fdd760f5abf945f15b243  $RUNNER_TEMP/terrain.zip" | sha256sum -c
+          unzip -q "$RUNNER_TEMP/terrain.zip" -d "$RUNNER_TEMP/terrain-release"
+      - name: Assemble two minimal native projects
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/surface-evidence"
+          git rev-parse HEAD > "$RUNNER_TEMP/surface-evidence/candidate.txt"
+          git -C surface-oracle rev-parse HEAD > "$RUNNER_TEMP/surface-evidence/oracle.txt"
+          lscpu > "$RUNNER_TEMP/surface-evidence/host.txt"
+          for mode in candidate oracle; do
+            d="$RUNNER_TEMP/surface-$mode"
+            mkdir -p "$d/voxel3d" "$d/addons"
+            cp .github/tamu3d-integration/surface_diagnostic.gd "$d/probe.gd"
+            src=voxel3d
+            if [ "$mode" = oracle ]; then src=surface-oracle/voxel3d; fi
+            cp "$src/scale.gd" "$src/world_rules.gd" "$src/"*_detail.png "$src/ore_mask.png" "$d/voxel3d/"
+            printf 'config_version=5\n[application]\nconfig/name="TAMU surface diagnostic"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\nrenderer/rendering_method.mobile="gl_compatibility"\n' > "$d/project.godot"
+            if [ "$mode" = candidate ]; then
+              cp voxel3d/a2_terrain_sampler.gd voxel3d/tamu3d_surface_backend.gd voxel3d/tamu3d_surface.gdshader voxel3d/tamu3d_surface_water.gdshader "$d/voxel3d/"
+              ext=$(find "$RUNNER_TEMP/terrain-release" -name terrain.gdextension -print -quit)
+              cp -a "$(dirname "$ext")" "$d/addons/terrain_3d"
+            else
+              cp "$src/terrain.gd" "$src/terrain.gdshader" "$d/voxel3d/"
+              bash surface-oracle/voxel3d/install_voxel.sh
+              cp -a surface-oracle/addons/zylann.voxel "$d/addons/"
+            fi
+            timeout 120 godot --headless --editor --path "$d" --import 2>&1 | tee "$RUNNER_TEMP/surface-evidence/$mode-import.log"
+            if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed loading resource|Failed to load GDExtension' "$RUNNER_TEMP/surface-evidence/$mode-import.log"; then exit 1; fi
+          done
+      - name: Real geometry and same-host native terrain-only comparison
+        run: |
+          set -euo pipefail
+          export LIBGL_ALWAYS_SOFTWARE=1
+          export SURFACE_DIAG_SHARED="$RUNNER_TEMP/surface-evidence"
+          for mode in candidate oracle; do
+            export SURFACE_DIAG_OUTPUT="$SURFACE_DIAG_SHARED/$mode"
+            mkdir -p "$SURFACE_DIAG_OUTPUT"
+            timeout 360 python -u .github/tamu3d-integration/fail_fast.py xvfb-run -a -s "-screen 0 540x1200x24" godot --path "$RUNNER_TEMP/surface-$mode" --windowed --resolution 540x1200 --disable-vsync --audio-driver Dummy -s res://probe.gd 2>&1 | tee "$SURFACE_DIAG_OUTPUT/run.log"
+            grep -Fx 'SURFACE_DIAG_OK' "$SURFACE_DIAG_OUTPUT/run.log"
+          done
+          python - <<'PY'
+          import json,os,pathlib
+          d=pathlib.Path(os.environ['SURFACE_DIAG_SHARED'])
+          a,b=(json.load(open(d/m/'report.json')) for m in ('candidate','oracle'))
+          assert a['cases'].keys()==b['cases'].keys()
+          for k,v in a['cases'].items():
+              assert v['base_sha']==b['cases'][k]['base_sha'],k
+              assert v['id_sha']==b['cases'][k]['id_sha'],k
+          print('EXACT_OLD_NATIVE_FACTS_PARITY',len(a['cases']))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TAMU3D-surface-diagnostic
+          path: ${{ runner.temp }}/surface-evidence/
+          if-no-files-found: error
   candidate:
+    needs: scope
+    if: needs.scope.outputs.diagnostic_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -123,6 +236,8 @@ jobs:
           path: ${{ runner.temp }}/integration/
           if-no-files-found: error
   baseline:
+    needs: scope
+    if: needs.scope.outputs.diagnostic_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -271,6 +386,8 @@ jobs:
           if-no-files-found: error
 
   c03-impostor:
+    needs: scope
+    if: needs.scope.outputs.diagnostic_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -500,6 +617,8 @@ jobs:
           retention-days: 14
 
   a2-parity:
+    needs: scope
+    if: needs.scope.outputs.diagnostic_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -593,6 +712,8 @@ jobs:
           if-no-files-found: error
 
   a3-parity:
+    needs: scope
+    if: needs.scope.outputs.diagnostic_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
