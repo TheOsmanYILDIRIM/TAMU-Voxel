@@ -821,17 +821,23 @@ jobs:
           git rev-parse HEAD > "$RUNNER_TEMP/same-host/candidate.txt"
           git -C "$RUNNER_TEMP/paired-oracle" rev-parse HEAD > "$RUNNER_TEMP/same-host/oracle.txt"
           export LIBGL_ALWAYS_SOFTWARE=1
-          for height in 960 1200; do
-            for pair in 1 2 3 4; do
-              if (( pair % 2 == 1 )); then order="oracle candidate"; else order="candidate oracle"; fi
-              for mode in $order; do
-                project="$GITHUB_WORKSPACE"
-                if [ "$mode" = oracle ]; then project="$RUNNER_TEMP/paired-oracle"; fi
-                export TAMU_INTEGRATION_OUTPUT="$RUNNER_TEMP/same-host/$height/$pair/$mode"
-                mkdir -p "$TAMU_INTEGRATION_OUTPUT"
-                timeout 600 xvfb-run -a -s "-screen 0 540x${height}x24" godot --path "$project" --resolution "540x$height" --windowed --audio-driver Dummy --disable-vsync -s res://voxel3d/tests/tamu3d_same_host.gd 2>&1 | tee "$TAMU_INTEGRATION_OUTPUT/run.log"
-                grep -F 'TAMU_SAME_HOST_REPORT ' "$TAMU_INTEGRATION_OUTPUT/run.log"
-                if grep -E 'SCRIPT ERROR|Parse Error|Compile Error|SHADER ERROR|INTEGRATION_FAIL' "$TAMU_INTEGRATION_OUTPUT/run.log"; then exit 1; fi
+          # Four independent AB/BA pairs; reuse the loaded game across heights.
+          # Counterbalance height order independently of engine order.
+          for pair in 1 2 3 4; do
+            if (( pair % 2 == 1 )); then order="oracle candidate"; else order="candidate oracle"; fi
+            if (( pair <= 2 )); then export TAMU_HEIGHT_ORDER=forward; else export TAMU_HEIGHT_ORDER=reverse; fi
+            for mode in $order; do
+              project="$GITHUB_WORKSPACE"
+              if [ "$mode" = oracle ]; then project="$RUNNER_TEMP/paired-oracle"; fi
+              export TAMU_INTEGRATION_OUTPUT="$RUNNER_TEMP/same-host/process-$pair-$mode"
+              mkdir -p "$TAMU_INTEGRATION_OUTPUT"
+              timeout 900 xvfb-run -a -s "-screen 0 540x1200x24" godot --path "$project" --resolution 540x1200 --windowed --audio-driver Dummy --disable-vsync -s res://voxel3d/tests/tamu3d_same_host.gd 2>&1 | tee "$TAMU_INTEGRATION_OUTPUT/run.log"
+              test "$(grep -c '^TAMU_SAME_HOST_REPORT ' "$TAMU_INTEGRATION_OUTPUT/run.log")" = 2
+              if grep -E 'SCRIPT ERROR|Parse Error|Compile Error|SHADER ERROR|INTEGRATION_FAIL' "$TAMU_INTEGRATION_OUTPUT/run.log"; then exit 1; fi
+              for height in 960 1200; do
+                test -s "$TAMU_INTEGRATION_OUTPUT/$height/report.json"
+                mkdir -p "$RUNNER_TEMP/same-host/$height/$pair"
+                mv "$TAMU_INTEGRATION_OUTPUT/$height" "$RUNNER_TEMP/same-host/$height/$pair/$mode"
               done
             done
           done
