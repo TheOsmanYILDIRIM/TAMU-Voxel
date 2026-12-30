@@ -186,12 +186,43 @@ func build_oracle(k: Vector2i,legacy: bool,center: Vector3) -> Dictionary:
 	for i: int in range(8): await process_frame
 	return {"root":terrain,"source":source}
 
+# Diagnostic shaders are assembled from the currently checked-in production shader.
+# No changes to production render resources, A2 facts or runtime code.
+func variant_shader(mode: String) -> Shader:
+	var code:=FileAccess.get_file_as_string("res://voxel3d/tamu3d_surface.gdshader")
+	if mode!="base":
+		code=code.replace("varying vec3 v_camera_pos;","varying vec3 v_camera_pos;\nvarying vec3 a1_world_normal;")
+		code=code.replace("\t\tv_vertex.y = h;","\t\tv_vertex.y = h;\n\t\tivec2 p=ivec2(round(UV));\n\t\tivec3 c0=get_index_coord(vec2(p));\n\t\tivec3 cx=get_index_coord(vec2(p)+vec2(1.0,0.0));\n\t\tivec3 cz=get_index_coord(vec2(p)+vec2(0.0,1.0));\n\t\tfloat h0=texelFetch(_height_maps,c0,0).r;\n\t\tfloat hx=cx.z<0 ? h0 : texelFetch(_height_maps,cx,0).r;\n\t\tfloat hz=cz.z<0 ? h0 : texelFetch(_height_maps,cz,0).r;\n\t\ta1_world_normal=normalize(vec3(h0-hx,_vertex_spacing,h0-hz));")
+		code=code.replace("\t// Recover UVs\n\tvec2 uv = UV;\n\t//vec2 uv2 = UV2;\n\n\t// Lookup offsets, ID and blend weight\n\tconst vec3 offsets = vec3(0, 1, 2);\n\tvec2 index_id = floor(uv);\n\tvec2 weight = min(fract(uv), 1.0 - 1e-7);\n\tvec2 invert = 1.0 - weight;\n\tvec4 weights = vec4(\n\t\tinvert.x * weight.y, // 0\n\t\tweight.x * weight.y, // 1\n\t\tweight.x * invert.y, // 2\n\t\tinvert.x * invert.y  // 3\n\t);\n\n\tvec3 base_ddx = dFdxCoarse(v_vertex);\n\tvec3 base_ddy = dFdyCoarse(v_vertex);\n\t//vec4 base_derivatives = vec4(base_ddx.xz, base_ddy.xz);\n\t// Calculate the effective mipmap for regionspace, and if less than 0,\n\t// skip all extra lookups required for bilinear blend.\n\tfloat region_mip = log2(max(length(base_ddx.xz), length(base_ddy.xz)) * _vertex_density);\n\tbool bilerp = region_mip < 4.0;\n\n\tivec3 index[4];\n\t// control map lookups, used for some normal lookups as well\n\tindex[0] = get_index_coord(index_id + offsets.xy);\n\tindex[1] = get_index_coord(index_id + offsets.yy);\n\tindex[2] = get_index_coord(index_id + offsets.yx);\n\tindex[3] = get_index_coord(index_id + offsets.xx);\n\n\t// Terrain normals\n\tvec3 index_normal[4];\n\tfloat h[4];\n\t// allows additional derivatives, eg world noise, brush previews etc\n\tfloat u = 0.0;\n\tfloat v = 0.0;\n\n\t// Re-use index[] for the first lookups, skipping some math. 3 lookups\n\th[3] = texelFetch(_height_maps, index[3], 0).r; // 0 (0,0)\n\th[2] = texelFetch(_height_maps, index[2], 0).r; // 1 (1,0)\n\th[0] = texelFetch(_height_maps, index[0], 0).r; // 2 (0,1)\n\tindex_normal[3] = normalize(vec3(h[3] - h[2] + u, _vertex_spacing, h[3] - h[0] + v));\n\n\t// Set flat world normal - overriden if bilerp is true\n\tvec3 w_normal = index_normal[3];\n\n\t// Branching smooth normals must be done seperatley for correct normals at all 4 index ids\n\tif (bilerp) {\n\t\t// 5 lookups\n\t\t// Fetch the additional required height values for smooth normals\n\t\th[1] = texelFetch(_height_maps, index[1], 0).r; // 3 (1,1)\n\t\tfloat h_4 = texelFetch(_height_maps, get_index_coord(index_id + offsets.yz), 0).r; // 4 (1,2)\n\t\tfloat h_5 = texelFetch(_height_maps, get_index_coord(index_id + offsets.zy), 0).r; // 5 (2,1)\n\t\tfloat h_6 = texelFetch(_height_maps, get_index_coord(index_id + offsets.zx), 0).r; // 6 (2,0)\n\t\tfloat h_7 = texelFetch(_height_maps, get_index_coord(index_id + offsets.xz), 0).r; // 7 (0,2)\n\n\t\t// Calculate the normal for the remaining index ids.\n\t\tindex_normal[0] = normalize(vec3(h[0] - h[1] + u, _vertex_spacing, h[0] - h_7 + v));\n\t\tindex_normal[1] = normalize(vec3(h[1] - h_5 + u, _vertex_spacing, h[1] - h_4 + v));\n\t\tindex_normal[2] = normalize(vec3(h[2] - h_6 + u, _vertex_spacing, h[2] - h[1] + v));\n\n\t\t// Set interpolated world normal\n\t\tw_normal =\n\t\t\tindex_normal[0] * weights[0] +\n\t\t\tindex_normal[1] * weights[1] +\n\t\t\tindex_normal[2] * weights[2] +\n\t\t\tindex_normal[3] * weights[3] ;\n\t}\n\n","\tvec3 w_normal=normalize(a1_world_normal);\n\n")
+	if mode=="blend":
+		code=code.replace("\tvec3 authored=palette_color(terrain_id);\n\t// Preserve the original V3 grass-only detail behavior. V4 samples a\n\t// single world-space detail texture per material (two only for ores).\n\tfloat detail_factor=1.0;\n\tbool grass_top=top>0.99 && (terrain_id==1.0 || terrain_id==6.0 || terrain_id==8.0);\n\tvec3 n=abs(world_normal);\n\tvec2 detail_uv=world_pos.xz;\n\tif(n.x>0.9) detail_uv=world_pos.zy;\n\telse if(n.z>0.9) detail_uv=world_pos.xy;\n\tfloat detail=128.0/255.0;\n\tfloat strength=0.0;\n\tif (!diagnostic_simple && grass_detail_strength>0.0 && grass_top) {\n\t\tdetail=texture(grass_detail,world_pos.xz/grass_tile_metres).r;\n\t\tstrength=grass_detail_strength;\n\t} else if (!diagnostic_simple && terrain_v4) {\n\t\tif (terrain_id==1.0 || terrain_id==2.0 || terrain_id==6.0 || terrain_id==7.0 || terrain_id==8.0) {\n\t\t\tdetail=texture(soil_detail,detail_uv/1.2).r;\n\t\t\tstrength=0.95;\n\t\t} else if (terrain_id==4.0 || terrain_id==9.0) {\n\t\t\tdetail=texture(mud_detail,detail_uv/1.2).r;\n\t\t\tstrength=0.85;\n\t\t} else if (terrain_id==10.0) {\n\t\t\tdetail=texture(sand_detail,detail_uv/1.4).r;\n\t\t\tstrength=0.95;\n\t\t} else if (terrain_id==11.0) {\n\t\t\tdetail=texture(gravel_detail,detail_uv/0.8).r;\n\t\t\tstrength=1.0;\n\t\t} else if (terrain_id==16.0) {\n\t\t\tdetail=texture(moss_detail,detail_uv/1.0).r;\n\t\t\tstrength=1.0;\n\t\t} else if (terrain_id==22.0 || terrain_id==24.0) {\n\t\t\tdetail=texture(snow_detail,detail_uv/1.4).r;\n\t\t\tstrength=terrain_id==22.0 ? 0.80 : 0.55;\n\t\t} else if (terrain_id==23.0) {\n\t\t\tdetail=texture(ice_detail,detail_uv/1.2).r;\n\t\t\tstrength=0.90;\n\t\t} else if (terrain_id==3.0 || terrain_id==5.0 || (terrain_id>=12.0 && terrain_id<=15.0) || (terrain_id>=17.0 && terrain_id<=21.0)) {\n\t\t\tdetail=texture(rock_detail,detail_uv/0.7).r;\n\t\t\tstrength=0.65;\n\t\t\tif (terrain_id>=17.0 && terrain_id<=21.0) {\n\t\t\t\tfloat coverage=texture(ore_mask,detail_uv/0.7).r;\n\t\t\t\tvec3 host=vec3(82.0,84.0,94.0)/255.0;\n\t\t\t\t// The existing ID palette is the mineral tint, not the host rock.\n\t\t\t\tauthored=mix(host,authored,coverage);\n\t\t\t}\n\t\t}\n\t}\n\tdetail_factor=1.0+strength*2.0*(detail-128.0/255.0);\n\tvec3 matte=OUTPUT_IS_SRGB ? palette_color(terrain_id) : pow(palette_color(terrain_id),vec3(2.2));\n\tif (terrain_id>=17.0 && terrain_id<=21.0) matte=OUTPUT_IS_SRGB ? authored : pow(authored,vec3(2.2));\n","\tvec3 matte=a1_mix(v_vertex.xz,terrain_id,world_pos,world_normal,top);\n")
+		code=code.replace("*detail_factor;\n\tif(terrain_id==25.0)",";\n\tif(terrain_id==25.0)")
+		code=code.replace("void fragment() {","bool a1_natural(float id) {\n return (id>=1.0 && id<=6.0) || (id>=8.0 && id<=16.0);\n}\n// Evaluate exactly the same authored palette and detail for each selected ID.\nvec3 a1_material(float terrain_id, vec3 world_pos,vec3 world_normal,float top) {\n\tvec3 authored=palette_color(terrain_id);\n\t// Preserve the original V3 grass-only detail behavior. V4 samples a\n\t// single world-space detail texture per material (two only for ores).\n\tfloat detail_factor=1.0;\n\tbool grass_top=top>0.99 && (terrain_id==1.0 || terrain_id==6.0 || terrain_id==8.0);\n\tvec3 n=abs(world_normal);\n\tvec2 detail_uv=world_pos.xz;\n\tif(n.x>0.9) detail_uv=world_pos.zy;\n\telse if(n.z>0.9) detail_uv=world_pos.xy;\n\tfloat detail=128.0/255.0;\n\tfloat strength=0.0;\n\tif (!diagnostic_simple && grass_detail_strength>0.0 && grass_top) {\n\t\tdetail=texture(grass_detail,world_pos.xz/grass_tile_metres).r;\n\t\tstrength=grass_detail_strength;\n\t} else if (!diagnostic_simple && terrain_v4) {\n\t\tif (terrain_id==1.0 || terrain_id==2.0 || terrain_id==6.0 || terrain_id==7.0 || terrain_id==8.0) {\n\t\t\tdetail=texture(soil_detail,detail_uv/1.2).r;\n\t\t\tstrength=0.95;\n\t\t} else if (terrain_id==4.0 || terrain_id==9.0) {\n\t\t\tdetail=texture(mud_detail,detail_uv/1.2).r;\n\t\t\tstrength=0.85;\n\t\t} else if (terrain_id==10.0) {\n\t\t\tdetail=texture(sand_detail,detail_uv/1.4).r;\n\t\t\tstrength=0.95;\n\t\t} else if (terrain_id==11.0) {\n\t\t\tdetail=texture(gravel_detail,detail_uv/0.8).r;\n\t\t\tstrength=1.0;\n\t\t} else if (terrain_id==16.0) {\n\t\t\tdetail=texture(moss_detail,detail_uv/1.0).r;\n\t\t\tstrength=1.0;\n\t\t} else if (terrain_id==22.0 || terrain_id==24.0) {\n\t\t\tdetail=texture(snow_detail,detail_uv/1.4).r;\n\t\t\tstrength=terrain_id==22.0 ? 0.80 : 0.55;\n\t\t} else if (terrain_id==23.0) {\n\t\t\tdetail=texture(ice_detail,detail_uv/1.2).r;\n\t\t\tstrength=0.90;\n\t\t} else if (terrain_id==3.0 || terrain_id==5.0 || (terrain_id>=12.0 && terrain_id<=15.0) || (terrain_id>=17.0 && terrain_id<=21.0)) {\n\t\t\tdetail=texture(rock_detail,detail_uv/0.7).r;\n\t\t\tstrength=0.65;\n\t\t\tif (terrain_id>=17.0 && terrain_id<=21.0) {\n\t\t\t\tfloat coverage=texture(ore_mask,detail_uv/0.7).r;\n\t\t\t\tvec3 host=vec3(82.0,84.0,94.0)/255.0;\n\t\t\t\t// The existing ID palette is the mineral tint, not the host rock.\n\t\t\t\tauthored=mix(host,authored,coverage);\n\t\t\t}\n\t\t}\n\t}\n\tdetail_factor=1.0+strength*2.0*(detail-128.0/255.0);\n\tvec3 matte=OUTPUT_IS_SRGB ? palette_color(terrain_id) : pow(palette_color(terrain_id),vec3(2.2));\n\tif (terrain_id>=17.0 && terrain_id<=21.0) matte=OUTPUT_IS_SRGB ? authored : pow(authored,vec3(2.2));\n\n return matte*detail_factor;\n}\nvec3 a1_mix(vec2 pos,float center_id,vec3 world_pos,vec3 world_normal,float top) {\n vec3 primary=a1_material(center_id,world_pos,world_normal,top);\n if (!a1_natural(center_id)) return primary;\n // Sample categorical IDs on a 60cm global grid, never interpolate ID values.\n vec2 jitter=vec2(soft_noise(world_pos.xz*2.1),soft_noise(world_pos.xz*2.1+vec2(17.0,11.0)))-0.5;\n vec2 q=(world_pos.xz+jitter*0.14)/0.6;\n vec2 p=floor(q); vec2 t=fract(q);\n t=t*t*(3.0-2.0*t);\n vec4 w=vec4((1.0-t.x)*(1.0-t.y),t.x*(1.0-t.y),(1.0-t.x)*t.y,t.x*t.y);\n vec2 origin=a1_origin_m;\n vec4 ids=vec4(a1_id(p*0.6-origin),a1_id((p+vec2(1.0,0.0))*0.6-origin),a1_id((p+vec2(0.0,1.0))*0.6-origin),a1_id((p+1.0)*0.6-origin));\n float second=center_id;\n float strongest=0.0;\n for(int i=0;i<4;i++){\n  if(ids[i]!=center_id && a1_natural(ids[i]) && w[i]>strongest){second=ids[i]; strongest=w[i];}\n }\n if(second==center_id) return primary;\n float amount=0.0;\n for(int i=0;i<4;i++){if(ids[i]==second) amount+=w[i];}\n return mix(primary,a1_material(second,world_pos,world_normal,top),amount);\n}\n\nvoid fragment() {")
+	var shader:=Shader.new()
+	shader.code=code
+	return shader
+
+func set_variant(backend: Node3D,shader: Shader,legacy: bool) -> void:
+	var native: Node3D=backend.get("terrain")
+	var mat: Object=native.get("material")
+	mat.set("shader_override",shader)
+	for name: String in DETAILS: mat.call("set_shader_param",name,load("res://voxel3d/"+name+".png"))
+	mat.call("set_shader_param","terrain_v4",not legacy)
+	mat.call("set_shader_param","diagnostic_simple",false)
+	mat.call("set_shader_param","grass_detail_strength",1.0)
+	mat.call("set_shader_param","grass_tile_metres",2.0)
+	backend.call("_refresh_materials")
+	for i: int in range(4): await process_frame
+
 func run() -> void:
 	out=OS.get_environment("SURFACE_DIAG_OUTPUT")
 	shared=OS.get_environment("SURFACE_DIAG_SHARED")
 	candidate=ClassDB.class_exists("Terrain3D")
 	check(candidate!=ClassDB.class_exists("VoxelTerrain"),"one native extension")
 	var cases: Array=choose_cases() if candidate else JSON.parse_string(FileAccess.get_file_as_string(shared+"/cases.json"))
+	var shaders: Dictionary={}
+	if candidate:
+		for mode: String in ["base","vertex","blend"]: shaders[mode]=variant_shader(mode)
 	for item: Dictionary in cases:
 		var k:=Vector2i(int(item.x),int(item.z))
 		var legacy: bool=item.legacy
@@ -254,6 +285,10 @@ func run() -> void:
 				var name:=tag+"-"+str(height)+"-"+str(int(zoom))
 				await pose(center,zoom,Vector3(17,17.4,17))
 				await measure(name+"-normal")
+				if candidate and tag in ["origin","ridge","coast"]:
+					for mode: String in ["vertex","blend","base"]:
+						await set_variant(terrain,shaders[mode],legacy)
+						await measure(name+"-trial-"+mode)
 				if tag=="ridge" or tag=="coast":
 					sun.shadow_enabled=false
 					await measure(name+"-no-shadow")
@@ -267,6 +302,15 @@ func run() -> void:
 				await snap(tag+"-top")
 				await pose(center,24.0,Vector3(35,8,35))
 				await snap(tag+"-low")
+				if candidate and tag in ["origin","ridge","coast"]:
+					await set_variant(terrain,shaders["blend"],legacy)
+					await snap(tag+"-blend-low")
+					await pose(center,24.0,Vector3(0,40,0))
+					await snap(tag+"-blend-top")
+					for yaw: int in range(4):
+						await pose(center,24.0,Vector3(17,17.4,17).rotated(Vector3.UP,float(yaw)*PI*0.5))
+						await snap(tag+"-blend-yaw"+str(yaw))
+					await set_variant(terrain,shaders["base"],legacy)
 		stage.queue_free()
 		await process_frame
 		await process_frame
