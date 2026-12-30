@@ -43,6 +43,13 @@ const HALO_BYTES: int=1280*11
 var halo_borders: Dictionary={}
 var halo_cache_hits: int=0
 var halo_cache_misses: int=0
+# Bounded low-priority pre-bake; shares the existing worker slot with rendering.
+const PREBAKE_RADIUS: int=2
+var prebake_center:=Vector2i(2147483647,2147483647)
+var prebake_queue: Array[Vector2i]=[]
+var prebake_done: int=0
+var prebake_total: int=0
+var prebake_generated: int=0
 
 class HaloBorder extends RefCounted:
 	var raw:=PackedFloat32Array()
@@ -111,11 +118,17 @@ func _ready() -> void:
 	headless=DisplayServer.get_name()=="headless"
 
 func configure(seed_number: int,cave_value: bool,legacy_value: bool,sector: Vector2i,reset: bool=false) -> void:
+	if not headless: cache.enable_disk()
 	if not reset and configured and seed==seed_number and is_cave==cave_value and legacy==legacy_value:
 		origin=sector
 		return
 	epoch+=1
 	cache.advance_epoch(true)
+	prebake_center=Vector2i(2147483647,2147483647)
+	prebake_queue.clear()
+	prebake_done=0
+	prebake_total=0
+	prebake_generated=0
 	records.clear()
 	visible_pages.clear()
 	pending_surface.clear()
@@ -286,6 +299,10 @@ func _process(_delta: float) -> void:
 		worker=null
 		if not result is Dictionary or result.is_empty() or int(result.token)!=epoch:
 			metrics.stale+=1
+		elif result.has("prebake"):
+			if result.center==prebake_center:
+				prebake_done+=1
+				prebake_generated+=int(result.generated)
 		elif result.has("page") and not is_cave and visible_pages.has(result.key):
 			metrics.prepare_us=int(result.us)
 			for k: Vector2i in result.halo_hits:
@@ -325,7 +342,9 @@ func _process(_delta: float) -> void:
 	if worker!=null or not permit_worker or wanted.is_empty(): return
 	if is_cave:
 		var signature:=_signature(wanted)
-		if signature==cave_signature: return
+		if signature==cave_signature:
+			_pump_prebake()
+			return
 		var facts: Dictionary={}
 		for k: Vector2i in wanted:
 			var snapshot:=_snapshot(k)
@@ -344,7 +363,36 @@ func _process(_delta: float) -> void:
 			if not facts.has(k): continue
 			worker=Thread.new()
 			if worker.start(_surface_job.bind(facts,k,seed,legacy,epoch,cache.epoch(),halo_borders.duplicate()),Thread.PRIORITY_LOW)!=OK: worker=null
-			break
+			return
+		_pump_prebake()
+
+# Explicit finite selection around the current sector; no global world bake.
+# A moving camera reprioritizes the region. Already written immutable facts
+# remain reusable; stale results never attach to gameplay.
+func _pump_prebake() -> void:
+	if cache.disk==null or worker!=null or not permit_worker: return
+	if prebake_center!=origin:
+		prebake_center=origin
+		prebake_queue.clear()
+		prebake_done=0
+		prebake_generated=0
+		for z: int in range(-PREBAKE_RADIUS,PREBAKE_RADIUS+1):
+			for x: int in range(-PREBAKE_RADIUS,PREBAKE_RADIUS+1):
+				var k:=origin+Vector2i(x,z)
+				if S.valid_sector(k) and (not legacy or k==origin): prebake_queue.append(k)
+		prebake_queue.sort_custom(func(a: Vector2i,b: Vector2i)->bool: return (a-origin).length_squared()<(b-origin).length_squared())
+		prebake_total=prebake_queue.size()
+	if prebake_queue.is_empty(): return
+	var k: Vector2i=prebake_queue.pop_front()
+	worker=Thread.new()
+	if worker.start(_prebake_job.bind(seed,is_cave,legacy,k,prebake_center,epoch,cache.epoch()),Thread.PRIORITY_LOW)!=OK:
+		worker=null
+		prebake_queue.push_front(k)
+
+func _prebake_job(seed_number: int,cave_value: bool,legacy_value: bool,k: Vector2i,center: Vector2i,token: int,cache_token: int) -> Dictionary:
+	var src:=Source.new()
+	if not src.configure_cached(seed_number,cave_value,{},legacy_value,k,cache,cache_token): return {}
+	return {"prebake":true,"token":token,"center":center,"generated":not src.cache_hit}
 
 func _begin_cave(data: Array,signature: String) -> void:
 	_discard_staged()
@@ -479,6 +527,7 @@ func statistics() -> Dictionary:
 	result["surface_preparation_history"]=surface_preparation_history.duplicate(true)
 	result["worker_busy"]=worker!=null
 	result["halo_cache"]={"pages":halo_borders.size(),"payload_bytes":halo_borders.size()*HALO_BYTES,"hits":halo_cache_hits,"misses":halo_cache_misses}
+	result["prebake"]={"center":str(prebake_center),"done":prebake_done,"total":prebake_total,"generated":prebake_generated,"remaining":prebake_queue.size()}
 	result["headless"]=headless
 	return result
 

@@ -1,0 +1,40 @@
+name: A2 persistent sector prebake
+on:
+  push:
+    branches: ['experiment/tamu3d-a2-prebake']
+    paths:
+      - 'voxel3d/a2_*.gd'
+      - 'voxel3d/tamu3d_runtime.gd'
+      - 'voxel3d/tests/a2_prebake.gd'
+      - '.github/workflows/a2-prebake.yml'
+permissions:
+  contents: read
+jobs:
+  prebake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install exact verified Godot engine
+        run: |
+          set -euo pipefail
+          archive=Godot_v4.7.2-stable_linux.x86_64.zip
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          echo "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  $RUNNER_TEMP/$archive" | sha512sum -c
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot-bin"
+          mv "$RUNNER_TEMP/godot-bin/Godot_v4.7.2-stable_linux.x86_64" "$RUNNER_TEMP/godot-bin/godot"
+          chmod +x "$RUNNER_TEMP/godot-bin/godot"
+          echo "$RUNNER_TEMP/godot-bin" >> "$GITHUB_PATH"
+      - name: Isolated exact facts and persistent disk fixture
+        run: |
+          set -euo pipefail
+          mini="$RUNNER_TEMP/a2"
+          mkdir -p "$mini/voxel3d/tests"
+          cp voxel3d/{a2_terrain_sampler,a2_sector_disk_cache,scale,world_rules}.gd "$mini/voxel3d/"
+          cp voxel3d/tests/a2_prebake.gd "$mini/voxel3d/tests/"
+          printf 'config_version=5\n[application]\nconfig/name="A2 prebake"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n' > "$mini/project.godot"
+          timeout 600 godot --headless --path "$mini" -s res://voxel3d/tests/a2_prebake.gd 2>&1 | tee "$RUNNER_TEMP/a2-prebake.log"
+          grep -q 'TAMU_A2_PREBAKE_PARITY' "$RUNNER_TEMP/a2-prebake.log"
+          ! grep -Eq 'SCRIPT ERROR|Parse Error|A2_PREBAKE_FAIL' "$RUNNER_TEMP/a2-prebake.log"

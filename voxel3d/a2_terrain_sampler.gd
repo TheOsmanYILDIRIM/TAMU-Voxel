@@ -6,6 +6,7 @@ extends RefCounted
 ## Raw surface heights use world Y metres including datum, before rounding,
 ## clamping, ice consolidation and edit deltas. No raw cave height is exposed.
 const S = preload("res://voxel3d/scale.gd")
+const DiskStore = preload("res://voxel3d/a2_sector_disk_cache.gd")
 const Rules = preload("res://voxel3d/world_rules.gd")
 const SIDE: int = S.VOXEL_HALF*2
 const PATH: int = 7
@@ -40,6 +41,12 @@ class SnapshotCache extends RefCounted:
 	var _epoch: int = 1
 	var _records: Dictionary = {}
 	var _bytes: int = 0
+	var disk: DiskStore
+
+	# Configure once, before handing the cache to workers.
+	func enable_disk(directory: String = "user://tamu3d_facts") -> void:
+		if disk==null: disk=DiskStore.new(directory)
+
 
 	func epoch() -> int:
 		_lock.lock()
@@ -69,6 +76,7 @@ class SnapshotCache extends RefCounted:
 		_lock.lock()
 		var value := {"epoch":_epoch,"pages":_records.size(),"payload_bytes":_bytes}
 		_lock.unlock()
+		if disk!=null: value["disk"]=disk.statistics()
 		return value
 
 	func _read(key: String, token: int) -> Array:
@@ -82,6 +90,10 @@ class SnapshotCache extends RefCounted:
 			_records.erase(key)
 			_records[key]=entry
 		_lock.unlock()
+		if output.is_empty() and disk!=null and current(token):
+			var row := disk.read(key)
+			if not row.is_empty() and _publish(key,row[0],row[1],row[2],token,false):
+				output=[row[0],row[1]]
 		return output
 
 	func _border(key: String, side: int, token: int) -> PackedVector4Array:
@@ -96,7 +108,7 @@ class SnapshotCache extends RefCounted:
 		_lock.unlock()
 		return output
 
-	func _publish(key: String, encoded: PackedByteArray, decoded_size: int, borders: Array, token: int) -> bool:
+	func _publish(key: String, encoded: PackedByteArray, decoded_size: int, borders: Array, token: int, persist: bool = true) -> bool:
 		var size := encoded.size()
 		for strip: PackedVector4Array in borders:
 			size+=strip.size()*16
@@ -115,7 +127,8 @@ class SnapshotCache extends RefCounted:
 			_records[key]=[encoded,decoded_size,borders,size]
 			_bytes+=size
 		_lock.unlock()
-		return true
+		if persist and disk!=null and current(token): disk.write(key,encoded,decoded_size,borders)
+		return current(token)
 
 var _active_cache: SnapshotCache
 var _active_token: int = 0
@@ -141,18 +154,19 @@ func configure_cached(seed_number: int, is_cave: bool, delta: Dictionary, use_le
 	if cache==null or not cache.current(token):
 		return false
 	var started := Time.get_ticks_msec()
-	var key := _cache_key(seed_number,is_cave,sector)
-	# Legacy keeps its public noise state/river phase; don't cache it.
-	if not use_legacy:
+	var key := ("v3:"+_cache_key(seed_number,is_cave,Vector2i.ZERO)) if use_legacy else _cache_key(seed_number,is_cave,sector)
+	var cacheable := not use_legacy or cache.disk!=null
+	if cacheable:
 		var record := cache._read(key,token)
 		if not record.is_empty():
 			var compressed: PackedByteArray = record[0]
 			var payload := compressed.decompress(int(record[1]),FileAccess.COMPRESSION_FASTLZ)
 			var values: Variant = bytes_to_var(payload) if not payload.is_empty() else null
-			if values is Array and values.size()==9:
+			if _valid_snapshot(values,is_cave,use_legacy):
 				cave=is_cave
-				legacy=false
-				voxel_origin=sector*S.SECTOR_VOXELS
+				legacy=use_legacy
+				voxel_origin=Vector2i.ZERO if use_legacy else sector*S.SECTOR_VOXELS
+				if legacy: _configure_legacy_noise(seed_number)
 				edits=delta.duplicate(true)
 				base_levels=values[0]
 				land_types=values[1]
@@ -174,7 +188,7 @@ func configure_cached(seed_number: int, is_cave: bool, delta: Dictionary, use_le
 	_active_sector=sector
 	configure(seed_number,is_cave,delta,use_legacy,sector)
 	var complete := not _cancelled and cache.current(token)
-	if complete and not use_legacy:
+	if complete and cacheable:
 		var data := var_to_bytes([base_levels,land_types,roof_levels,rock_types,fluid_levels,raw_levels_m,raw_fluids_m,river_centers,river_widths])
 		var encoded := data.compress(FileAccess.COMPRESSION_FASTLZ)
 		if not encoded.is_empty():
@@ -184,6 +198,19 @@ func configure_cached(seed_number: int, is_cave: bool, delta: Dictionary, use_le
 	_active_cache=null
 	generation_ms=Time.get_ticks_msec()-started
 	return complete and cache.current(token)
+
+func _valid_snapshot(values: Variant, is_cave: bool, use_legacy: bool) -> bool:
+	if not values is Array or values.size()!=9: return false
+	var count := SIDE*SIDE
+	for i: int in [0,1,2,3]:
+		if not values[i] is PackedByteArray: return false
+		if values[i].size()!=(0 if use_legacy and i>=2 else count): return false
+	if not values[4] is PackedInt32Array or values[4].size()!=(0 if use_legacy else count): return false
+	for i: int in [5,6,7,8]:
+		if not values[i] is PackedFloat32Array: return false
+		var expected := (0 if is_cave else count) if i<7 else (SIDE if use_legacy else 0)
+		if values[i].size()!=expected: return false
+	return true
 
 # Synchronous join, intended for a background coordinator, NOT the render loop.
 # Bounded to 9 pages and 3 worker threads; never publishes partial batch results.
@@ -246,6 +273,25 @@ func _make_borders(samples: PackedVector4Array, n: int) -> Array:
 			south[j*n+i]=samples[(n-3+j)*n+i]
 	return [west,east,north,south]
 
+func _configure_legacy_noise(seed_number: int) -> void:
+	hills.seed = seed_number
+	hills.noise_type = FastNoiseLite.TYPE_PERLIN
+	hills.frequency = 0.055
+	hills.fractal_type = FastNoiseLite.FRACTAL_FBM
+	hills.fractal_octaves = 3
+	hills.domain_warp_enabled = true
+	hills.domain_warp_amplitude = 4.0
+	hills.domain_warp_frequency = 0.035
+	ridges.seed = seed_number + 11
+	ridges.noise_type = FastNoiseLite.TYPE_SIMPLEX
+	ridges.frequency = 0.085
+	ridges.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	ridges.fractal_octaves = 2
+	biome.seed = seed_number + 23
+	biome.noise_type = FastNoiseLite.TYPE_CELLULAR
+	biome.frequency = 0.065
+	river_phase = float(posmod(seed_number,997))*0.013
+
 func configure(seed_number: int, is_cave: bool, delta: Dictionary = {}, use_legacy: bool = false, sector: Vector2i=Vector2i.ZERO) -> void:
 	cave = is_cave
 	legacy = use_legacy
@@ -270,23 +316,7 @@ func configure(seed_number: int, is_cave: bool, delta: Dictionary = {}, use_lega
 	if not legacy:
 		_configure_v4(seed_number)
 		return
-	hills.seed = seed_number
-	hills.noise_type = FastNoiseLite.TYPE_PERLIN
-	hills.frequency = 0.055
-	hills.fractal_type = FastNoiseLite.FRACTAL_FBM
-	hills.fractal_octaves = 3
-	hills.domain_warp_enabled = true
-	hills.domain_warp_amplitude = 4.0
-	hills.domain_warp_frequency = 0.035
-	ridges.seed = seed_number + 11
-	ridges.noise_type = FastNoiseLite.TYPE_SIMPLEX
-	ridges.frequency = 0.085
-	ridges.fractal_type = FastNoiseLite.FRACTAL_RIDGED
-	ridges.fractal_octaves = 2
-	biome.seed = seed_number + 23
-	biome.noise_type = FastNoiseLite.TYPE_CELLULAR
-	biome.frequency = 0.065
-	river_phase = float(posmod(seed_number,997))*0.013
+	_configure_legacy_noise(seed_number)
 	base_levels.resize(SIDE*SIDE)
 	land_types.resize(SIDE*SIDE)
 	river_centers.resize(SIDE)
