@@ -464,7 +464,7 @@ jobs:
           if-no-files-found: error
 
   android-package:
-    needs: [candidate, baseline, c03-impostor, a2-parity, a3-parity]
+    needs: [candidate, baseline, c03-impostor, a2-parity, a3-parity, prebake-runtime]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -1199,7 +1199,7 @@ jobs:
           retention-days: 14
   prebake-runtime:
     needs: scope
-    if: needs.scope.outputs.prebake_only == 'true'
+    if: needs.scope.outputs.prebake_only == 'true' || needs.scope.outputs.diagnostic_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

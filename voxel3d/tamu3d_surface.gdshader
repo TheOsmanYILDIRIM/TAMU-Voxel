@@ -120,6 +120,7 @@ vec3 palette_color(float id) {
 varying vec3 v_vertex;
 varying float v_vertex_xz_dist;
 varying vec3 v_camera_pos;
+varying vec3 a1_world_normal;
 
 ////////////////////////
 // Vertex
@@ -230,6 +231,14 @@ void vertex() {
 			h = mix(texelFetch(_height_maps, coord_a, 0).r,texelFetch(_height_maps, coord_b, 0).r,vertex_lerp);
 		}
 		v_vertex.y = h;
+		ivec2 p=ivec2(round(UV));
+		ivec3 c0=get_index_coord(vec2(p));
+		ivec3 cx=get_index_coord(vec2(p)+vec2(1.0,0.0));
+		ivec3 cz=get_index_coord(vec2(p)+vec2(0.0,1.0));
+		float h0=texelFetch(_height_maps,c0,0).r;
+		float hx=cx.z<0 ? h0 : texelFetch(_height_maps,cx,0).r;
+		float hz=cz.z<0 ? h0 : texelFetch(_height_maps,cz,0).r;
+		a1_world_normal=normalize(vec3(h0-hx,_vertex_spacing,h0-hz));
 	}
 
 	// Convert model space to view space w/ skip_vertex_transform render mode
@@ -244,75 +253,7 @@ void vertex() {
 ////////////////////////
 
 void fragment() {
-	// Recover UVs
-	vec2 uv = UV;
-	//vec2 uv2 = UV2;
-
-	// Lookup offsets, ID and blend weight
-	const vec3 offsets = vec3(0, 1, 2);
-	vec2 index_id = floor(uv);
-	vec2 weight = min(fract(uv), 1.0 - 1e-7);
-	vec2 invert = 1.0 - weight;
-	vec4 weights = vec4(
-		invert.x * weight.y, // 0
-		weight.x * weight.y, // 1
-		weight.x * invert.y, // 2
-		invert.x * invert.y  // 3
-	);
-
-	vec3 base_ddx = dFdxCoarse(v_vertex);
-	vec3 base_ddy = dFdyCoarse(v_vertex);
-	//vec4 base_derivatives = vec4(base_ddx.xz, base_ddy.xz);
-	// Calculate the effective mipmap for regionspace, and if less than 0,
-	// skip all extra lookups required for bilinear blend.
-	float region_mip = log2(max(length(base_ddx.xz), length(base_ddy.xz)) * _vertex_density);
-	bool bilerp = region_mip < 4.0;
-
-	ivec3 index[4];
-	// control map lookups, used for some normal lookups as well
-	index[0] = get_index_coord(index_id + offsets.xy);
-	index[1] = get_index_coord(index_id + offsets.yy);
-	index[2] = get_index_coord(index_id + offsets.yx);
-	index[3] = get_index_coord(index_id + offsets.xx);
-
-	// Terrain normals
-	vec3 index_normal[4];
-	float h[4];
-	// allows additional derivatives, eg world noise, brush previews etc
-	float u = 0.0;
-	float v = 0.0;
-
-	// Re-use index[] for the first lookups, skipping some math. 3 lookups
-	h[3] = texelFetch(_height_maps, index[3], 0).r; // 0 (0,0)
-	h[2] = texelFetch(_height_maps, index[2], 0).r; // 1 (1,0)
-	h[0] = texelFetch(_height_maps, index[0], 0).r; // 2 (0,1)
-	index_normal[3] = normalize(vec3(h[3] - h[2] + u, _vertex_spacing, h[3] - h[0] + v));
-
-	// Set flat world normal - overriden if bilerp is true
-	vec3 w_normal = index_normal[3];
-
-	// Branching smooth normals must be done seperatley for correct normals at all 4 index ids
-	if (bilerp) {
-		// 5 lookups
-		// Fetch the additional required height values for smooth normals
-		h[1] = texelFetch(_height_maps, index[1], 0).r; // 3 (1,1)
-		float h_4 = texelFetch(_height_maps, get_index_coord(index_id + offsets.yz), 0).r; // 4 (1,2)
-		float h_5 = texelFetch(_height_maps, get_index_coord(index_id + offsets.zy), 0).r; // 5 (2,1)
-		float h_6 = texelFetch(_height_maps, get_index_coord(index_id + offsets.zx), 0).r; // 6 (2,0)
-		float h_7 = texelFetch(_height_maps, get_index_coord(index_id + offsets.xz), 0).r; // 7 (0,2)
-
-		// Calculate the normal for the remaining index ids.
-		index_normal[0] = normalize(vec3(h[0] - h[1] + u, _vertex_spacing, h[0] - h_7 + v));
-		index_normal[1] = normalize(vec3(h[1] - h_5 + u, _vertex_spacing, h[1] - h_4 + v));
-		index_normal[2] = normalize(vec3(h[2] - h_6 + u, _vertex_spacing, h[2] - h[1] + v));
-
-		// Set interpolated world normal
-		w_normal =
-			index_normal[0] * weights[0] +
-			index_normal[1] * weights[1] +
-			index_normal[2] * weights[2] +
-			index_normal[3] * weights[3] ;
-	}
+	vec3 w_normal=normalize(a1_world_normal);
 
 	// Apply terrain normals
 	vec3 w_tangent = normalize(cross(w_normal, vec3(0.0, 0.0, 1.0)));
