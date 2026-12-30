@@ -29,6 +29,9 @@ jobs:
             changed="$(git diff --name-only "$BEFORE" HEAD)"
             if [ "$changed" = ".github/tamu3d-integration/surface_diagnostic.gd" ]; then
               mode=true
+            elif [ "$BEFORE" = f990d6d506fe6dc10f28121d83fd5e30bbab32ab ] && [ "$changed" = ".github/workflows/tamu3d-integration.yml" ]; then
+              # Isolated import infrastructure retry, exact diagnostic parent.
+              mode=true
             elif [ "$BEFORE" = fdd09211d635590ad56202233d5ead538ffc3ad3 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/surface_diagnostic.gd .github/workflows/tamu3d-integration.yml)" ]; then
               mode=true
             fi
@@ -87,7 +90,7 @@ jobs:
               bash surface-oracle/voxel3d/install_voxel.sh
               cp -a surface-oracle/addons/zylann.voxel "$d/addons/"
             fi
-            timeout 120 godot --headless --editor --path "$d" --import 2>&1 | tee "$RUNNER_TEMP/surface-evidence/$mode-import.log"
+            timeout 120 xvfb-run -a -s "-screen 0 1280x960x24" godot --editor --path "$d" --rendering-method gl_compatibility --audio-driver Dummy --import 2>&1 | tee "$RUNNER_TEMP/surface-evidence/$mode-import.log"
             if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed loading resource|Failed to load GDExtension' "$RUNNER_TEMP/surface-evidence/$mode-import.log"; then exit 1; fi
           done
       - name: Real geometry and same-host native terrain-only comparison
