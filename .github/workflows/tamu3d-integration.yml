@@ -31,7 +31,10 @@ jobs:
           # One-time bootstrap is permitted only from the exact green checkpoint.
           if [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             changed="$(git diff --name-only "$BEFORE" HEAD)"
-            if [ "$BEFORE" = b48d91cd4628e361fc26b0ad35df354ce5568653 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/northern_bake.gd .github/tamu3d-integration/northern_fixture.gd .github/workflows/tamu3d-integration.yml voxel3d/voxel_trees.gd voxel3d/world.gd)" ]; then
+            if [ "$BEFORE" = 5421efb904df5b75d734c5cec616aab48fb7c1ab ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/northern_bake.gd .github/workflows/tamu3d-integration.yml)" ]; then
+              mode=true
+              northern=true
+            elif [ "$BEFORE" = b48d91cd4628e361fc26b0ad35df354ce5568653 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/northern_bake.gd .github/tamu3d-integration/northern_fixture.gd .github/workflows/tamu3d-integration.yml voxel3d/voxel_trees.gd voxel3d/world.gd)" ]; then
               mode=true
               northern=true
             elif [ "$BEFORE" = 98c812b6afc5c4c98582d265bd9b861caf79810d ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/northern_fixture.gd .github/workflows/tamu3d-integration.yml)" ]; then

@@ -19,7 +19,7 @@ func is_wood(species: String, uv: Vector2) -> bool:
 		"birch": return p.y>35.0 and p.y<43.0
 	return false
 
-func subset(arrays: Array, indices: PackedInt32Array, material: Material) -> ArrayMesh:
+func subset(arrays: Array, indices: PackedInt32Array, material: Material, full: ArrayMesh) -> ArrayMesh:
 	# Keep source index winding and exact vertex attributes, compact unused vertices.
 	var verts: PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
 	var norms: PackedVector3Array=arrays[Mesh.ARRAY_NORMAL]
@@ -50,15 +50,29 @@ func subset(arrays: Array, indices: PackedInt32Array, material: Material) -> Arr
 	var mesh:=ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,result)
 	mesh.surface_set_material(0,material)
-	# Verify the emitted vertex/normal/UV and triangle order against full source.
+	# Godot packs normals/tangents on upload. Compare both emitted surfaces
+	# (same raw attributes, same engine encoding), not packed vs raw normals.
+	var reference:=full.surface_get_arrays(0)
+	var rv: PackedVector3Array=reference[Mesh.ARRAY_VERTEX]
+	var rn: PackedVector3Array=reference[Mesh.ARRAY_NORMAL]
+	var ru: PackedVector2Array=reference[Mesh.ARRAY_TEX_UV]
+	var rt: PackedFloat32Array=reference[Mesh.ARRAY_TANGENT] if reference[Mesh.ARRAY_TANGENT]!=null else PackedFloat32Array()
 	var emitted:=mesh.surface_get_arrays(0)
 	var ei: PackedInt32Array=emitted[Mesh.ARRAY_INDEX]
 	var ev: PackedVector3Array=emitted[Mesh.ARRAY_VERTEX]
 	var en: PackedVector3Array=emitted[Mesh.ARRAY_NORMAL]
 	var eu: PackedVector2Array=emitted[Mesh.ARRAY_TEX_UV]
 	check(ei.size()==indices.size(),"subset triangle count")
+	var et: PackedFloat32Array=emitted[Mesh.ARRAY_TANGENT] if emitted[Mesh.ARRAY_TANGENT]!=null else PackedFloat32Array()
+	check(et.is_empty()==rt.is_empty(),"same tangent availability")
 	for i: int in range(ei.size()):
-		check(ev[ei[i]].is_equal_approx(verts[indices[i]]) and en[ei[i]].is_equal_approx(norms[indices[i]]) and eu[ei[i]].is_equal_approx(uv[indices[i]]),"subset source attribute parity")
+		var o:=indices[i]
+		var e:=ei[i]
+		check(ev[e]==rv[o] and ev[e]==verts[o],"exact position parity")
+		check(en[e]==rn[o],"exact encoded normal parity")
+		check(eu[e]==ru[o] and eu[e]==uv[o],"exact UV parity")
+		if not rt.is_empty() and not et.is_empty():
+			for j: int in range(4): check(et[e*4+j]==rt[o*4+j],"exact encoded tangent parity")
 	return mesh
 
 func run() -> void:
@@ -149,7 +163,7 @@ func run() -> void:
 					else: crown_bounds=crown_bounds.expand(verts[idx])
 		var expected: int={"oak":90,"pine":215,"birch":202}[species]
 		check(wood_indices.size()==expected*3 and wood_indices.size()+crown_indices.size()==full_indices.size(),"exact pinned wood/crown triangle coverage "+family)
-		var wood_mesh:=subset(arrays,wood_indices,shared)
+		var wood_mesh:=subset(arrays,wood_indices,shared,mesh)
 		check(absf(wood_mesh.get_aabb().position.y)<0.0001,"same native base pivot "+family)
 		mesh.set_meta("northern_crown_bounds",crown_bounds)
 		var fit:=mesh.get_aabb()
