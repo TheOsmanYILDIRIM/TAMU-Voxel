@@ -35,6 +35,22 @@ func tree_facts(world: Node3D) -> Dictionary:
 		var pick:=body.get_child(0) as CollisionShape3D
 		result[id]={"family":body.get_meta("tree_family"),"variant":body.get_meta("voxel_tree_v2"),"position":str(body.position),"cell":str(body.get_meta("cell")),"shape":str(pick.shape.size),"pick_position":str(pick.position),"layer":body.collision_layer}
 	return result
+func native_visible(body: Node3D, world: Node3D) -> bool:
+	var pilot:=body.get_node_or_null("NorthernPilot") as MeshInstance3D
+	var stem:=body.get_node_or_null("NorthernWood") as MeshInstance3D
+	if pilot==null or stem==null: return false
+	if body.get_node("VoxelWood").visible or body.get_node("VoxelFoliage").visible: return false
+	if bool(body.get_meta("voxel_canopy_hidden",false)):
+		return stem.is_visible_in_tree() and pilot.is_visible_in_tree() and pilot.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY and stem.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if stem.visible or pilot.cast_shadow!=GeometryInstance3D.SHADOW_CASTING_SETTING_ON: return false
+	if pilot.is_visible_in_tree(): return true
+	for group: Dictionary in world.get("northern_batches").values():
+		if not group.members.has(body): continue
+		var node: MultiMeshInstance3D=group.node
+		var index: int=group.members.find(body)
+		return node.is_visible_in_tree() and node.multimesh.mesh==pilot.mesh and node.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_ON and (node.global_transform*node.multimesh.get_instance_transform(index)).is_equal_approx(pilot.global_transform)
+	return false
+
 func run() -> void:
 	out=OS.get_environment("NORTHERN_OUT")
 	DirAccess.make_dir_recursive_absolute(out)
@@ -80,7 +96,8 @@ func run() -> void:
 			check((pilot!=null)==expected,"exact adult mapping "+id)
 			if pilot!=null:
 				count+=1
-				check(pilot.transform.is_equal_approx(Transform3D.IDENTITY),"unit runtime transform")
+				check(pilot.transform.is_equal_approx(Transform3D.IDENTITY) and body.get_node("NorthernWood").transform.is_equal_approx(Transform3D.IDENTITY),"unit runtime transforms")
+				check(native_visible(body,world),"native full or native stem and exact shadow "+id)
 		for group: Dictionary in world.get("northern_batches").values(): batch_count+=group.members.size()
 		report[mode+"_counts"]={"pilot":count,"batched":batch_count,"groups":world.get("northern_batches").size(),"old_impostor_groups":world.get("tree_batches").size()}
 		if mode in ["old","batch","direct"]:
@@ -172,6 +189,33 @@ func run() -> void:
 		Trees.set_occluded(body,bool(previous_hidden[id]))
 	Trees.northern_batch_enabled=true
 	world.call("rebuild_tree_batches")
+	# Exercise actual occlusion callback using the authored crown AABB and a
+	# camera ray through its center. This is diagnostic, not simulated path travel.
+	var transitions:=0
+	for species: String in targets:
+		var body: Node3D=world.get("objects")[targets[species]]
+		var pilot: MeshInstance3D=body.get_node("NorthernPilot")
+		var bounds: AABB=pilot.mesh.get_meta("northern_crown_bounds")
+		var center:=pilot.to_global(bounds.get_center())
+		var actor:=body.position
+		var focus:=actor+Vector3.UP*0.8
+		var ray:=center-focus
+		var eye:=focus+ray.normalized()*18.0
+		world.call("update_tree_visibility",eye,actor)
+		check(bool(body.get_meta("voxel_canopy_hidden",false)) and native_visible(body,world),"native occlusion enter "+species)
+		camera.size=14.0
+		camera.position=eye
+		camera.look_at(focus)
+		await process_frame
+		await capture("occlusion-"+species+"-enter")
+		# Keep camera fixed for shadow/identity comparison; only visibility changes.
+		world.call("update_tree_visibility",eye,actor+Vector3(20,0,20))
+		check(not bool(body.get_meta("voxel_canopy_hidden",false)) and native_visible(body,world),"native occlusion exit "+species)
+		await process_frame
+		await capture("occlusion-"+species+"-exit")
+		transitions+=2
+	report["native_occlusion_transitions"]=transitions
+	game.call("camera_follow")
 	# Real harvest route, unchanged 1.5s action and inventory. Position at a
 	# valid interaction cell as a test setup, not an assertion of path travel.
 	check(bool(game.call("set_northern_trial",true)),"pilot reenable")
@@ -207,11 +251,13 @@ func run() -> void:
 		await process_frame
 		await capture("harvest-before")
 		var visible_samples:=0
+		check(native_visible(body,world),"actual normal-camera native before harvest")
 		for i: int in range(90):
 			game.call("_physics_process_impl",1.0/60.0)
 			game.call("render_motion",1.0/60.0,1.0)
 			if i in [15,45,75]:
-				if is_instance_valid(body) and not bool(body.get_meta("voxel_canopy_hidden",false)): visible_samples+=1
+				if is_instance_valid(body) and native_visible(body,world): visible_samples+=1
+				check(is_instance_valid(body) and native_visible(body,world),"actual native harvest frame "+str(i))
 				await process_frame
 				await capture("harvest-"+str(i))
 		for i: int in range(3):
@@ -223,6 +269,7 @@ func run() -> void:
 		await capture("harvest-after")
 		report["harvest_id"]=target_id
 		report["harvest_native_visible_samples"]=visible_samples
+		check(visible_samples==3,"all actual harvest intermediate frames native")
 		game.set("paused_game",true)
 		var snapshot: Dictionary=game.call("snapshot")
 		var saved: Dictionary=JSON.parse_string(JSON.stringify(snapshot))

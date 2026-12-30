@@ -1120,7 +1120,12 @@ func update_tree_visibility(camera_pos: Vector3, actor_pos: Vector3) -> void:
 		if body.has_meta("voxel_tree_v2"):
 			var hidden := false
 			if canopy.global_position.distance_squared_to(focus) <= 25.0:
-				hidden = canopy.get_aabb().grow(0.25).intersects_segment(canopy.to_local(focus),canopy.to_local(camera_pos)) != null
+				var pilot:=body.get_node_or_null("NorthernPilot") as MeshInstance3D
+				if pilot!=null:
+					var bounds: AABB=pilot.mesh.get_meta("northern_crown_bounds")
+					hidden=bounds.grow(0.25).intersects_segment(pilot.to_local(focus),pilot.to_local(camera_pos))!=null
+				else:
+					hidden = canopy.get_aabb().grow(0.25).intersects_segment(canopy.to_local(focus),canopy.to_local(camera_pos)) != null
 			if bool(body.get_meta("voxel_canopy_hidden",false)) != hidden:
 				VoxelTrees.set_occluded(body,hidden)
 				if body.has_node("NorthernPilot"): northern_dirty=true
@@ -1224,7 +1229,7 @@ func rebuild_northern_batches() -> void:
 		var hidden:=bool(body.get_meta("voxel_canopy_hidden",false))
 		var batched:=VoxelTrees.northern_batch_enabled and not hidden
 		body.set_meta("northern_batched",batched)
-		pilot.visible=not hidden and not batched
+		VoxelTrees.set_occluded(body,hidden)
 		if not batched: continue
 		var sector_key:=Vector2i(floori(body.position.x/TREE_BATCH_METRES),floori(body.position.z/TREE_BATCH_METRES))
 		var key:=str(body.get_meta("voxel_tree_v2"))+":"+str(sector_key)

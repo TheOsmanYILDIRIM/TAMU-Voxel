@@ -8,6 +8,59 @@ func check(ok: bool,why: String) -> void:
 	if not ok:
 		failures+=1
 		push_error("INTEGRATION_FAIL "+why)
+# Source UV islands from the pinned GLB (pixel coordinates in the exact 512 atlas).
+# Each triangle belongs entirely to one authored island; no vertex, UV, normal,
+# or texture is modified by the partition. Pine upper brown branch island is wood.
+func is_wood(species: String, uv: Vector2) -> bool:
+	var p:=uv*512.0
+	match species:
+		"oak": return p.y>35.0 and p.y<45.0
+		"pine": return (p.x>70.0 and p.x<75.0 and p.y>53.0 and p.y<58.0) or (p.x>293.0 and p.x<299.0 and p.y>4.0 and p.y<12.0)
+		"birch": return p.y>35.0 and p.y<43.0
+	return false
+
+func subset(arrays: Array, indices: PackedInt32Array, material: Material) -> ArrayMesh:
+	# Keep source index winding and exact vertex attributes, compact unused vertices.
+	var verts: PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
+	var norms: PackedVector3Array=arrays[Mesh.ARRAY_NORMAL]
+	var uv: PackedVector2Array=arrays[Mesh.ARRAY_TEX_UV]
+	var tangents: PackedFloat32Array=arrays[Mesh.ARRAY_TANGENT] if arrays[Mesh.ARRAY_TANGENT]!=null else PackedFloat32Array()
+	var result: Array=[]
+	result.resize(Mesh.ARRAY_MAX)
+	var v:=PackedVector3Array()
+	var n:=PackedVector3Array()
+	var tex:=PackedVector2Array()
+	var tan:=PackedFloat32Array()
+	var ind:=PackedInt32Array()
+	var remap: Dictionary={}
+	for original: int in indices:
+		if not remap.has(original):
+			remap[original]=v.size()
+			v.append(verts[original])
+			n.append(norms[original])
+			tex.append(uv[original])
+			if not tangents.is_empty():
+				for k: int in range(4): tan.append(tangents[original*4+k])
+		ind.append(int(remap[original]))
+	result[Mesh.ARRAY_VERTEX]=v
+	result[Mesh.ARRAY_NORMAL]=n
+	result[Mesh.ARRAY_TEX_UV]=tex
+	result[Mesh.ARRAY_INDEX]=ind
+	if not tan.is_empty(): result[Mesh.ARRAY_TANGENT]=tan
+	var mesh:=ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,result)
+	mesh.surface_set_material(0,material)
+	# Verify the emitted vertex/normal/UV and triangle order against full source.
+	var emitted:=mesh.surface_get_arrays(0)
+	var ei: PackedInt32Array=emitted[Mesh.ARRAY_INDEX]
+	var ev: PackedVector3Array=emitted[Mesh.ARRAY_VERTEX]
+	var en: PackedVector3Array=emitted[Mesh.ARRAY_NORMAL]
+	var eu: PackedVector2Array=emitted[Mesh.ARRAY_TEX_UV]
+	check(ei.size()==indices.size(),"subset triangle count")
+	for i: int in range(ei.size()):
+		check(ev[ei[i]].is_equal_approx(verts[indices[i]]) and en[ei[i]].is_equal_approx(norms[indices[i]]) and eu[ei[i]].is_equal_approx(uv[indices[i]]),"subset source attribute parity")
+	return mesh
+
 func run() -> void:
 	var source:=load(ASSET) as PackedScene
 	check(source!=null,"exact pilot GLB imported")
@@ -76,15 +129,42 @@ func run() -> void:
 		var mesh:=ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
 		mesh.surface_set_material(0,shared)
+		var full_indices: PackedInt32Array=arrays[Mesh.ARRAY_INDEX]
+		var uv: PackedVector2Array=arrays[Mesh.ARRAY_TEX_UV]
+		var wood_indices:=PackedInt32Array()
+		var crown_indices:=PackedInt32Array()
+		var crown_bounds:=AABB()
+		var first_crown:=true
+		for i: int in range(0,full_indices.size(),3):
+			var woody:=is_wood(species,uv[full_indices[i]])
+			for k: int in range(3):
+				var idx:=full_indices[i+k]
+				check(is_wood(species,uv[idx])==woody,"authored island triangle uniformity "+family)
+				if woody: wood_indices.append(idx)
+				else:
+					crown_indices.append(idx)
+					if first_crown:
+						crown_bounds=AABB(verts[idx],Vector3.ZERO)
+						first_crown=false
+					else: crown_bounds=crown_bounds.expand(verts[idx])
+		var expected: int={"oak":90,"pine":215,"birch":202}[species]
+		check(wood_indices.size()==expected*3 and wood_indices.size()+crown_indices.size()==full_indices.size(),"exact pinned wood/crown triangle coverage "+family)
+		var wood_mesh:=subset(arrays,wood_indices,shared)
+		check(absf(wood_mesh.get_aabb().position.y)<0.0001,"same native base pivot "+family)
+		mesh.set_meta("northern_crown_bounds",crown_bounds)
 		var fit:=mesh.get_aabb()
 		check(absf(fit.position.y)<0.0001 and absf(fit.end.y-old.end.y)<0.0001,"original physical height and base "+family)
 		var item:=library.get_last_unused_item_id()
 		library.create_item(item)
 		library.set_item_name(item,family)
 		library.set_item_mesh(item,mesh)
+		var wood_item:=library.get_last_unused_item_id()
+		library.create_item(wood_item)
+		library.set_item_name(wood_item,family+":wood")
+		library.set_item_mesh(wood_item,wood_mesh)
 		var indices:=mesh.surface_get_array_index_len(0)
-		info[family]={"source":species,"old_bounds":str(old),"new_bounds":str(fit),"uniform_offline_factor":scale_factor,"triangles":(indices if indices>0 else mesh.surface_get_array_len(0))/3}
-	check(library.get_item_list().size()==15,"15 existing adult IDs, three shapes")
+		info[family]={"source":species,"old_bounds":str(old),"new_bounds":str(fit),"uniform_offline_factor":scale_factor,"triangles":(indices if indices>0 else mesh.surface_get_array_len(0))/3,"wood_triangles":wood_indices.size()/3,"crown_triangles":crown_indices.size()/3,"crown_bounds":str(crown_bounds)}
+	check(library.get_item_list().size()==30,"15 existing adult IDs with exact full and wood subsets")
 	if failures==0:
 		DirAccess.make_dir_recursive_absolute("res://voxel3d/baked")
 		check(ResourceSaver.save(library,Trees.NORTHERN_PATH,ResourceSaver.FLAG_COMPRESS)==OK,"offline mesh library saved")

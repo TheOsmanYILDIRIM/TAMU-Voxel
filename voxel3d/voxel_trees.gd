@@ -51,9 +51,12 @@ static func prepare_northern() -> bool:
 	if northern_library!=null: return true
 	if not ResourceLoader.exists(NORTHERN_PATH): return false
 	var library:=load(NORTHERN_PATH) as MeshLibrary
-	if library==null or library.get_item_list().size()!=15: return false
+	if library==null or library.get_item_list().size()!=30: return false
 	for family: String in BAKE_FAMILIES:
-		if northern_family(family) and library.find_item_by_name(family)<0: return false
+		if not northern_family(family): continue
+		var full:=library.find_item_by_name(family)
+		var wood:=library.find_item_by_name(family+":wood")
+		if full<0 or wood<0 or not library.get_item_mesh(full).has_meta("northern_crown_bounds"): return false
 	northern_library=library
 	return true
 
@@ -66,7 +69,14 @@ static func apply_northern(root: Node3D) -> void:
 		node.name="NorthernPilot"
 		node.mesh=northern_library.get_item_mesh(northern_library.find_item_by_name(family))
 		root.add_child(node)
+		var stem:=MeshInstance3D.new()
+		stem.name="NorthernWood"
+		stem.mesh=northern_library.get_item_mesh(northern_library.find_item_by_name(family+":wood"))
+		# Full mesh remains the sole shadow caster, including when crown is hidden.
+		stem.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(stem)
 	elif not enabled and node!=null:
+		root.get_node("NorthernWood").free()
 		node.free()
 		root.set_meta("northern_batched",false)
 	set_occluded(root,bool(root.get_meta("voxel_canopy_hidden",false)))
@@ -589,17 +599,20 @@ static func set_occluded(root: Node3D, hidden: bool) -> void:
 	var crown := root.get_node("VoxelFoliage") as MeshInstance3D
 	var pilot:=root.get_node_or_null("NorthernPilot") as MeshInstance3D
 	if pilot!=null:
-		# Native opaque canopy has no separate source trunk mesh. Preserve
-		# the approved trunk-only occlusion fallback rather than hiding a tree.
+		# Native source trunk survives occlusion; the same full mesh casts the
+		# same shadow. No alternate old tree and no double-cast wood shadow.
 		if card!=null: card.hide()
 		if shadow!=null: shadow.hide()
 		for name: String in ["VoxelWoodImpostor","VoxelWoodShadow"]:
 			var old:=root.get_node_or_null(name) as Node3D
 			if old!=null: old.hide()
 		active_wood_shadows.erase(root.get_instance_id())
-		wood.visible=hidden
+		wood.hide()
 		crown.hide()
-		pilot.visible=not hidden and not bool(root.get_meta("northern_batched",false))
+		var stem:=root.get_node("NorthernWood") as MeshInstance3D
+		stem.visible=hidden
+		pilot.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if hidden else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		pilot.visible=hidden or not bool(root.get_meta("northern_batched",false))
 		return
 	if card == null:
 		wood.visible = true
