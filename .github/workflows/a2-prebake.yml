@@ -98,10 +98,14 @@ jobs:
           unzip -q "$RUNNER_TEMP/terrain.zip" -d "$RUNNER_TEMP/terrain-release"
           extension=$(find "$RUNNER_TEMP/terrain-release" -name terrain.gdextension -print -quit)
           test -n "$extension"
-          cp -a "$(dirname "$extension")" "$mini/addons/terrain_3d"
           printf 'config_version=5\n[application]\nconfig/name="A2 runtime"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n' > "$mini/project.godot"
           timeout 180 godot --headless --editor --path "$mini" --import 2>&1 | tee "$RUNNER_TEMP/a2-runtime-import.log"
           ! grep -Eq 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed loading resource|Failed to load GDExtension' "$RUNNER_TEMP/a2-runtime-import.log"
+          # Import textures before loading native extension; headless editor shutdown
+          # aborted in the previous run with Terrain3D already loaded.
+          cp -a "$(dirname "$extension")" "$mini/addons/terrain_3d"
+          printf 'res://addons/terrain_3d/terrain.gdextension\n' > "$mini/.godot/extension_list.cfg"
+          test -f "$mini/addons/terrain_3d/terrain.gdextension"
       - name: Real GL finite prebake, reopen, halo publish and negative rebase
         run: |
           set -euo pipefail
