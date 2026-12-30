@@ -1,5 +1,6 @@
 extends SceneTree
 const Source=preload("res://voxel3d/a2_terrain_sampler.gd")
+const Disk=preload("res://voxel3d/a2_sector_disk_cache.gd")
 const S=preload("res://voxel3d/scale.gd")
 const ROOT="user://a2_prebake_fixture"
 const SEED=20261205
@@ -134,8 +135,8 @@ func run() -> void:
 	check(not other.configure_cached(SEED,false,{},false,Vector2i.ZERO,reopened,stale),"epoch rejection")
 	# Fill with valid small snapshots under a second namespace; total cap must
 	# hold across versions, without touching an unrelated file.
-	var extra:=Source.DiskStore.new(dir)
-	extra.namespace="old-version-fixture"
+	var extra:=Disk.new(dir)
+	extra.version_key="old-version-fixture"
 	var marker:=FileAccess.open(dir.path_join("do-not-delete.txt"),FileAccess.WRITE)
 	marker.store_string("unrelated")
 	marker.close()

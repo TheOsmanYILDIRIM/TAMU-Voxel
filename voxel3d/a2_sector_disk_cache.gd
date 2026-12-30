@@ -8,7 +8,7 @@ const MAX_RECORD: int = 4*1024*1024
 const MAX_DECODED: int = 2*1024*1024
 static var io_lock := Mutex.new()
 var root: String
-var namespace: String
+var version_key: String
 var scanned: bool=false
 var hits: int = 0
 var misses: int = 0
@@ -21,10 +21,10 @@ var files: int = 0
 func _init(directory: String) -> void:
 	# Include engine version: FastNoiseLite/serialization changes invalidate data.
 	root=directory
-	namespace=VERSION+"-"+str(Engine.get_version_info()["hex"])
+	version_key=VERSION+"-"+str(Engine.get_version_info()["hex"])
 
 func path_for(key: String) -> String:
-	return root.path_join((namespace+":"+key).sha256_text()+".facts")
+	return root.path_join((version_key+":"+key).sha256_text()+".facts")
 
 func _digest(data: PackedByteArray) -> PackedByteArray:
 	var ctx := HashingContext.new()
@@ -49,7 +49,7 @@ func read(key: String) -> Array:
 		var body := file.get_buffer(file.get_length()-32)
 		if _digest(body)==expected:
 			var row: Variant = bytes_to_var(body)
-			if row is Array and row.size()==4 and row[0]==namespace+":"+key and row[1] is PackedByteArray and row[2] is int and row[3] is Array:
+			if row is Array and row.size()==4 and row[0]==version_key+":"+key and row[1] is PackedByteArray and row[2] is int and row[3] is Array:
 				var valid: bool = row[2]>0 and row[2]<=MAX_DECODED and not row[1].is_empty() and row[3].size() in [0,4]
 				for strip: Variant in row[3]:
 					if not strip is PackedVector4Array or strip.size()!=489: valid=false
@@ -66,7 +66,7 @@ func read(key: String) -> Array:
 
 func write(key: String, encoded: PackedByteArray, decoded_size: int, borders: Array) -> void:
 	if decoded_size<=0 or decoded_size>MAX_DECODED: return
-	var body := var_to_bytes([namespace+":"+key,encoded,decoded_size,borders])
+	var body := var_to_bytes([version_key+":"+key,encoded,decoded_size,borders])
 	if body.size()+32>MAX_RECORD: return
 	var digest := _digest(body)
 	io_lock.lock()

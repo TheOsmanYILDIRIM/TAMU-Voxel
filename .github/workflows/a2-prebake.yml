@@ -35,6 +35,7 @@ jobs:
           cp voxel3d/{a2_terrain_sampler,a2_sector_disk_cache,scale,world_rules}.gd "$mini/voxel3d/"
           cp voxel3d/tests/a2_prebake.gd "$mini/voxel3d/tests/"
           printf 'config_version=5\n[application]\nconfig/name="A2 prebake"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n' > "$mini/project.godot"
+          godot --headless --path "$mini" --check-only -s res://voxel3d/a2_sector_disk_cache.gd
           timeout 600 godot --headless --path "$mini" -s res://voxel3d/tests/a2_prebake.gd 2>&1 | tee "$RUNNER_TEMP/a2-prebake.log"
           grep -q 'TAMU_A2_PREBAKE_PARITY' "$RUNNER_TEMP/a2-prebake.log"
           ! grep -Eq 'SCRIPT ERROR|Parse Error|A2_PREBAKE_FAIL' "$RUNNER_TEMP/a2-prebake.log"
