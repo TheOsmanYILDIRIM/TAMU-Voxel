@@ -61,7 +61,7 @@ def record(objects,pack,source,name):
 def candidates(folder):
     files=[f for f in folder.rglob("*") if f.is_file() and f.suffix.lower() in (".glb",".gltf",".fbx",".obj") and "__MACOSX" not in str(f)]
     # Prefer GLB, then glTF, FBX and OBJ; deduplicate exact stems within a format.
-    formats=[".fbx",".obj",".glb",".gltf"] if folder.name=="riclmbr" else [".glb",".gltf",".fbx",".obj"]
+    formats=[".fbx",".obj",".glb",".gltf"]
     for ext in formats:
         subset=[f for f in files if f.suffix.lower()==ext]
         if not subset: continue

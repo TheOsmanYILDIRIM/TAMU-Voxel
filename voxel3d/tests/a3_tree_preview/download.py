@@ -7,7 +7,7 @@ PACKS=[
 ("northern","https://hendrik-creates.itch.io/northern-forest-low-poly-nature-pack","northern-forest-low-poly-nature-pack-v1.zip","Custom commercial; modifications and packaged games allowed; standalone redistribution prohibited."),
 ("donut","https://donut2d3d.itch.io/low-poly-trees-pack","LowPolyTreesPack.zip","CC0 1.0"),
 ("riclmbr","https://riclmbr.itch.io/low-poly-trees-pack","LowPolyTreesPack.zip","CC0 1.0"),
-("quaternius","https://quaternius.itch.io/textured-lowpoly-trees","Textured Stylized Trees - May 2020.zip","CC0 1.0"),
+("riclmbr_stylized","https://riclmbr.itch.io/low-poly-stylized-trees-pack","LowPolyStylizedTreesPack.zip","CC0 1.0"),
 ("kaykit","https://kaylousberg.itch.io/kaykit-forest","free","CC0 1.0, free standard only"),
 ]
 FALLBACK=[
@@ -62,16 +62,36 @@ def itch(browser,key,url,filename,license):
             page.get_by_text("Download Now",exact=True).first.click()
             page.get_by_text(re.compile(r"No thanks.*(download|take me)",re.I)).first.click()
             page.wait_for_load_state("domcontentloaded")
-            page.wait_for_selector(".upload",timeout=15000)
-            uploads=page.locator(".upload")
+            # The purchase page zero-price link leads to a public download page.
+            # Select by exact published filename and nearest row, not CSS class
+            # assumptions. Reject ambiguity or any priced upload.
+            page.wait_for_load_state("domcontentloaded")
+            print("A3_FREE_PAGE",key,page.locator("body").inner_text()[:800],flush=True)
+            if key=="kaykit":
+                target=page.get_by_text(re.compile(r"KayKit.*Forest.*(Free|Standard)|Forest.*(Free|Standard)",re.I))
+            else:
+                target=page.get_by_text(filename,exact=False)
             eligible=[]
-            for i in range(uploads.count()):
-                u=uploads.nth(i); t=u.inner_text()
-                if re.search(r"\$\s*[1-9]|paid|purchase|extra tier|source tier",t,re.I): continue
-                if filename.lower() in t.lower() and u.locator(".download_btn").count()==1: eligible.append(u)
-            if key=="riclmbr" and len(eligible)>1: eligible=[u for u in eligible if "trees" in u.inner_text().lower() and "v2" not in u.inner_text().lower()]
-            if len(eligible)!=1: raise ValueError("ambiguous free upload: "+str([u.inner_text()[:150] for u in eligible]))
-            name=click_download(eligible[0].locator(".download_btn"))
+            for i in range(target.count()):
+                t=target.nth(i)
+                if not t.is_visible(): continue
+                for j in range(1,5):
+                    row=t.locator("xpath="+"../"*j+".".strip())
+                    if row.count()!=1: continue
+                    label=row.inner_text()
+                    if re.search(r"\\$\\s*[1-9]|purchase required|buy now|paid tier",label,re.I): break
+                    controls=row.locator("a,button").filter(has_text=re.compile(r"^\\s*Download\\s*$",re.I))
+                    if controls.count()==1 and controls.first.is_visible():
+                        eligible.append(controls.first); break
+            if not eligible:
+                # Only if the expected named free file is the sole download.
+                body2=page.locator("body").inner_text()
+                controls=page.locator("a,button").filter(has_text=re.compile(r"^\\s*Download\\s*$",re.I))
+                if filename.lower() in body2.lower() and controls.count()==1 and controls.first.is_visible() and not re.search(r"\\$\\s*[1-9].*(required|minimum)",body2,re.I):
+                    eligible=[controls.first]
+            if not eligible: raise ValueError("could not locate published free file")
+            name=click_download(eligible[0])
+            if key!="kaykit" and name.lower()!=filename.lower(): raise ValueError("unexpected download "+name)
         finish(key,url,license,p,body,name)
     finally: ctx.close()
 with sync_playwright() as pw:
@@ -82,7 +102,7 @@ with sync_playwright() as pw:
             results.append({"pack":key,"source":url,"error":str(e)[:700]}); print("A3_DOWNLOAD_BLOCKED",key,str(e)[:500],flush=True)
     browser.close()
 for key,url,download,license in FALLBACK:
-    if sum("sha256" in r for r in results)>=3: break
+    if sum("sha256" in r for r in results)>=4: break
     try:
         req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0"})
         body=urllib.request.urlopen(req,timeout=20).read().decode(errors="replace")
