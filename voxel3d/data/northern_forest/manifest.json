@@ -1,0 +1,168 @@
+{
+  "source": {
+    "pack": "northern",
+    "author": "Hendrik Creates",
+    "source": "https://hendrik-creates.itch.io/northern-forest-low-poly-nature-pack",
+    "archive_name": "northern-forest-low-poly-nature-pack-v1.zip",
+    "sha256": "e7e001d8be9361973d4c508f52289fd65b1a6e1934774f4132e92504ed776211",
+    "bytes": 6046767,
+    "license_files": [
+      {
+        "path": "LICENSE.txt",
+        "sha256": "225f18d2bb4676748c9829b8ead8315e2e9784fe2fc35a63836f701a996cd5a9",
+        "text": "License\n\nYou may:\n\n- Use these assets in personal and commercial projects (games, films, renders, apps, etc.), free or paid, without paying royalties.\n- Modify the assets as you like.\n- Distribute the assets as part of your project, including in compiled or packaged game builds.\n\nYou may not:\n\n- Redistribute, resell, sublicense or share the assets on their own, whether modified or not. This includes uploading them to asset stores, model sites or file-sharing sites, or bundling them into another asset pack, template or kit.\n- Claim the assets as your own work.\n\nCredit is appreciated but not required.\n\nThese assets are provided \"as is\", without warranty of any kind."
+      },
+      {
+        "path": "README.txt",
+        "sha256": "8b761063f529bb88a22fe575e00b7fa674842a4f920c9eb5963e2e7fdef6e1b5",
+        "text": "Thank you for downloading my asset pack!\nPlease leave a rating or a comment if this pack was useful to you.\n\nhttps://hendrik-creates.itch.io/northern-forest-low-poly-nature-pack\n\n"
+      }
+    ],
+    "publisher_license": "License\n\nYou may:\n\nUse these assets in personal and commercial projects (games, films, renders, apps, etc.), free or paid, without paying royalties.\nModify the assets as you like.\nDistribute the assets as part of your project, including in compiled or packaged game builds.\n\nYou may not:\n\nRedistribute, resell, sublicense or share the assets on their own, whether modified or not. This includes uploading them to asset stores, model sites or file-sharing sites, or bundling them into another asset pack, template or kit.\nClaim the assets as your own work.\n\nCredit is appreciated but not required.\n\nThese assets are provided \"as is\", without warranty of any kind.",
+    "publication_license_confirmed": true,
+    "archive_license_status": "matching explicit project distribution terms"
+  },
+  "asset_sha256": "23f8a06bf2798a230a1f6c67b793ff19ef98d33d0376ac90e6d2bd76999e1b8e",
+  "atlas_count": 1,
+  "atlas_pixels": 512,
+  "atlas_pixel_sha256": [
+    "142bbbb0853c53585f5613bf34e4c3dda7cc670bc31aaab82c028240c8aea96d"
+  ],
+  "mapping": {
+    "oak_adult_preview": {
+      "pack": "northern",
+      "file": "GLB/Trees_Oak_2.glb",
+      "file_sha256": "754680c73a2ce2c96d9f60a62d8a9e7222b6b62392581b3f4c2783ce9dd0a79d",
+      "name": "Trees_Oak_2",
+      "family": "oak",
+      "age_label": "unspecified",
+      "source_dims_m_assuming_import_units": [
+        3.3141818046569824,
+        3.349440097808838,
+        5.313786029815674
+      ],
+      "base_z": -0.09429313242435455,
+      "triangles": 172,
+      "vertices": 414,
+      "mesh_objects": 1,
+      "materials": {
+        "solid.026": {
+          "alpha": false
+        }
+      },
+      "textures": {
+        "palette.026": {
+          "size": [
+            512,
+            512
+          ],
+          "channels": 4,
+          "alpha_link": false
+        }
+      },
+      "alpha_material_count": 0,
+      "base_section_10pct": [
+        0.31170572340488434,
+        0.2699451372027397
+      ],
+      "preview_height_m": 5.0,
+      "preview_dims_m": [
+        3.1184750252090465,
+        3.151651269937401,
+        5.0
+      ],
+      "preview_key": "oak_adult_preview"
+    },
+    "pine_adult_preview": {
+      "pack": "northern",
+      "file": "GLB/Trees_Pine_03.glb",
+      "file_sha256": "59f6c0d3c0fd1888024c103f73441a72a278003a8871fc809d35c030e65cb99b",
+      "name": "Trees_Pine_03",
+      "family": "pine",
+      "age_label": "unspecified",
+      "source_dims_m_assuming_import_units": [
+        2.3788528442382812,
+        1.9809553623199463,
+        6.130941867828369
+      ],
+      "base_z": -0.10592876374721527,
+      "triangles": 379,
+      "vertices": 911,
+      "mesh_objects": 1,
+      "materials": {
+        "solid.034": {
+          "alpha": false
+        }
+      },
+      "textures": {
+        "palette.034": {
+          "size": [
+            512,
+            512
+          ],
+          "channels": 4,
+          "alpha_link": false
+        }
+      },
+      "alpha_material_count": 0,
+      "base_section_10pct": [
+        0.13677700608968735,
+        0.15794344246387482
+      ],
+      "preview_height_m": 5.0,
+      "preview_dims_m": [
+        1.940038655986222,
+        1.6155391822542409,
+        5.0
+      ],
+      "preview_key": "pine_adult_preview"
+    },
+    "birch_adult_preview": {
+      "pack": "northern",
+      "file": "GLB/Trees_Birch_03.glb",
+      "file_sha256": "b59f08f010dda786cf8abf6684861d9e2d2eabf519c4750bab13371b94b4a2c8",
+      "name": "Trees_Birch_03",
+      "family": "birch",
+      "age_label": "unspecified",
+      "source_dims_m_assuming_import_units": [
+        4.316206932067871,
+        4.350827217102051,
+        4.788400173187256
+      ],
+      "base_z": -0.20105740427970886,
+      "triangles": 674,
+      "vertices": 1480,
+      "mesh_objects": 1,
+      "materials": {
+        "solid.018": {
+          "alpha": false
+        }
+      },
+      "textures": {
+        "palette.018": {
+          "size": [
+            512,
+            512
+          ],
+          "channels": 4,
+          "alpha_link": false
+        }
+      },
+      "alpha_material_count": 0,
+      "base_section_10pct": [
+        0.2976650819182396,
+        0.27738094329833984
+      ],
+      "preview_height_m": 5.0,
+      "preview_dims_m": [
+        4.506940497826977,
+        4.5430906563162745,
+        5.0
+      ],
+      "preview_key": "birch_adult_preview"
+    }
+  },
+  "unmapped": "All stable gameplay IDs remain unchanged. Only explicit pilot models; no production mapping, no willow substitute, no runtime scaling. Other age and fallen variants remain existing assets.",
+  "source_mesh_count": 17,
+  "errors": []
+}
