@@ -115,7 +115,8 @@ func isolate(node: Node, keep: Array[Node], hidden: Array[GeometryInstance3D]) -
 
 func run() -> void:
 	base_output=OS.get_environment("TAMU_INTEGRATION_OUTPUT")
-	var heights: Array[int]=[960,1200] if OS.get_environment("TAMU_HEIGHT_ORDER")!="reverse" else [1200,960]
+	var heights: Array[int]=[960,1200]
+	if OS.get_environment("TAMU_HEIGHT_ORDER")=="reverse": heights.reverse()
 	for height: int in heights: height_reports[height]={}
 	candidate=ClassDB.class_exists("Terrain3D")
 	check(candidate!=ClassDB.class_exists("VoxelTerrain"),"exactly one terrain extension")

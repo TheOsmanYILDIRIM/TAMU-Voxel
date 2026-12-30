@@ -34,6 +34,8 @@ var last_frame: int=-1
 var errors: Array[String]=[]
 var metrics: Dictionary={"prepare_us":0,"publish_us":0,"stale":0,"cave_pump_peak_us":0,"cave_commit_peak_us":0}
 var pending_surface: Dictionary={}
+# Bounded per-page timing history: no additional terrain payload retention.
+var surface_preparation_history: Array[Dictionary]=[]
 
 func _ready() -> void:
 	headless=DisplayServer.get_name()=="headless"
@@ -47,6 +49,7 @@ func configure(seed_number: int,cave_value: bool,legacy_value: bool,sector: Vect
 	records.clear()
 	visible_pages.clear()
 	pending_surface.clear()
+	surface_preparation_history.clear()
 	cave_signature=""
 	job_signature=""
 	_clear_cave()
@@ -146,6 +149,7 @@ func set_frame(sector: Vector2i,local_anchor: Vector3,visual_m: float,collision_
 
 func _surface_job(facts: Dictionary,k: Vector2i,seed_number: int,is_legacy: bool,token: int,cache_token: int) -> Dictionary:
 	var began:=Time.get_ticks_usec()
+	var halo_samples: Array[Dictionary]=[]
 	if not is_legacy:
 		var needed: Array[Vector2i]=[]
 		for d: Vector2i in [Vector2i.ZERO,Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN,Vector2i(-1,-1)]:
@@ -154,9 +158,14 @@ func _surface_job(facts: Dictionary,k: Vector2i,seed_number: int,is_legacy: bool
 			var coordinator:=Source.new()
 			var batch:=coordinator.prepare_batch(seed_number,needed,cache,cache_token,1)
 			if batch.size()!=needed.size(): return {}
-			for i: int in range(needed.size()): facts[needed[i]]=batch[i]
+			for i: int in range(needed.size()):
+				var src: Source=batch[i]
+				facts[needed[i]]=src
+				halo_samples.append({"key":str(needed[i]),"cached":src.cache_hit,"generation_ms":src.generation_ms,"lattice_reused":src.lattice_reused})
+	var built_at:=Time.get_ticks_usec()
 	var page:=Surface.prepare_page(facts,facts[k].edits,"surface",k,token)
-	return {"page":page,"us":Time.get_ticks_usec()-began,"token":token,"key":k}
+	var finished:=Time.get_ticks_usec()
+	return {"page":page,"us":finished-began,"token":token,"key":k,"timing":{"key":str(k),"halo_us":built_at-began,"build_us":finished-built_at,"halo_samples":halo_samples}}
 
 func _cave_job(facts: Dictionary,signature: String,token: int) -> Dictionary:
 	var began:=Time.get_ticks_usec()
@@ -199,6 +208,8 @@ func _process(_delta: float) -> void:
 			metrics.stale+=1
 		elif result.has("page") and not is_cave and visible_pages.has(result.key):
 			metrics.prepare_us=int(result.us)
+			surface_preparation_history.append(result.timing)
+			if surface_preparation_history.size()>25: surface_preparation_history.pop_front()
 			var page: Dictionary=result.page
 			if not page.is_empty():
 				page.epoch=surface.epoch
@@ -379,6 +390,8 @@ func statistics() -> Dictionary:
 	result["surface"]=surface.statistics() if is_instance_valid(surface) else {}
 	result["cave_pages"]=cave_group.size()
 	result["cache"]=cache.stats()
+	result["surface_preparation_history"]=surface_preparation_history.duplicate(true)
+	result["worker_busy"]=worker!=null
 	result["headless"]=headless
 	return result
 

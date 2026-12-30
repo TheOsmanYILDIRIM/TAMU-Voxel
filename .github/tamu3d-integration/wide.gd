@@ -20,7 +20,10 @@ func run() -> void:
 	var camera: Camera3D=game.get("camera")
 	camera.size=24.0
 	var runtime: Node=game.get("terrain_runtime")
-	var deadline:=Time.get_ticks_msec()+300000
+	var started:=Time.get_ticks_msec()
+	var deadline:=started+300000
+	var progress: Array[Dictionary]=[]
+	var last_count:=-1
 	var ready:=false
 	var wanted: Array[Vector2i]=[]
 	while Time.get_ticks_msec()<deadline:
@@ -28,6 +31,9 @@ func run() -> void:
 		wanted=game.call("desired_stream_pages")
 		var surface: Surface=runtime.get("surface")
 		if is_instance_valid(surface) and float(runtime.get("visual_radius"))>48.0:
+			if surface.active.size()!=last_count:
+				last_count=surface.active.size()
+				progress.append({"elapsed_ms":Time.get_ticks_msec()-started,"active":last_count,"registered":runtime.get("records").size(),"wanted":wanted.size()})
 			var complete:=surface.active.has(Vector2i.ZERO)
 			for key: Vector2i in wanted:
 				if not surface.active.has(key): complete=false
@@ -38,6 +44,7 @@ func run() -> void:
 	check(ready,"actual wide game requested terrain pages ready")
 	check(float(runtime.get("visual_radius"))>48.0,"wide radius not silently clamped")
 	check(runtime.get("errors").is_empty(),"wide game publication errors")
+	print("TAMU3D_WIDE_PROGRESS ",JSON.stringify(progress))
 	print("TAMU3D_WIDE_GAME ",JSON.stringify(runtime.call("statistics")))
 	await capture("wide-real-game")
 	game.queue_free()

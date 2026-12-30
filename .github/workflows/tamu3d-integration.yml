@@ -831,7 +831,7 @@ jobs:
               if [ "$mode" = oracle ]; then project="$RUNNER_TEMP/paired-oracle"; fi
               export TAMU_INTEGRATION_OUTPUT="$RUNNER_TEMP/same-host/process-$pair-$mode"
               mkdir -p "$TAMU_INTEGRATION_OUTPUT"
-              timeout 900 xvfb-run -a -s "-screen 0 540x1200x24" godot --path "$project" --resolution 540x1200 --windowed --audio-driver Dummy --disable-vsync -s res://voxel3d/tests/tamu3d_same_host.gd 2>&1 | tee "$TAMU_INTEGRATION_OUTPUT/run.log"
+              timeout 900 python -u .github/tamu3d-integration/fail_fast.py xvfb-run -a -s "-screen 0 540x1200x24" godot --path "$project" --resolution 540x1200 --windowed --audio-driver Dummy --disable-vsync -s res://voxel3d/tests/tamu3d_same_host.gd 2>&1 | tee "$TAMU_INTEGRATION_OUTPUT/run.log"
               test "$(grep -c '^TAMU_SAME_HOST_REPORT ' "$TAMU_INTEGRATION_OUTPUT/run.log")" = 2
               if grep -E 'SCRIPT ERROR|Parse Error|Compile Error|SHADER ERROR|INTEGRATION_FAIL' "$TAMU_INTEGRATION_OUTPUT/run.log"; then exit 1; fi
               for height in 960 1200; do
