@@ -21,32 +21,9 @@ func check(ok: bool, desc: String) -> void:
 		push_error("INTEGRATION_FAIL "+desc)
 
 func choose_cases() -> Array:
-	# Coarse Rules.raw scan selects real sectors; full post-hydrology metrics below.
-	var rules:=Rules.new(1337)
-	var high:=Vector2i.ZERO
-	var coast:=Vector2i.ZERO
-	var valley:=Vector2i.ZERO
-	var best:=-1.0
-	var coast_best:=-1.0
-	var valley_best:=-1.0
-	for z: int in range(-8,9):
-		for x: int in range(-8,9):
-			var k:=Vector2i(x,z)
-			if k==Vector2i.ZERO: continue
-			var hs: Array[float]=[]
-			for dz: float in [-20.0,0.0,20.0]:
-				for dx: float in [-20.0,0.0,20.0]:
-					hs.append(rules.raw(x*64.0+dx,z*64.0+dz).x)
-			var relief: float=hs.max()-hs.min()
-			if hs.min()>0.0 and relief>best:
-				best=relief; high=k
-			if hs.min()<0.0 and hs.max()>0.0 and relief>coast_best:
-				coast_best=relief; coast=k
-			var depression: float=(hs[1]+hs[3]+hs[5]+hs[7])*0.25-hs[4]
-			if hs[4]>0.0 and depression>valley_best:
-				valley_best=depression; valley=k
-	check(best>=0.0 and coast_best>=0.0 and valley_best>=0.0,"real varied sectors selected")
-	var result: Array=[{"name":"origin","x":0,"z":0,"legacy":false},{"name":"ridge","x":high.x,"z":high.y,"legacy":false},{"name":"coast","x":coast.x,"z":coast.y,"legacy":false},{"name":"valley","x":valley.x,"z":valley.y,"legacy":false},{"name":"v3","x":0,"z":0,"legacy":true}]
+	# Geometry diagnosis already passed in 52777542852. Reuse its exact seed/sector
+	# selections for the two shader trials, not another five-sector sweep.
+	var result: Array=[{"name":"origin","x":0,"z":0,"legacy":false},{"name":"ridge","x":-2,"z":6,"legacy":false}]
 	var f:=FileAccess.open(shared+"/cases.json",FileAccess.WRITE)
 	f.store_string(JSON.stringify(result))
 	return result
@@ -115,6 +92,10 @@ func measure(tag: String) -> void:
 		memory.append(rss())
 	report.measurements[tag]={"frame_ms":quantiles(times),"draw":quantiles(draws),"tri":quantiles(tris),"rss_bytes":quantiles(memory)}
 	await snap(tag)
+	# Persist each measurement immediately, even if a later case times out.
+	var checkpoint:=FileAccess.open(out+"/partial-report.json",FileAccess.WRITE)
+	checkpoint.store_string(JSON.stringify(report,"  "))
+	print("SURFACE_TRIAL_MEASURE ",tag," ",JSON.stringify(report.measurements[tag]))
 
 func build_candidate(k: Vector2i, legacy: bool) -> Dictionary:
 	var Source: GDScript=load("res://voxel3d/a2_terrain_sampler.gd")
@@ -289,10 +270,6 @@ func run() -> void:
 					for mode: String in ["vertex","blend","base"]:
 						await set_variant(terrain,shaders[mode],legacy)
 						await measure(name+"-trial-"+mode)
-				if tag=="ridge" or tag=="coast":
-					sun.shadow_enabled=false
-					await measure(name+"-no-shadow")
-					sun.shadow_enabled=true
 			if height==960:
 				for i: int in range(4):
 					var dir:=Vector3(17,17.4,17).rotated(Vector3.UP,float(i)*PI*0.5)
