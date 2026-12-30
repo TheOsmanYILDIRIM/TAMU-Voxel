@@ -594,14 +594,14 @@ jobs:
 
   a3-parity:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 0580f4dbca8ab1bffee6757ecabb0bf91062d890
+          ref: 21a2548ecd917c0f9f11e7eb3d7b77c2f64a2fc5
           path: a3-pin
           persist-credentials: false
       - name: Verify integration source equals pinned specialist source
@@ -636,7 +636,7 @@ jobs:
           test ! -d "$mini/addons"
           godot --headless --path "$mini" --check-only -s res://voxel3d/tests/tamu3d_cave_fixture.gd
           A3_OUT="$RUNNER_TEMP/a3-results" timeout 420 godot --headless --path "$mini" -s res://voxel3d/tests/tamu3d_cave_fixture.gd 2>&1 | tee "$RUNNER_TEMP/a3-results/standalone.log"
-          grep -E 'TAMU_A3_CAVE checked=[0-9]+ failures=0 oracle=false' "$RUNNER_TEMP/a3-results/standalone.log"
+          grep -E 'TAMU_A3_CAVE checked=11276195 failures=0 oracle=false' "$RUNNER_TEMP/a3-results/standalone.log"
           ! grep -Eq 'SCRIPT ERROR|Parse Error|SHADER ERROR|A3 cave:' "$RUNNER_TEMP/a3-results/standalone.log"
       - name: Add native oracle only after standalone verification
         run: |
@@ -652,15 +652,23 @@ jobs:
         run: |
           set -euo pipefail
           A3_NATIVE_ORACLE=1 A3_OUT="$RUNNER_TEMP/a3-results" timeout 800 xvfb-run -a -s "-screen 0 540x960x24" godot --path "$RUNNER_TEMP/a3" --resolution 540x960 --windowed --audio-driver Dummy --disable-vsync -s res://voxel3d/tests/tamu3d_cave_fixture.gd 2>&1 | tee "$RUNNER_TEMP/a3-results/oracle.log"
-          grep -E 'TAMU_A3_CAVE checked=[0-9]+ failures=0 oracle=true' "$RUNNER_TEMP/a3-results/oracle.log"
+          grep -E 'TAMU_A3_CAVE checked=11620449 failures=0 oracle=true' "$RUNNER_TEMP/a3-results/oracle.log"
           ! grep -Eq 'SCRIPT ERROR|Parse Error|SHADER ERROR|A3 cave:' "$RUNNER_TEMP/a3-results/oracle.log"
       - name: Isolated cold warm resident peak memory and bounded publication
         run: |
           set -euo pipefail
-          for mode in candidate native; do
-            A3_BENCH_MODE="$mode" timeout 180 xvfb-run -a -s "-screen 0 540x960x24" /usr/bin/time -v godot --path "$RUNNER_TEMP/a3" --resolution 540x960 --windowed --audio-driver Dummy --disable-vsync -s res://voxel3d/tests/tamu3d_cave_bench.gd 2>&1 | tee "$RUNNER_TEMP/a3-results/bench-$mode.log"
+          for mode in baseline index_only direct collision_only candidate native; do
+            A3_BENCH_MODE="$mode" timeout 240 xvfb-run -a -s "-screen 0 540x960x24" /usr/bin/time -v godot --path "$RUNNER_TEMP/a3" --resolution 540x960 --windowed --audio-driver Dummy --disable-vsync -s res://voxel3d/tests/tamu3d_cave_bench.gd 2>&1 | tee "$RUNNER_TEMP/a3-results/bench-$mode.log"
             grep -q "TAMU_A3_BENCH mode=$mode failures=0" "$RUNNER_TEMP/a3-results/bench-$mode.log"
             ! grep -Eq 'SCRIPT ERROR|Parse Error|SHADER ERROR|A3 bench:' "$RUNNER_TEMP/a3-results/bench-$mode.log"
+          done
+      - name: Headless A/B retention comparison (no GL driver)
+        run: |
+          set -euo pipefail
+          for mode in baseline candidate; do
+            A3_BENCH_MODE="$mode" timeout 240 /usr/bin/time -v godot --headless --path "$RUNNER_TEMP/a3" -s res://voxel3d/tests/tamu3d_cave_bench.gd 2>&1 | tee "$RUNNER_TEMP/a3-results/headless-$mode.log"
+            grep -q "TAMU_A3_BENCH mode=$mode failures=0" "$RUNNER_TEMP/a3-results/headless-$mode.log"
+            ! grep -Eq 'SCRIPT ERROR|Parse Error|SHADER ERROR|A3 bench:' "$RUNNER_TEMP/a3-results/headless-$mode.log"
           done
       - uses: actions/upload-artifact@v4
         if: always()
@@ -668,3 +676,348 @@ jobs:
           name: TAMU-A3-cave-evidence
           path: ${{ runner.temp }}/a3-results/
           if-no-files-found: error
+
+  same-host:
+    needs: [baseline, c03-impostor]
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install verified Godot and Terrain3D, no Voxel Tools
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/integration"
+          archive=Godot_v4.7.2-stable_linux.x86_64.zip
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          echo "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  $RUNNER_TEMP/$archive" | sha512sum -c
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot-bin"
+          mv "$RUNNER_TEMP/godot-bin/Godot_v4.7.2-stable_linux.x86_64" "$RUNNER_TEMP/godot-bin/godot"
+          chmod +x "$RUNNER_TEMP/godot-bin/godot"
+          echo "$RUNNER_TEMP/godot-bin" >> "$GITHUB_PATH"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/terrain.zip" https://github.com/TokisanGames/Terrain3D/releases/download/v1.1.0-stable/Terrain3D_v1.1.0-stable.zip
+          echo "51b78bc758f5759cbc8eaaab14e5cf4e8661717e265fdd760f5abf945f15b243  $RUNNER_TEMP/terrain.zip" | sha256sum -c
+          unzip -q "$RUNNER_TEMP/terrain.zip" -d "$RUNNER_TEMP/terrain-release"
+          mkdir -p addons
+          test ! -d addons/zylann.voxel
+          extension=$(find "$RUNNER_TEMP/terrain-release" -name terrain.gdextension -print -quit)
+          test -n "$extension"
+          cp -a "$(dirname "$extension")" addons/terrain_3d
+          git rev-parse HEAD > "$RUNNER_TEMP/integration/commit.txt"
+          python .github/tamu3d-integration/prepare.py "$RUNNER_TEMP/integration/oracle-only"
+          cp .github/tamu3d-integration/same_host.gd voxel3d/tests/tamu3d_same_host.gd
+      - name: First runtime import (before expensive asset bakes)
+        run: |
+          set -euo pipefail
+          timeout 300 godot --headless --editor --path . --import 2>&1 | tee "$RUNNER_TEMP/integration/import.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed loading resource|Failed to load GDExtension' "$RUNNER_TEMP/integration/import.log"; then exit 1; fi
+      - name: Check runtime dependency graph with project autoloads
+        run: |
+          set -euo pipefail
+          cp .github/tamu3d-integration/check_runtime.gd voxel3d/tests/tamu3d_check_runtime.gd
+          timeout 90 godot --headless --path . -s res://voxel3d/tests/tamu3d_check_runtime.gd 2>&1 | tee "$RUNNER_TEMP/integration/check-runtime.log"
+          grep -Fx 'TAMU3D_RUNTIME_GRAPH_OK' "$RUNNER_TEMP/integration/check-runtime.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|Compile Error|Failed loading resource|Failed to load script' "$RUNNER_TEMP/integration/check-runtime.log"; then exit 1; fi
+      - name: Real GL capture cancellation lifecycle regression
+        run: |
+          set -euo pipefail
+          cp .github/tamu3d-integration/capture_lifecycle.gd voxel3d/tests/tamu3d_capture_lifecycle.gd
+          timeout 90 xvfb-run -a godot --audio-driver Dummy --path . --rendering-method gl_compatibility -s res://voxel3d/tests/tamu3d_capture_lifecycle.gd 2>&1 | tee "$RUNNER_TEMP/integration/capture-lifecycle.log"
+          grep -Fx 'TAMU3D_CAPTURE_LIFECYCLE_OK' "$RUNNER_TEMP/integration/capture-lifecycle.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|Compile Error|ERROR:' "$RUNNER_TEMP/integration/capture-lifecycle.log"; then exit 1; fi
+      - name: Assemble approved C03 offline mesh
+        run: python tools/assemble_taskabuk_mesh.py
+      - name: Bake native O01 source animations
+        run: |
+          set -euo pipefail
+          python -m pip install numpy scipy numba Pillow opencv-python-headless
+          python tools/bake_terrain_noise.py
+          python tools/bake_o01.py
+          test -s voxel3d/data/o01_actions.zip
+          python tools/bake_defense.py --check
+          python tools/bake_ambient.py
+          python tools/bake_kabuk_sirti.py
+          OPENBLAS_NUM_THREADS=1 python tools/kabuk_sirti/bake_hy3d.py tools/kabuk_sirti/approved_hy3d_800.glb voxel3d/data/kabuk_sirti_animation.zip tools/kabuk_sirti/approved_hy3d_800_etc2.ktx "$RUNNER_TEMP/kabuk-hy3d"
+          cp "$RUNNER_TEMP/kabuk-hy3d/kabuk_sirti_hy3d.zip" voxel3d/data/kabuk_sirti_hy3d.zip
+          test -s voxel3d/data/kabuk_sirti_hy3d.zip
+          test -s voxel3d/data/kabuk_sirti_animation.zip
+          python tools/bake_iz_avcisi.py
+          test -s voxel3d/data/iz_avcisi_animation.zip
+          node tools/kirikdis/bake_v6.js tools/kirikdis/approved_v6_512.glb "$RUNNER_TEMP/kirikdis-v6-check.zip"
+          cmp "$RUNNER_TEMP/kirikdis-v6-check.zip" voxel3d/data/kirikdis_v6.zip
+          python tools/kirikdis/validate_v7.py
+          python tools/bake_fisilti_tavsani.py
+          test -s voxel3d/data/fisilti_tavsani_animation.zip
+      - name: Reimport approved asset banks
+        run: |
+          set -euo pipefail
+          timeout 240 godot --headless --editor --path . --import 2>&1 | tee "$RUNNER_TEMP/integration/asset-import.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed loading resource' "$RUNNER_TEMP/integration/asset-import.log"; then exit 1; fi
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: e6c2bd253f02c5bdcaec583723b0fd675156bb52
+          path: paired-oracle
+          persist-credentials: false
+      - name: Stage separate pinned oracle outside candidate project
+        run: |
+          set -euo pipefail
+          mv paired-oracle "$RUNNER_TEMP/paired-oracle"
+          cp .github/tamu3d-integration/same_host.gd "$RUNNER_TEMP/paired-oracle/voxel3d/tests/tamu3d_same_host.gd"
+          cd "$RUNNER_TEMP/paired-oracle"
+          test "$(git rev-parse HEAD)" = e6c2bd253f02c5bdcaec583723b0fd675156bb52
+          bash voxel3d/install_voxel.sh
+      - name: Assemble approved C03 offline mesh
+        working-directory: ${{ runner.temp }}/paired-oracle
+        run: python tools/assemble_taskabuk_mesh.py
+      - name: Bake native O01 source animations
+        working-directory: ${{ runner.temp }}/paired-oracle
+        run: |
+          set -euo pipefail
+          python -m pip install numpy scipy numba Pillow opencv-python-headless
+          python tools/bake_terrain_noise.py
+          python tools/bake_o01.py
+          test -s voxel3d/data/o01_actions.zip
+          python tools/bake_defense.py --check
+          python tools/bake_ambient.py
+          python tools/bake_kabuk_sirti.py
+          OPENBLAS_NUM_THREADS=1 python tools/kabuk_sirti/bake_hy3d.py tools/kabuk_sirti/approved_hy3d_800.glb voxel3d/data/kabuk_sirti_animation.zip tools/kabuk_sirti/approved_hy3d_800_etc2.ktx "$RUNNER_TEMP/kabuk-hy3d"
+          cp "$RUNNER_TEMP/kabuk-hy3d/kabuk_sirti_hy3d.zip" voxel3d/data/kabuk_sirti_hy3d.zip
+          test -s voxel3d/data/kabuk_sirti_hy3d.zip
+          test -s voxel3d/data/kabuk_sirti_animation.zip
+          python tools/bake_iz_avcisi.py
+          test -s voxel3d/data/iz_avcisi_animation.zip
+          node tools/kirikdis/bake_v6.js tools/kirikdis/approved_v6_512.glb "$RUNNER_TEMP/kirikdis-v6-check.zip"
+          cmp "$RUNNER_TEMP/kirikdis-v6-check.zip" voxel3d/data/kirikdis_v6.zip
+          python tools/kirikdis/validate_v7.py
+          python tools/bake_fisilti_tavsani.py
+          test -s voxel3d/data/fisilti_tavsani_animation.zip
+      - name: Install identical approved packaged assets for both engines
+        uses: actions/download-artifact@v4
+        with:
+          name: TAMU-Voxel-3D-visual
+          path: ${{ runner.temp }}/paired-assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: TAMU-C03-impostor-atlases
+          path: ${{ runner.temp }}/paired-c03
+      - name: Equal packaged assets and import
+        run: |
+          set -euo pipefail
+          for project in "$GITHUB_WORKSPACE" "$RUNNER_TEMP/paired-oracle"; do
+            mkdir -p "$project/voxel3d/baked"
+            cp "$RUNNER_TEMP/paired-assets/baked/"*.res "$project/voxel3d/baked/"
+            cp -a "$RUNNER_TEMP/paired-assets/baked/tree-source" "$project/voxel3d/baked/"
+            cp -a "$RUNNER_TEMP/paired-c03/." "$project/voxel3d/baked/"
+            timeout 300 godot --headless --editor --path "$project" --import 2>&1 | tee "$RUNNER_TEMP/paired-import.log"
+            if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed loading resource' "$RUNNER_TEMP/paired-import.log"; then exit 1; fi
+          done
+      - name: Order balanced same runner A/B four independent pairs
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/same-host"
+          lscpu > "$RUNNER_TEMP/same-host/host.txt"
+          godot --version >> "$RUNNER_TEMP/same-host/host.txt"
+          git rev-parse HEAD > "$RUNNER_TEMP/same-host/candidate.txt"
+          git -C "$RUNNER_TEMP/paired-oracle" rev-parse HEAD > "$RUNNER_TEMP/same-host/oracle.txt"
+          export LIBGL_ALWAYS_SOFTWARE=1
+          for height in 960 1200; do
+            for pair in 1 2 3 4; do
+              if (( pair % 2 == 1 )); then order="oracle candidate"; else order="candidate oracle"; fi
+              for mode in $order; do
+                project="$GITHUB_WORKSPACE"
+                if [ "$mode" = oracle ]; then project="$RUNNER_TEMP/paired-oracle"; fi
+                export TAMU_INTEGRATION_OUTPUT="$RUNNER_TEMP/same-host/$height/$pair/$mode"
+                mkdir -p "$TAMU_INTEGRATION_OUTPUT"
+                timeout 600 xvfb-run -a -s "-screen 0 540x${height}x24" godot --path "$project" --resolution "540x$height" --windowed --audio-driver Dummy --disable-vsync -s res://voxel3d/tests/tamu3d_same_host.gd 2>&1 | tee "$TAMU_INTEGRATION_OUTPUT/run.log"
+                grep -F 'TAMU_SAME_HOST_REPORT ' "$TAMU_INTEGRATION_OUTPUT/run.log"
+                if grep -E 'SCRIPT ERROR|Parse Error|Compile Error|SHADER ERROR|INTEGRATION_FAIL' "$TAMU_INTEGRATION_OUTPUT/run.log"; then exit 1; fi
+              done
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TAMU3D-same-host-evidence
+          path: ${{ runner.temp }}/same-host/
+          if-no-files-found: error
+
+  oracle-android-package:
+    needs: [baseline, c03-impostor]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: e6c2bd253f02c5bdcaec583723b0fd675156bb52
+          persist-credentials: false
+      - name: Assemble approved C03 offline mesh
+        run: python tools/assemble_taskabuk_mesh.py
+
+      - name: Install verified Godot and pinned native Voxel Tools
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/integration"
+          archive=Godot_v4.7.2-stable_linux.x86_64.zip
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          echo "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  $RUNNER_TEMP/$archive" | sha512sum -c
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot-bin"
+          mv "$RUNNER_TEMP/godot-bin/Godot_v4.7.2-stable_linux.x86_64" "$RUNNER_TEMP/godot-bin/godot"
+          chmod +x "$RUNNER_TEMP/godot-bin/godot"
+          echo "$RUNNER_TEMP/godot-bin" >> "$GITHUB_PATH"
+          bash voxel3d/install_voxel.sh
+      - name: Install verified official Android export template
+        run: |
+          set -euo pipefail
+          archive=Godot_v4.7.2-stable_export_templates.tpz
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          printf '%s  %s\n' f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011 "$RUNNER_TEMP/$archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/godot-template-extract" "$HOME/.local/share/godot/export_templates/4.7.2.stable"
+          unzip -q "$RUNNER_TEMP/$archive" 'templates/android_debug.apk' -d "$RUNNER_TEMP/godot-template-extract"
+          install -m 0644 "$RUNNER_TEMP/godot-template-extract/templates/android_debug.apk" "$HOME/.local/share/godot/export_templates/4.7.2.stable/android_debug.apk"
+          test -s "$HOME/.local/share/godot/export_templates/4.7.2.stable/android_debug.apk"
+
+      - name: Set up Android SDK command-line tools
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
+
+      - name: Prepare Android SDK and debug signing key
+        run: |
+          set -euo pipefail
+          test -n "${ANDROID_HOME:-}"
+          test -d "$ANDROID_HOME"
+          export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          command -v sdkmanager
+          command -v adb
+          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          mkdir -p "$HOME/.local/share/godot/keystores"
+          if [ ! -s "$HOME/.local/share/godot/keystores/debug.keystore" ]; then
+            keytool -genkeypair -v -keystore "$HOME/.local/share/godot/keystores/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Download verified baked textures from this run
+        uses: actions/download-artifact@v4
+        with:
+          name: TAMU-Voxel-3D-visual
+          path: ${{ runner.temp }}/tamu-visual
+      - name: Download C03 directional atlas resources
+        uses: actions/download-artifact@v4
+        with:
+          name: TAMU-C03-impostor-atlases
+          path: voxel3d/baked
+      - name: Install packaged impostor resources
+        run: |
+          set -euo pipefail
+          mkdir -p voxel3d/baked
+          for family in oak_hybrid_06 oak_hybrid_07 oak_hybrid_08 oak_hybrid_09 oak_hybrid_10 pine_hybrid_01 pine_hybrid_02 pine_hybrid_03 pine_hybrid_04 pine_hybrid_05 willow_01_age0 willow_01_age1 willow_01_age2 willow_01_age3 willow_02_age0 willow_02_age1 willow_02_age2 willow_02_age3 willow_03_age0 willow_03_age1 willow_03_age2 willow_03_age3 willow_04_age0 willow_04_age1 willow_04_age2 willow_04_age3 willow_05_age0 willow_05_age1 willow_05_age2 willow_05_age3 birch_01_age0 birch_01_age1 birch_01_age2 birch_01_age3 birch_02_age0 birch_02_age1 birch_02_age2 birch_02_age3 birch_03_age0 birch_03_age1 birch_03_age2 birch_03_age3 birch_04_age0 birch_04_age1 birch_04_age2 birch_04_age3 birch_05_age0 birch_05_age1 birch_05_age2 birch_05_age3 oak_01_age0 oak_01_age1 oak_01_age3 oak_02_age0 oak_02_age1 oak_02_age3 oak_03_age0 oak_03_age1 oak_03_age3 oak_04_age0 oak_04_age1 oak_04_age3 oak_05_age0 oak_05_age1 oak_05_age3 pine_01_age0 pine_01_age1 pine_01_age3 pine_02_age0 pine_02_age1 pine_02_age3 pine_03_age0 pine_03_age1 pine_03_age3 pine_04_age0 pine_04_age1 pine_04_age3 pine_05_age0 pine_05_age1 pine_05_age3; do
+            for kind in color shadow wood_color wood_shadow; do
+              test -s "$RUNNER_TEMP/tamu-visual/baked/$family-$kind.res"
+              cp "$RUNNER_TEMP/tamu-visual/baked/$family-$kind.res" voxel3d/baked/
+            done
+          done
+      - name: Bake native O01 source animations
+        run: |
+          set -euo pipefail
+          python -m pip install numpy scipy numba Pillow opencv-python-headless
+          python tools/bake_terrain_noise.py
+          python tools/bake_o01.py
+          test -s voxel3d/data/o01_actions.zip
+          python tools/bake_defense.py --check
+          python tools/bake_ambient.py
+          python tools/bake_kabuk_sirti.py
+          OPENBLAS_NUM_THREADS=1 python tools/kabuk_sirti/bake_hy3d.py tools/kabuk_sirti/approved_hy3d_800.glb voxel3d/data/kabuk_sirti_animation.zip tools/kabuk_sirti/approved_hy3d_800_etc2.ktx "$RUNNER_TEMP/kabuk-hy3d"
+          cp "$RUNNER_TEMP/kabuk-hy3d/kabuk_sirti_hy3d.zip" voxel3d/data/kabuk_sirti_hy3d.zip
+          test -s voxel3d/data/kabuk_sirti_hy3d.zip
+          test -s voxel3d/data/kabuk_sirti_animation.zip
+          python tools/bake_iz_avcisi.py
+          test -s voxel3d/data/iz_avcisi_animation.zip
+          node tools/kirikdis/bake_v6.js tools/kirikdis/approved_v6_512.glb "$RUNNER_TEMP/kirikdis-v6-check.zip"
+          cmp "$RUNNER_TEMP/kirikdis-v6-check.zip" voxel3d/data/kirikdis_v6.zip
+          python tools/kirikdis/validate_v7.py
+          python tools/bake_fisilti_tavsani.py
+          test -s voxel3d/data/fisilti_tavsani_animation.zip
+      - name: Install verified tree source resources from this run
+        run: |
+          set -euo pipefail
+          cp -a "$RUNNER_TEMP/tamu-visual/baked/tree-source" voxel3d/baked/
+          test "$(find voxel3d/baked/tree-source -name '*.res' -type f | wc -l)" = 80
+      - name: Export and verify Android debug APK
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/tamu-apk"
+          godot --headless --path . --editor --import 2>&1 | tee "$RUNNER_TEMP/tamu-android-import.log"
+          godot --headless --path . --export-debug "Android Debug" "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" 2>&1 | tee "$RUNNER_TEMP/tamu-android-export.log"
+          if grep -Eq 'SCRIPT ERROR|Parse Error' "$RUNNER_TEMP"/tamu-android-{import,export}.log; then
+            exit 1
+          fi
+          test -s "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk"
+          unzip -Z1 "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" > "$RUNNER_TEMP/tamu-apk-files.txt"
+          grep -F "assets/voxel3d/vegetation_atlas.png.import" "$RUNNER_TEMP/tamu-apk-files.txt"
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/taskabuk_v6_animation.zip | cmp - voxel3d/data/taskabuk_v6_animation.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/taskabuk_v6.zip | cmp - voxel3d/data/taskabuk_v6.zip
+          for clip in idle walk run attack feed death; do
+            test -s "voxel3d/baked/c03_v5_$clip.res"
+            unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" "assets/voxel3d/baked/c03_v5_$clip.res" | cmp - "voxel3d/baked/c03_v5_$clip.res"
+          done
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/yosun_gezgincigi_v3.zip | cmp - voxel3d/data/yosun_gezgincigi_v3.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/yosun_gezgincigi_v3_animation.zip | cmp - voxel3d/data/yosun_gezgincigi_v3_animation.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/taskabuk_mobile.zip | cmp - voxel3d/data/taskabuk_mobile.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/kirikdis_mobile.zip | cmp - voxel3d/data/kirikdis_mobile.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/yosun_mobile.zip | cmp - voxel3d/data/yosun_mobile.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/o01_actions.zip | cmp - voxel3d/data/o01_actions.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/o01_defense.zip | cmp - voxel3d/data/o01_defense.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/o01_ambient.zip | cmp - voxel3d/data/o01_ambient.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/kabuk_sirti_hy3d.zip | cmp - voxel3d/data/kabuk_sirti_hy3d.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/iz_avcisi_animation.zip | cmp - voxel3d/data/iz_avcisi_animation.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/kirikdis_v7.zip | cmp - voxel3d/data/kirikdis_v7.zip
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/fisilti_tavsani_animation.zip | cmp - voxel3d/data/fisilti_tavsani_animation.zip
+          if grep -E "assets/voxel3d/data/B0[123]_source.png(\\.import)?$" "$RUNNER_TEMP/tamu-apk-files.txt"; then exit 1; fi
+          unzip -t "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" >/dev/null
+          if unzip -Z1 "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" | grep -E 'assets/voxel3d/(data|tests)/(A0[1-5]_|a0[1-5]_|oak_hybrid_0[1-5]\.json|oak_hybrid_06_scale_preview\.json)'; then
+            echo "Obsolete tree asset present in APK"; exit 1
+          fi
+          echo "TAMU_APK_RETIRED_TREES_ABSENT"
+          for family in oak_hybrid_06 oak_hybrid_07 oak_hybrid_08 oak_hybrid_09 oak_hybrid_10 pine_hybrid_01 pine_hybrid_02 pine_hybrid_03 pine_hybrid_04 pine_hybrid_05 willow_01_age0 willow_01_age1 willow_01_age2 willow_01_age3 willow_02_age0 willow_02_age1 willow_02_age2 willow_02_age3 willow_03_age0 willow_03_age1 willow_03_age2 willow_03_age3 willow_04_age0 willow_04_age1 willow_04_age2 willow_04_age3 willow_05_age0 willow_05_age1 willow_05_age2 willow_05_age3 birch_01_age0 birch_01_age1 birch_01_age2 birch_01_age3 birch_02_age0 birch_02_age1 birch_02_age2 birch_02_age3 birch_03_age0 birch_03_age1 birch_03_age2 birch_03_age3 birch_04_age0 birch_04_age1 birch_04_age2 birch_04_age3 birch_05_age0 birch_05_age1 birch_05_age2 birch_05_age3 oak_01_age0 oak_01_age1 oak_01_age3 oak_02_age0 oak_02_age1 oak_02_age3 oak_03_age0 oak_03_age1 oak_03_age3 oak_04_age0 oak_04_age1 oak_04_age3 oak_05_age0 oak_05_age1 oak_05_age3 pine_01_age0 pine_01_age1 pine_01_age3 pine_02_age0 pine_02_age1 pine_02_age3 pine_03_age0 pine_03_age1 pine_03_age3 pine_04_age0 pine_04_age1 pine_04_age3 pine_05_age0 pine_05_age1 pine_05_age3; do
+            for kind in color shadow wood_color wood_shadow; do
+              resource="voxel3d/baked/$family-$kind.res"
+              unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" "assets/$resource" | cmp - "$resource"
+              echo "TAMU_APK_BAKED_RESOURCE_OK $resource"
+            done
+          done
+          count=0
+          for resource in voxel3d/baked/tree-source/*.res; do
+            test -s "$resource"
+            unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" "assets/$resource" | cmp - "$resource"
+            count=$((count+1))
+          done
+          test "$count" = 80
+          echo "TAMU_APK_TREE_SOURCE_OK $count"
+          grep -Ei '^lib/arm64-v8a/[^/]*voxel[^/]*\.so$' "$RUNNER_TEMP/tamu-apk-files.txt"
+          if grep -Ei '^lib/[^/]+/[^/]*terrain[^/]*\.so$' "$RUNNER_TEMP/tamu-apk-files.txt"; then echo "Unexpected Terrain3D native library"; exit 1; fi
+          if grep -E '^lib/(armeabi-v7a|x86|x86_64)/' "$RUNNER_TEMP/tamu-apk-files.txt"; then echo "Unexpected ABI"; exit 1; fi
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" | tee "$RUNNER_TEMP/tamu-apk/badging.txt"
+          grep -F "package: name='com.avenox.tamu.voxel3d.wilderness'" "$RUNNER_TEMP/tamu-apk/badging.txt"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" | tee "$RUNNER_TEMP/tamu-apksigner.log"
+          grep -F 'Verified using v2 scheme (APK Signature Scheme v2): true' "$RUNNER_TEMP/tamu-apksigner.log"
+          cp "$RUNNER_TEMP/tamu-apksigner.log" "$RUNNER_TEMP/tamu-apk/"
+          cp "$RUNNER_TEMP/tamu-apk-files.txt" "$RUNNER_TEMP/tamu-apk/"
+          git rev-parse HEAD > "$RUNNER_TEMP/tamu-apk/commit.txt"
+          sha256sum "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" | tee "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk.sha256"
+
+      - name: Publish Android debug APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TAMU-Main-Android-debug-e6c2bd253f02c5bdcaec583723b0fd675156bb52
+          path: |
+            ${{ runner.temp }}/tamu-apk/TAMU-Voxel-debug.apk
+            ${{ runner.temp }}/tamu-apk/TAMU-Voxel-debug.apk.sha256
+            ${{ runner.temp }}/tamu-apk/badging.txt
+            ${{ runner.temp }}/tamu-apk/commit.txt
+            ${{ runner.temp }}/tamu-apk/tamu-apksigner.log
+            ${{ runner.temp }}/tamu-apk/tamu-apk-files.txt
+          if-no-files-found: error
+          retention-days: 14
