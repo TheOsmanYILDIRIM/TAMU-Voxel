@@ -253,6 +253,8 @@ void vertex() {
 ////////////////////////
 
 void fragment() {
+	// Terrain3D injects fragment derivatives using this local UV variable.
+	vec2 uv = UV;
 	vec3 w_normal=normalize(a1_world_normal);
 
 	// Apply terrain normals
