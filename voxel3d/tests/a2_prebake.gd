@@ -42,6 +42,16 @@ func batch(cache: Source.SnapshotCache,keys: Array[Vector2i],token: int,hot: boo
 		if hot and not src.cache_hit: return {}
 	return {"us":Time.get_ticks_usec()-start,"generated":generated,"hits":hits,"stats":cache.stats()}
 
+func rss() -> Dictionary:
+	var output: Array=[]
+	var result: Dictionary={"rss_kib":-1,"hwm_kib":-1}
+	if OS.execute("cat",["/proc/%d/status"%OS.get_process_id()],output,true)==0 and not output.is_empty():
+		for line: String in str(output[0]).split("\n"):
+			if line.begins_with("VmRSS:") or line.begins_with("VmHWM:"):
+				var fields:=line.replace("\t"," ").split(" ",false)
+				if fields.size()>=2: result["rss_kib" if line.begins_with("VmRSS:") else "hwm_kib"]=int(fields[1])
+	return result
+
 func timed_batch(cache: Source.SnapshotCache,keys: Array[Vector2i],hot: bool) -> Dictionary:
 	worker=Thread.new()
 	var rc:=worker.start(batch.bind(cache,keys,cache.epoch(),hot),Thread.PRIORITY_LOW)
@@ -58,6 +68,7 @@ func timed_batch(cache: Source.SnapshotCache,keys: Array[Vector2i],hot: bool) ->
 		result["frame_interval_p95_us"]=ticks[mini(ticks.size()-1,floori(ticks.size()*0.95))] if not ticks.is_empty() else 0
 		result["frames"]=ticks.size()
 		result["static_bytes"]=int(Performance.get_monitor(Performance.MEMORY_STATIC))
+		result["process_memory"]=rss()
 	return result
 
 func run() -> void:
@@ -81,6 +92,9 @@ func run() -> void:
 	print("TAMU_A2_PREBAKE_METRIC ",JSON.stringify({"cold9":cold9,"expand25":cold25,"reopen9":warm9,"reopen25":warm25}))
 	check(cold9.get("generated",-1)==9 and cold25.get("generated",-1)==16,"finite cold generation")
 	check(warm9.get("generated",-1)==0 and warm25.get("generated",-1)==0,"disk warm zero generation")
+	check(int(reopened.disk.statistics()["files"])==25 and int(reopened.disk.statistics()["bytes"])==int(cache.disk.statistics()["bytes"]),"reopen inventory exact")
+	for sample: Dictionary in [cold9,cold25,warm9,warm25]:
+		check(not sample.is_empty() and int(sample.get("process_memory",{}).get("rss_kib",-1))>0,"valid process RSS")
 	check(int(cache.disk.statistics()["files"])<=64 and int(cache.disk.statistics()["bytes"])<=64*1024*1024,"disk bounds")
 	for k: Vector2i in [Vector2i(-1,-1),Vector2i.ZERO,Vector2i(1,0)]:
 		var delta: Dictionary={S.key(Vector2i.ZERO):2}
@@ -118,5 +132,16 @@ func run() -> void:
 	var stale:=reopened.epoch()
 	reopened.advance_epoch(true)
 	check(not other.configure_cached(SEED,false,{},false,Vector2i.ZERO,reopened,stale),"epoch rejection")
+	# Fill with valid small snapshots under a second namespace; total cap must
+	# hold across versions, without touching an unrelated file.
+	var extra:=Source.DiskStore.new(dir)
+	extra.namespace="old-version-fixture"
+	var marker:=FileAccess.open(dir.path_join("do-not-delete.txt"),FileAccess.WRITE)
+	marker.store_string("unrelated")
+	marker.close()
+	var encoded:=var_to_bytes([1,2,3]).compress(FileAccess.COMPRESSION_FASTLZ)
+	for i: int in range(70): extra.write("fixture:"+str(i),encoded,var_to_bytes([1,2,3]).size(),[])
+	check(int(extra.statistics()["files"])==64 and int(extra.statistics()["bytes"])<=64*1024*1024,"cross-version budget")
+	check(FileAccess.file_exists(dir.path_join("do-not-delete.txt")),"unrelated file retained")
 	print("TAMU_A2_PREBAKE_PARITY ",JSON.stringify({"checked":checked,"failures":failures,"disk":reopened.disk.statistics()}))
 	quit(0 if failures==0 else 1)

@@ -12,7 +12,7 @@ permissions:
 jobs:
   prebake:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -38,3 +38,31 @@ jobs:
           timeout 600 godot --headless --path "$mini" -s res://voxel3d/tests/a2_prebake.gd 2>&1 | tee "$RUNNER_TEMP/a2-prebake.log"
           grep -q 'TAMU_A2_PREBAKE_PARITY' "$RUNNER_TEMP/a2-prebake.log"
           ! grep -Eq 'SCRIPT ERROR|Parse Error|A2_PREBAKE_FAIL' "$RUNNER_TEMP/a2-prebake.log"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 1392b91ae8295f17d9e11a5be738c552b9de9422
+          path: a2-pin
+          persist-credentials: false
+          sparse-checkout: |
+            voxel3d/install_voxel.sh
+            voxel3d/terrain.gd
+            voxel3d/tests/a2_terrain_sampler_parity.gd
+          sparse-checkout-cone-mode: false
+      - name: Install pinned native oracle only
+        run: |
+          set -euo pipefail
+          cd a2-pin
+          bash voxel3d/install_voxel.sh
+          mini="$RUNNER_TEMP/a2"
+          mkdir -p "$mini/addons" "$mini/.godot"
+          cp -a addons/zylann.voxel "$mini/addons/"
+          printf 'res://addons/zylann.voxel/voxel.gdextension\n' > "$mini/.godot/extension_list.cfg"
+          cp voxel3d/terrain.gd "$mini/voxel3d/"
+          cp voxel3d/tests/a2_terrain_sampler_parity.gd "$mini/voxel3d/tests/"
+      - name: Preserve all 16 million original parity checks
+        run: |
+          set -euo pipefail
+          timeout 600 godot --headless --path "$RUNNER_TEMP/a2" -s res://voxel3d/tests/a2_terrain_sampler_parity.gd 2>&1 | tee "$RUNNER_TEMP/a2-oracle.log"
+          grep -Eq '"checked":16180015([,}])' "$RUNNER_TEMP/a2-oracle.log"
+          grep -Eq '"failures":0([,}])' "$RUNNER_TEMP/a2-oracle.log"
+          ! grep -Eq 'SCRIPT ERROR|Parse Error' "$RUNNER_TEMP/a2-oracle.log"
