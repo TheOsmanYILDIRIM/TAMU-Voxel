@@ -1,5 +1,6 @@
 extends SceneTree
 const Surface=preload("res://voxel3d/tamu3d_surface_backend.gd")
+const Runtime=preload("res://voxel3d/tamu3d_runtime.gd")
 var failures:=0
 func _initialize() -> void:
 	call_deferred("run")
@@ -47,6 +48,28 @@ func run() -> void:
 	print("TAMU3D_WIDE_PROGRESS ",JSON.stringify(progress))
 	print("TAMU3D_WIDE_GAME ",JSON.stringify(runtime.call("statistics")))
 	await capture("wide-real-game")
+	# Compare exact full source and compact border preparation using real V4 world
+	# facts, including the corner required by the bilinear surface and water halos.
+	if ready:
+		var full: Dictionary={}
+		var compact: Dictionary={}
+		for key: Vector2i in [Vector2i.ZERO,Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN,Vector2i(-1,-1)]:
+			var src: RefCounted=runtime.call("_snapshot",key)
+			check(src!=null,"real halo source "+str(key))
+			if src==null: continue
+			full[key]=src
+			compact[key]=src if key==Vector2i.ZERO else Runtime.HaloBorder.new(src)
+		if full.size()==6:
+			var a:=Surface.prepare_page(full,full[Vector2i.ZERO].edits,"surface",Vector2i.ZERO,0)
+			var b:=Surface.prepare_page(compact,full[Vector2i.ZERO].edits,"surface",Vector2i.ZERO,0)
+			check(not a.is_empty() and not b.is_empty(),"full and compact halo prepare")
+			if not a.is_empty() and not b.is_empty():
+				for field: String in ["smooth","region_heights","halo","wet_levels","wet_depths","water","ids"]:
+					check(a[field]==b[field],"exact compact halo parity "+field)
+			var stats: Dictionary=runtime.call("statistics")
+			check(int(stats.halo_cache.pages)<=Runtime.HALO_LIMIT,"bounded compact halo cache")
+			check(int(stats.halo_cache.hits)>0,"actual wide game reused compact halos")
+			print("TAMU3D_HALO_PARITY ",JSON.stringify({"failures":failures,"cache":stats.halo_cache}))
 	game.queue_free()
 	await process_frame
 	await process_frame

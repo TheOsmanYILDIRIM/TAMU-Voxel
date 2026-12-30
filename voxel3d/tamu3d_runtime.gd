@@ -36,6 +36,76 @@ var metrics: Dictionary={"prepare_us":0,"publish_us":0,"stale":0,"cave_pump_peak
 var pending_surface: Dictionary={}
 # Bounded per-page timing history: no additional terrain payload retention.
 var surface_preparation_history: Array[Dictionary]=[]
+# Renderer-only immutable borders from unedited procedural halo sources.
+# Live world snapshots always override these. The authoritative A2 cache stays pinned.
+const HALO_LIMIT: int=32
+const HALO_BYTES: int=1280*11
+var halo_borders: Dictionary={}
+var halo_cache_hits: int=0
+var halo_cache_misses: int=0
+
+class HaloBorder extends RefCounted:
+	var raw:=PackedFloat32Array()
+	var base:=PackedByteArray()
+	var height:=PackedByteArray()
+	var material:=PackedByteArray()
+	var fluid:=PackedInt32Array()
+
+	func _init(src: Source) -> void:
+		raw.resize(1280)
+		base.resize(1280)
+		height.resize(1280)
+		material.resize(1280)
+		fluid.resize(1280)
+		for side: int in range(4):
+			for along: int in range(320):
+				var p:=Vector2i(-160 if side==0 else (159 if side==1 else along-160),along-160 if side<2 else (-160 if side==2 else 159))
+				var i:=side*320+along
+				var h:=src.height_at(p)
+				raw[i]=src.raw_height_m(p)
+				base[i]=src.base_height(p)
+				height[i]=h
+				material[i]=src.surface_type(p,base[i])
+				fluid[i]=src.fluid_at(p,h)
+
+	func index(p: Vector2i) -> int:
+		if p.x< -160 or p.x>159 or p.y< -160 or p.y>159: return -1
+		if p.x== -160: return p.y+160
+		if p.x==159: return 320+p.y+160
+		if p.y== -160: return 640+p.x+160
+		if p.y==159: return 960+p.x+160
+		return -1
+
+	func raw_height_m(p: Vector2i) -> float:
+		var i:=index(p)
+		assert(i>=0,"halo read must stay on exact source border")
+		return raw[i] if i>=0 else NAN
+
+	func base_height(p: Vector2i) -> int:
+		var i:=index(p)
+		assert(i>=0,"halo base must stay on border")
+		return int(base[i]) if i>=0 else 0
+
+	func height_at(p: Vector2i) -> int:
+		var i:=index(p)
+		assert(i>=0,"halo height must stay on border")
+		return int(height[i]) if i>=0 else 0
+
+	func surface_type(p: Vector2i,_h: int) -> int:
+		var i:=index(p)
+		assert(i>=0,"halo material must stay on border")
+		return int(material[i]) if i>=0 else 0
+
+	func fluid_at(p: Vector2i,h: int) -> int:
+		var i:=index(p)
+		assert(i>=0 and h==int(height[i]),"halo fluid uses original height")
+		return int(fluid[i]) if i>=0 else 0
+
+func _remember_halo(key: Vector2i,border: HaloBorder) -> void:
+	halo_borders.erase(key)
+	halo_borders[key]=border
+	while halo_borders.size()>HALO_LIMIT: halo_borders.erase(halo_borders.keys()[0])
+
 
 func _ready() -> void:
 	headless=DisplayServer.get_name()=="headless"
@@ -50,6 +120,9 @@ func configure(seed_number: int,cave_value: bool,legacy_value: bool,sector: Vect
 	visible_pages.clear()
 	pending_surface.clear()
 	surface_preparation_history.clear()
+	halo_borders.clear()
+	halo_cache_hits=0
+	halo_cache_misses=0
 	cave_signature=""
 	job_signature=""
 	_clear_cave()
@@ -147,13 +220,19 @@ func set_frame(sector: Vector2i,local_anchor: Vector3,visual_m: float,collision_
 		node.parked=not visible_pages.has(node.page)
 		node.set_view(anchor-Vector3(node.page.x*64.0,0,node.page.y*64.0),visual_radius,collision_radius)
 
-func _surface_job(facts: Dictionary,k: Vector2i,seed_number: int,is_legacy: bool,token: int,cache_token: int) -> Dictionary:
+func _surface_job(facts: Dictionary,k: Vector2i,seed_number: int,is_legacy: bool,token: int,cache_token: int,borders: Dictionary) -> Dictionary:
 	var began:=Time.get_ticks_usec()
 	var halo_samples: Array[Dictionary]=[]
+	var new_borders: Dictionary={}
+	var hits: Array[Vector2i]=[]
 	if not is_legacy:
 		var needed: Array[Vector2i]=[]
 		for d: Vector2i in [Vector2i.ZERO,Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN,Vector2i(-1,-1)]:
-			if not facts.has(k+d): needed.append(k+d)
+			if facts.has(k+d): continue
+			if d!=Vector2i.ZERO and borders.has(k+d):
+				facts[k+d]=borders[k+d]
+				hits.append(k+d)
+			else: needed.append(k+d)
 		if not needed.is_empty():
 			var coordinator:=Source.new()
 			var batch:=coordinator.prepare_batch(seed_number,needed,cache,cache_token,1)
@@ -161,11 +240,12 @@ func _surface_job(facts: Dictionary,k: Vector2i,seed_number: int,is_legacy: bool
 			for i: int in range(needed.size()):
 				var src: Source=batch[i]
 				facts[needed[i]]=src
+				new_borders[needed[i]]=HaloBorder.new(src)
 				halo_samples.append({"key":str(needed[i]),"cached":src.cache_hit,"generation_ms":src.generation_ms,"lattice_reused":src.lattice_reused})
 	var built_at:=Time.get_ticks_usec()
 	var page:=Surface.prepare_page(facts,facts[k].edits,"surface",k,token)
 	var finished:=Time.get_ticks_usec()
-	return {"page":page,"us":finished-began,"token":token,"key":k,"timing":{"key":str(k),"halo_us":built_at-began,"build_us":finished-built_at,"halo_samples":halo_samples}}
+	return {"page":page,"us":finished-began,"token":token,"key":k,"new_borders":new_borders,"halo_hits":hits,"timing":{"key":str(k),"halo_us":built_at-began,"build_us":finished-built_at,"halo_samples":halo_samples}}
 
 func _cave_job(facts: Dictionary,signature: String,token: int) -> Dictionary:
 	var began:=Time.get_ticks_usec()
@@ -208,6 +288,12 @@ func _process(_delta: float) -> void:
 			metrics.stale+=1
 		elif result.has("page") and not is_cave and visible_pages.has(result.key):
 			metrics.prepare_us=int(result.us)
+			for k: Vector2i in result.halo_hits:
+				if halo_borders.has(k): _remember_halo(k,halo_borders[k])
+				halo_cache_hits+=1
+			for k: Vector2i in result.new_borders:
+				_remember_halo(k,result.new_borders[k])
+				halo_cache_misses+=1
 			surface_preparation_history.append(result.timing)
 			if surface_preparation_history.size()>25: surface_preparation_history.pop_front()
 			var page: Dictionary=result.page
@@ -257,7 +343,7 @@ func _process(_delta: float) -> void:
 				if snapshot!=null: facts[k+d]=snapshot
 			if not facts.has(k): continue
 			worker=Thread.new()
-			if worker.start(_surface_job.bind(facts,k,seed,legacy,epoch,cache.epoch()),Thread.PRIORITY_LOW)!=OK: worker=null
+			if worker.start(_surface_job.bind(facts,k,seed,legacy,epoch,cache.epoch(),halo_borders.duplicate()),Thread.PRIORITY_LOW)!=OK: worker=null
 			break
 
 func _begin_cave(data: Array,signature: String) -> void:
@@ -392,6 +478,7 @@ func statistics() -> Dictionary:
 	result["cache"]=cache.stats()
 	result["surface_preparation_history"]=surface_preparation_history.duplicate(true)
 	result["worker_busy"]=worker!=null
+	result["halo_cache"]={"pages":halo_borders.size(),"payload_bytes":halo_borders.size()*HALO_BYTES,"hits":halo_cache_hits,"misses":halo_cache_misses}
 	result["headless"]=headless
 	return result
 
