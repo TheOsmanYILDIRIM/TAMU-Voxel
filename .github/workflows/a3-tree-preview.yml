@@ -1,0 +1,38 @@
+name: A3 isolated tree preview
+on:
+  push:
+    branches: ['experiment/tamu3d-a3-tree-preview']
+    paths: ['.github/workflows/a3-tree-preview.yml','voxel3d/tests/a3_tree_preview/**']
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install isolated review tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq blender
+          python -m pip install playwright==1.51.0
+          python -m playwright install --with-deps chromium
+          mkdir -p "$RUNNER_TEMP/a3-tree-source" "$RUNNER_TEMP/a3-tree-evidence"
+      - name: Free downloads and license provenance
+        run: |
+          set -euo pipefail
+          python voxel3d/tests/a3_tree_preview/download.py "$RUNNER_TEMP/a3-tree-source" "$RUNNER_TEMP/a3-tree-evidence" | tee "$RUNNER_TEMP/a3-tree-evidence/download.log"
+      - name: Real source model inspect and render
+        run: |
+          set -euo pipefail
+          blender -b -t 4 --python-exit-code 3 --python voxel3d/tests/a3_tree_preview/render.py -- "$RUNNER_TEMP/a3-tree-source" "$RUNNER_TEMP/a3-tree-evidence" > "$RUNNER_TEMP/a3-tree-evidence/render.log" 2>&1
+          tail -20 "$RUNNER_TEMP/a3-tree-evidence/render.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: A3-tree-preview-evidence
+          path: ${{ runner.temp }}/a3-tree-evidence/
+          if-no-files-found: error
