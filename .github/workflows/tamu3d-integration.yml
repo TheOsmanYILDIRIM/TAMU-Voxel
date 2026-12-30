@@ -12,6 +12,7 @@ jobs:
     outputs:
       diagnostic_only: ${{ steps.route.outputs.diagnostic_only }}
       prebake_only: ${{ steps.route.outputs.prebake_only }}
+      northern_only: ${{ steps.route.outputs.northern_only }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -25,11 +26,15 @@ jobs:
           set -euo pipefail
           mode=false
           prebake=false
+          northern=false
           # Runtime, assets, shaders and ordinary workflow edits always use full CI.
           # One-time bootstrap is permitted only from the exact green checkpoint.
           if [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             changed="$(git diff --name-only "$BEFORE" HEAD)"
-            if [ "$BEFORE" = 9ad2a9610614567e4ef3a4b7ee4bb5bab07d0389 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/boot_fixture.gd .github/workflows/a2-prebake.yml .github/workflows/tamu3d-integration.yml voxel3d/a2_prebake_region.gd voxel3d/a2_sector_disk_cache.gd voxel3d/a2_terrain_sampler.gd voxel3d/boot.gd voxel3d/game.gd voxel3d/tamu3d_runtime.gd voxel3d/tests/a2_prebake.gd voxel3d/tests/a2_prebake_runtime.gd)" ]; then
+            if [ "$BEFORE" = 02bbf138faef6714d413d6ab91b721024296dde5 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/northern_bake.gd .github/tamu3d-integration/northern_fixture.gd .github/workflows/tamu3d-integration.yml export_presets.cfg voxel3d/data/northern_forest/manifest.json voxel3d/data/northern_forest/northern_tree_preview.glb voxel3d/game.gd voxel3d/voxel_trees.gd voxel3d/world.gd)" ]; then
+              mode=true
+              northern=true
+            elif [ "$BEFORE" = 9ad2a9610614567e4ef3a4b7ee4bb5bab07d0389 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/boot_fixture.gd .github/workflows/a2-prebake.yml .github/workflows/tamu3d-integration.yml voxel3d/a2_prebake_region.gd voxel3d/a2_sector_disk_cache.gd voxel3d/a2_terrain_sampler.gd voxel3d/boot.gd voxel3d/game.gd voxel3d/tamu3d_runtime.gd voxel3d/tests/a2_prebake.gd voxel3d/tests/a2_prebake_runtime.gd)" ]; then
               mode=true
               prebake=true
             elif [ "$changed" = ".github/tamu3d-integration/surface_diagnostic.gd" ]; then
@@ -43,10 +48,11 @@ jobs:
           fi
           echo "diagnostic_only=$mode" >> "$GITHUB_OUTPUT"
           echo "prebake_only=$prebake" >> "$GITHUB_OUTPUT"
+          echo "northern_only=$northern" >> "$GITHUB_OUTPUT"
           echo "Diagnostic-only route: $mode"
   surface-diagnostic:
     needs: scope
-    if: needs.scope.outputs.diagnostic_only == 'true' && needs.scope.outputs.prebake_only != 'true'
+    if: needs.scope.outputs.diagnostic_only == 'true' && needs.scope.outputs.prebake_only != 'true' && needs.scope.outputs.northern_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -126,6 +132,121 @@ jobs:
           name: TAMU3D-surface-diagnostic
           path: ${{ runner.temp }}/surface-evidence/
           if-no-files-found: error
+  northern-pilot:
+    needs: scope
+    if: needs.scope.outputs.northern_only == 'true' || needs.scope.outputs.diagnostic_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install verified Godot and Terrain3D, no Voxel Tools
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/integration"
+          archive=Godot_v4.7.2-stable_linux.x86_64.zip
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          echo "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  $RUNNER_TEMP/$archive" | sha512sum -c
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot-bin"
+          mv "$RUNNER_TEMP/godot-bin/Godot_v4.7.2-stable_linux.x86_64" "$RUNNER_TEMP/godot-bin/godot"
+          chmod +x "$RUNNER_TEMP/godot-bin/godot"
+          echo "$RUNNER_TEMP/godot-bin" >> "$GITHUB_PATH"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/terrain.zip" https://github.com/TokisanGames/Terrain3D/releases/download/v1.1.0-stable/Terrain3D_v1.1.0-stable.zip
+          echo "51b78bc758f5759cbc8eaaab14e5cf4e8661717e265fdd760f5abf945f15b243  $RUNNER_TEMP/terrain.zip" | sha256sum -c
+          unzip -q "$RUNNER_TEMP/terrain.zip" -d "$RUNNER_TEMP/terrain-release"
+          mkdir -p addons
+          test ! -d addons/zylann.voxel
+          extension=$(find "$RUNNER_TEMP/terrain-release" -name terrain.gdextension -print -quit)
+          test -n "$extension"
+          cp -a "$(dirname "$extension")" addons/terrain_3d
+          git rev-parse HEAD > "$RUNNER_TEMP/integration/commit.txt"
+          python .github/tamu3d-integration/prepare.py "$RUNNER_TEMP/integration/oracle-only"
+          cp .github/tamu3d-integration/probe.gd voxel3d/tests/tamu3d_integration_probe.gd
+      - name: First runtime import (before expensive asset bakes)
+        run: |
+          set -euo pipefail
+          timeout 300 godot --headless --editor --path . --import 2>&1 | tee "$RUNNER_TEMP/integration/import.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed loading resource|Failed to load GDExtension' "$RUNNER_TEMP/integration/import.log"; then exit 1; fi
+      - name: Check runtime dependency graph with project autoloads
+        run: |
+          set -euo pipefail
+          cp .github/tamu3d-integration/check_runtime.gd voxel3d/tests/tamu3d_check_runtime.gd
+          timeout 90 godot --headless --path . -s res://voxel3d/tests/tamu3d_check_runtime.gd 2>&1 | tee "$RUNNER_TEMP/integration/check-runtime.log"
+          grep -Fx 'TAMU3D_RUNTIME_GRAPH_OK' "$RUNNER_TEMP/integration/check-runtime.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|Compile Error|Failed loading resource|Failed to load script' "$RUNNER_TEMP/integration/check-runtime.log"; then exit 1; fi
+      - name: Assemble approved C03 offline mesh
+        run: python tools/assemble_taskabuk_mesh.py
+      - name: Bake native O01 source animations
+        run: |
+          set -euo pipefail
+          python -m pip install numpy scipy numba Pillow opencv-python-headless
+          python tools/bake_terrain_noise.py
+          python tools/bake_o01.py
+          test -s voxel3d/data/o01_actions.zip
+          python tools/bake_defense.py --check
+          python tools/bake_ambient.py
+          python tools/bake_kabuk_sirti.py
+          OPENBLAS_NUM_THREADS=1 python tools/kabuk_sirti/bake_hy3d.py tools/kabuk_sirti/approved_hy3d_800.glb voxel3d/data/kabuk_sirti_animation.zip tools/kabuk_sirti/approved_hy3d_800_etc2.ktx "$RUNNER_TEMP/kabuk-hy3d"
+          cp "$RUNNER_TEMP/kabuk-hy3d/kabuk_sirti_hy3d.zip" voxel3d/data/kabuk_sirti_hy3d.zip
+          test -s voxel3d/data/kabuk_sirti_hy3d.zip
+          test -s voxel3d/data/kabuk_sirti_animation.zip
+          python tools/bake_iz_avcisi.py
+          test -s voxel3d/data/iz_avcisi_animation.zip
+          node tools/kirikdis/bake_v6.js tools/kirikdis/approved_v6_512.glb "$RUNNER_TEMP/kirikdis-v6-check.zip"
+          cmp "$RUNNER_TEMP/kirikdis-v6-check.zip" voxel3d/data/kirikdis_v6.zip
+          python tools/kirikdis/validate_v7.py
+          python tools/bake_fisilti_tavsani.py
+          test -s voxel3d/data/fisilti_tavsani_animation.zip
+      - name: Reimport approved asset banks
+        run: |
+          set -euo pipefail
+          timeout 240 godot --headless --editor --path . --import 2>&1 | tee "$RUNNER_TEMP/integration/asset-import.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed loading resource' "$RUNNER_TEMP/integration/asset-import.log"; then exit 1; fi
+      - name: Reuse exact prior approved old tree and C03 resources
+        uses: actions/download-artifact@v4
+        with:
+          name: TAMU-Voxel-3D-visual
+          run-id: 52796615723
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/northern-old
+      - uses: actions/download-artifact@v4
+        with:
+          name: TAMU-C03-impostor-atlases
+          run-id: 52796615723
+          github-token: ${{ github.token }}
+          path: voxel3d/baked
+      - name: Verify pinned GLB and normalize offline
+        run: |
+          set -euo pipefail
+          echo "23f8a06bf2798a230a1f6c67b793ff19ef98d33d0376ac90e6d2bd76999e1b8e  voxel3d/data/northern_forest/northern_tree_preview.glb" | sha256sum -c
+          mkdir -p voxel3d/baked
+          cp "$RUNNER_TEMP/northern-old/baked/"*.res voxel3d/baked/
+          cp -a "$RUNNER_TEMP/northern-old/baked/tree-source" voxel3d/baked/
+          cp .github/tamu3d-integration/northern_bake.gd voxel3d/tests/tamu3d_northern_bake.gd
+          cp .github/tamu3d-integration/northern_fixture.gd voxel3d/tests/tamu3d_northern_fixture.gd
+          timeout 120 godot --headless --path . -s res://voxel3d/tests/tamu3d_northern_bake.gd 2>&1 | tee "$RUNNER_TEMP/integration/northern-bake.log"
+          grep -Fx 'NORTHERN_BAKE_FAILURES=0' "$RUNNER_TEMP/integration/northern-bake.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|INTEGRATION_FAIL' "$RUNNER_TEMP/integration/northern-bake.log"; then exit 1; fi
+          test -s voxel3d/baked/northern-pilot.res
+          cp voxel3d/baked/northern-pilot.res "$RUNNER_TEMP/integration/"
+      - name: Actual game Northern Forest toggle, batches and harvest
+        run: |
+          set -euo pipefail
+          export NORTHERN_OUT="$RUNNER_TEMP/integration/northern"
+          mkdir -p "$NORTHERN_OUT"
+          timeout 420 python -u .github/tamu3d-integration/fail_fast.py xvfb-run -a -s "-screen 0 540x960x24" godot --path . --resolution 540x960 --windowed --audio-driver Dummy --disable-vsync -s res://voxel3d/tests/tamu3d_northern_fixture.gd 2>&1 | tee "$NORTHERN_OUT/run.log"
+          grep -Fx 'NORTHERN_GAME_FAILURES=0' "$NORTHERN_OUT/run.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TAMU3D-Northern-pilot
+          path: ${{ runner.temp }}/integration/
+          if-no-files-found: error
+
   candidate:
     needs: scope
     if: needs.scope.outputs.diagnostic_only != 'true' || needs.scope.outputs.prebake_only == 'true'
@@ -464,7 +585,7 @@ jobs:
           if-no-files-found: error
 
   android-package:
-    needs: [candidate, baseline, c03-impostor, a2-parity, a3-parity, prebake-runtime]
+    needs: [candidate, baseline, c03-impostor, a2-parity, a3-parity, prebake-runtime, northern-pilot]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -575,6 +696,16 @@ jobs:
           set -euo pipefail
           cp -a "$RUNNER_TEMP/tamu-visual/baked/tree-source" voxel3d/baked/
           test "$(find voxel3d/baked/tree-source -name '*.res' -type f | wc -l)" = 80
+      - name: Install exact tested Northern Forest pilot mesh library
+        uses: actions/download-artifact@v4
+        with:
+          name: TAMU3D-Northern-pilot
+          path: ${{ runner.temp }}/northern-tested
+      - name: Stage tested offline pilot resource
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/northern-tested/northern-pilot.res"
+          cp "$RUNNER_TEMP/northern-tested/northern-pilot.res" voxel3d/baked/
       - name: Export and verify Android debug APK
         run: |
           set -euo pipefail
@@ -586,6 +717,8 @@ jobs:
           fi
           test -s "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk"
           unzip -Z1 "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" > "$RUNNER_TEMP/tamu-apk-files.txt"
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/baked/northern-pilot.res | cmp - voxel3d/baked/northern-pilot.res
+          unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/northern_forest/manifest.json | cmp - voxel3d/data/northern_forest/manifest.json
           grep -F "assets/voxel3d/vegetation_atlas.png.import" "$RUNNER_TEMP/tamu-apk-files.txt"
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/taskabuk_v6_animation.zip | cmp - voxel3d/data/taskabuk_v6_animation.zip
           unzip -p "$RUNNER_TEMP/tamu-apk/TAMU-Voxel-debug.apk" assets/voxel3d/data/taskabuk_v6.zip | cmp - voxel3d/data/taskabuk_v6.zip

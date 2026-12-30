@@ -952,7 +952,7 @@ func remove_object(id: String) -> void:
 	objects.erase(id)
 	object_revision+=1
 	tree_canopies.erase(id)
-	if body.has_meta("voxel_batched"):
+	if body.has_meta("voxel_batched") or body.has_node("NorthernPilot"):
 		rebuild_tree_batches()
 	var blocks_navigation := not body.has_meta("branch_source")
 	body.queue_free()
@@ -1110,6 +1110,7 @@ func update_roofs(p: Vector2i) -> void:
 ## The trunk, interaction collision and world state stay intact.
 func update_tree_visibility(camera_pos: Vector3, actor_pos: Vector3) -> void:
 	var dirty: Dictionary = {}
+	var northern_dirty:=false
 	var focus := actor_pos+Vector3(0,0.8,0)
 	for value: Variant in tree_canopies.values():
 		var canopy := value as MeshInstance3D
@@ -1122,6 +1123,7 @@ func update_tree_visibility(camera_pos: Vector3, actor_pos: Vector3) -> void:
 				hidden = canopy.get_aabb().grow(0.25).intersects_segment(canopy.to_local(focus),canopy.to_local(camera_pos)) != null
 			if bool(body.get_meta("voxel_canopy_hidden",false)) != hidden:
 				VoxelTrees.set_occluded(body,hidden)
+				if body.has_node("NorthernPilot"): northern_dirty=true
 				var key: String=tree_batch_membership.get(body.get_instance_id(),"")
 				if not key.is_empty(): dirty[key]=true
 			continue
@@ -1137,6 +1139,7 @@ func update_tree_visibility(camera_pos: Vector3, actor_pos: Vector3) -> void:
 		canopy.visible = bounds.intersects_segment(canopy.to_local(focus),canopy.to_local(camera_pos)) == null
 	if not dirty.is_empty():
 		sync_tree_batches(false,dirty)
+	if northern_dirty: rebuild_northern_batches()
 
 func refresh_tree_impostors() -> void:
 	for value: Variant in objects.values():
@@ -1159,7 +1162,7 @@ func rebuild_tree_batches() -> void:
 	tree_impostor_total = 0
 	for value: Variant in objects.values():
 		var body := value as Node3D
-		if not is_instance_valid(body) or not body.has_node("VoxelImpostor"):
+		if not is_instance_valid(body) or not body.has_node("VoxelImpostor") or body.has_node("NorthernPilot"):
 			continue
 		var sector := Vector2i(floori(body.position.x/TREE_BATCH_METRES),floori(body.position.z/TREE_BATCH_METRES))
 		var family:=str(body.get_meta("voxel_tree_v2"))
@@ -1205,6 +1208,50 @@ func rebuild_tree_batches() -> void:
 			if is_instance_valid(node): node.free()
 	if not dirty.is_empty(): sync_tree_batches(false,dirty)
 	else: refresh_tree_batch_count()
+	rebuild_northern_batches()
+
+# Separate native-geometry batches. No billboard/LOD substitution: identical
+# source triangles and native shadow casting at both 14m and 24m.
+var northern_batches: Dictionary={}
+func rebuild_northern_batches() -> void:
+	var old:=northern_batches
+	northern_batches={}
+	var groups: Dictionary={}
+	for body: Node3D in objects.values():
+		if not is_instance_valid(body): continue
+		var pilot:=body.get_node_or_null("NorthernPilot") as MeshInstance3D
+		if pilot==null: continue
+		var hidden:=bool(body.get_meta("voxel_canopy_hidden",false))
+		var batched:=VoxelTrees.northern_batch_enabled and not hidden
+		body.set_meta("northern_batched",batched)
+		pilot.visible=not hidden and not batched
+		if not batched: continue
+		var sector_key:=Vector2i(floori(body.position.x/TREE_BATCH_METRES),floori(body.position.z/TREE_BATCH_METRES))
+		var key:=str(body.get_meta("voxel_tree_v2"))+":"+str(sector_key)
+		if not groups.has(key): groups[key]=[]
+		groups[key].append(body)
+	for key: String in groups:
+		var members: Array=groups[key]
+		var previous: Dictionary=old.get(key,{})
+		if not previous.is_empty() and previous.members==members:
+			northern_batches[key]=previous
+			old.erase(key)
+			continue
+		var first: MeshInstance3D=members[0].get_node("NorthernPilot")
+		var mm:=MultiMesh.new()
+		mm.transform_format=MultiMesh.TRANSFORM_3D
+		mm.mesh=first.mesh
+		mm.instance_count=members.size()
+		var node:=MultiMeshInstance3D.new()
+		node.name="NorthernNativeBatch"
+		node.multimesh=mm
+		add_child(node)
+		for i: int in range(members.size()):
+			var pilot: MeshInstance3D=members[i].get_node("NorthernPilot")
+			mm.set_instance_transform(i,node.global_transform.affine_inverse()*pilot.global_transform)
+		northern_batches[key]={"members":members,"node":node}
+	for group: Dictionary in old.values():
+		if is_instance_valid(group.node): group.node.free()
 
 func refresh_tree_batch_count() -> void:
 	var total:=0

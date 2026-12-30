@@ -1325,6 +1325,21 @@ func toggle_live_performance_probe(experiment: String="shadow") -> void:
 	elif experiment=="wood": detail="Orta aşama gövde impostoru. Ağaçların altından geç."
 	message("3 × 65 sn: aynı rotada yürü ve savaş. "+detail)
 
+func set_northern_trial(enabled: bool) -> bool:
+	if enabled and not VoxelTrees.prepare_northern(): return false
+	VoxelTrees.northern_enabled=enabled
+	var pages: Array=[world]
+	for target: World in stream_pages.values():
+		if is_instance_valid(target) and not pages.has(target): pages.append(target)
+	for target: World in stream_warm_pages.values():
+		if is_instance_valid(target) and not pages.has(target): pages.append(target)
+	for target: World in pages:
+		if not is_instance_valid(target): continue
+		for body: Node3D in target.objects.values():
+			if is_instance_valid(body) and body.has_meta("voxel_tree_v2"): VoxelTrees.apply_northern(body)
+		target.rebuild_tree_batches()
+	return true
+
 func set_tree_wood_trial(enabled: bool) -> bool:
 	if enabled and not VoxelTrees.wood_lazy and VoxelTrees.wood_baked.is_empty(): return false
 	if VoxelTrees.wood_impostor_enabled==enabled: return true
@@ -1680,6 +1695,11 @@ func show_settings() -> void:
 	button(box,"Kaydet",func(): message("Kayıt: " + error_string(save_game())))
 	button(box,"Yükle",func(): message("Yükleme: " + error_string(load_game())))
 	button(box,"Duraklat / Sürdür",func(): paused_game = not paused_game; message("Duraklatıldı" if paused_game else "Sürüyor"))
+	button(box,"Northern Forest yetişkin pilotu: "+("açık" if VoxelTrees.northern_enabled else "kapalı"),func():
+		if set_northern_trial(not VoxelTrees.northern_enabled):
+			clear_panel()
+			message("Northern Forest pilotu "+("açık" if VoxelTrees.northern_enabled else "kapalı"))
+		else: message("Pilot model paketi bulunamadı."))
 	button(box,"FPS / performans aç-kapat",toggle_performance)
 	button(box,"Performans tanısı: başlat / durdur",toggle_performance_probe)
 	button(box,"65 sn canlı oyun testi: başlat / durdur",toggle_live_performance_probe)
@@ -2785,6 +2805,8 @@ func _exit_tree() -> void:
 		startup_worker=null
 	World.terrain_noise_trial=false
 	VoxelTrees.wood_impostor_enabled=VoxelTrees.WOOD_TRIAL_DEFAULT
+	VoxelTrees.northern_enabled=false
+	VoxelTrees.northern_batch_enabled=true
 	if is_instance_valid(stream_ecology_target): cancel_stream_ecology()
 	if stream_worker!=null:
 		stream_worker.wait_to_finish()

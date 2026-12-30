@@ -38,6 +38,39 @@ static var active_wood_shadows: Dictionary={}
 static var wood_light_basis := Basis.IDENTITY
 static var wood_light_ready := false
 
+# Session-only pilot; stable family IDs and original source/bakes stay intact.
+const NORTHERN_PATH := "res://voxel3d/baked/northern-pilot.res"
+static var northern_enabled := false
+static var northern_batch_enabled := true
+static var northern_library: MeshLibrary
+
+static func northern_family(family: String) -> bool:
+	return family in Hybrid.OAK_VARIANTS or family in Hybrid.PINE_VARIANTS or (family.begins_with("birch_") and family.ends_with("_age2"))
+
+static func prepare_northern() -> bool:
+	if northern_library!=null: return true
+	if not ResourceLoader.exists(NORTHERN_PATH): return false
+	var library:=load(NORTHERN_PATH) as MeshLibrary
+	if library==null or library.get_item_list().size()!=15: return false
+	for family: String in BAKE_FAMILIES:
+		if northern_family(family) and library.find_item_by_name(family)<0: return false
+	northern_library=library
+	return true
+
+static func apply_northern(root: Node3D) -> void:
+	var family:=str(root.get_meta("voxel_tree_v2",""))
+	var node:=root.get_node_or_null("NorthernPilot") as MeshInstance3D
+	var enabled:=northern_enabled and northern_family(family) and prepare_northern()
+	if enabled and node==null:
+		node=MeshInstance3D.new()
+		node.name="NorthernPilot"
+		node.mesh=northern_library.get_item_mesh(northern_library.find_item_by_name(family))
+		root.add_child(node)
+	elif not enabled and node!=null:
+		node.free()
+		root.set_meta("northern_batched",false)
+	set_occluded(root,bool(root.get_meta("voxel_canopy_hidden",false)))
+
 static func source(family: String) -> Dictionary:
 	assert(family in BAKE_FAMILIES)
 	if not sources.has(family):
@@ -55,6 +88,7 @@ static func spawn(root: Node3D, family: String) -> MeshInstance3D:
 	crown.name = "VoxelFoliage"
 	crown.mesh = data["foliage"]
 	root.add_child(crown)
+	if northern_enabled: apply_northern(root)
 	install(root)
 	return crown
 
@@ -553,6 +587,20 @@ static func set_occluded(root: Node3D, hidden: bool) -> void:
 	var shadow := root.get_node_or_null("VoxelShadow") as MeshInstance3D
 	var wood := root.get_node("VoxelWood") as MeshInstance3D
 	var crown := root.get_node("VoxelFoliage") as MeshInstance3D
+	var pilot:=root.get_node_or_null("NorthernPilot") as MeshInstance3D
+	if pilot!=null:
+		# Native opaque canopy has no separate source trunk mesh. Preserve
+		# the approved trunk-only occlusion fallback rather than hiding a tree.
+		if card!=null: card.hide()
+		if shadow!=null: shadow.hide()
+		for name: String in ["VoxelWoodImpostor","VoxelWoodShadow"]:
+			var old:=root.get_node_or_null(name) as Node3D
+			if old!=null: old.hide()
+		active_wood_shadows.erase(root.get_instance_id())
+		wood.visible=hidden
+		crown.hide()
+		pilot.visible=not hidden and not bool(root.get_meta("northern_batched",false))
+		return
 	if card == null:
 		wood.visible = true
 		crown.visible = not hidden
