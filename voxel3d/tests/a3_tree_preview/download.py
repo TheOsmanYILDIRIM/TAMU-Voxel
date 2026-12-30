@@ -6,7 +6,7 @@ OUT=pathlib.Path(sys.argv[2]); OUT.mkdir(parents=True,exist_ok=True)
 PACKS=[
 ("northern","https://hendrik-creates.itch.io/northern-forest-low-poly-nature-pack","northern-forest-low-poly-nature-pack-v1.zip","Custom commercial; modifications and packaged games allowed; standalone redistribution prohibited."),
 ("donut","https://donut2d3d.itch.io/low-poly-trees-pack","LowPolyTreesPack.zip","CC0 1.0"),
-("riclmbr","https://riclmbr.itch.io/low-poly-trees-pack","zip","CC0 1.0"),
+("riclmbr","https://riclmbr.itch.io/low-poly-trees-pack","LowPolyTreesPack.zip","CC0 1.0"),
 ("quaternius","https://quaternius.itch.io/textured-lowpoly-trees","Textured Stylized Trees - May 2020.zip","CC0 1.0"),
 ("kaykit","https://kaylousberg.itch.io/kaykit-forest","free","CC0 1.0, free standard only"),
 ]

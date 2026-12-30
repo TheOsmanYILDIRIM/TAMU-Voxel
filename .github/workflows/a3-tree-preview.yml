@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   review:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -16,6 +16,7 @@ jobs:
       - name: Install isolated review tools
         run: |
           set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/a3-tree-source" "$RUNNER_TEMP/a3-tree-evidence"
           sudo apt-get update -qq
           sudo apt-get install -y -qq blender
           python -m pip install playwright==1.51.0

@@ -6,7 +6,7 @@ OUT.mkdir(exist_ok=True,parents=True)
 manifest=json.loads((OUT/"license_manifest.json").read_text())
 def classify(s):
     s=s.lower()
-    for family,pat in [("willow","willow"),("birch","birch"),("oak","oak"),("pine","pine|spruce|fir|conifer"),("poplar","poplar"),("generic","tree")]:
+    for family,pat in [("willow","willow"),("birch","birch"),("oak","oak"),("pine","pine|spruce|fir|conifer"),("poplar","poplar"),("generic","tree|sapling|conifer")]:
         if re.search(pat,s): return family
     return ""
 def age(s):
@@ -61,7 +61,8 @@ def record(objects,pack,source,name):
 def candidates(folder):
     files=[f for f in folder.rglob("*") if f.is_file() and f.suffix.lower() in (".glb",".gltf",".fbx",".obj") and "__MACOSX" not in str(f)]
     # Prefer GLB, then glTF, FBX and OBJ; deduplicate exact stems within a format.
-    for ext in [".glb",".gltf",".fbx",".obj"]:
+    formats=[".fbx",".obj",".glb",".gltf"] if folder.name=="riclmbr" else [".glb",".gltf",".fbx",".obj"]
+    for ext in formats:
         subset=[f for f in files if f.suffix.lower()==ext]
         if not subset: continue
         tree=[f for f in subset if classify(f.stem) and not re.search(r"stump|fallen|log|root|christmas|palm|banana|topiary",f.stem,re.I)]
@@ -203,7 +204,7 @@ for pack,choice in selected.items():
     parts=[]; rng=random.Random(90210)
     for z in [-5.5,-1.8,2.0,5.6]:
         for x in [-4.8,0,4.8]:
-            s=adult[len(parts)%len(adult)] if False else adult[(int((z+6)*10)+int(x+5))%len(adult)]
+            s=adult[(int((z+6)*10)+int(x+5))%len(adult)]
             parts.extend(instance(s,(x+rng.uniform(-.35,.35),z+rng.uniform(-.35,.35),0),5.0))
     for span in [14,24]:
         render(scene,cam,directory/f"forest_{span}.png",(0,0,.5),(17,-17,16.9),float(span),(540,960))
