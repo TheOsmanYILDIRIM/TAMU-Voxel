@@ -33,8 +33,12 @@ var patches := FastNoiseLite.new()
 var palettes := FastNoiseLite.new()
 var world_ref: Variant
 var build_cursor := 100
+static var bulk_default:=false
+var bulk_upload:=false
+var publish_usec:=0
+var publish_peak_usec:=0
 
-static func card_mesh(segments: int) -> ArrayMesh:
+static func card_mesh(segments: int, indexed: bool=false) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for plane: int in range(2):
@@ -47,16 +51,26 @@ static func card_mesh(segments: int) -> ArrayMesh:
 				st.set_uv(uv)
 				st.set_normal(normal)
 				st.add_vertex(across*(uv.x-0.5)+Vector3.UP*(1.0-uv.y))
+	if indexed: st.index()
 	return st.commit()
+
+# Row-major 3x4 transform, then RGBA custom data (Godot MultiMesh buffer).
+static func write_transform(buffer: PackedFloat32Array, offset: int, tr: Transform3D) -> void:
+	buffer[offset]=tr.basis.x.x; buffer[offset+1]=tr.basis.y.x; buffer[offset+2]=tr.basis.z.x; buffer[offset+3]=tr.origin.x
+	buffer[offset+4]=tr.basis.x.y; buffer[offset+5]=tr.basis.y.y; buffer[offset+6]=tr.basis.z.y; buffer[offset+7]=tr.origin.y
+	buffer[offset+8]=tr.basis.x.z; buffer[offset+9]=tr.basis.y.z; buffer[offset+10]=tr.basis.z.z; buffer[offset+11]=tr.origin.z
 
 func build(world: Variant,incremental: bool=false) -> void:
 	world_ref = world
+	bulk_upload=bulk_default
+	publish_usec=0
+	publish_peak_usec=0
 	var material := ShaderMaterial.new()
 	material.shader = preload("res://voxel3d/vegetation.gdshader")
 	material.set_shader_parameter("atlas", ATLAS)
-	static_mesh = card_mesh(1)
+	static_mesh = card_mesh(1,true)
 	static_mesh.surface_set_material(0,material)
-	curved_mesh = card_mesh(4)
+	curved_mesh = card_mesh(4,true)
 	curved_mesh.surface_set_material(0,material)
 	shadow_mesh = PlaneMesh.new()
 	shadow_mesh.size=Vector2.ONE
@@ -67,6 +81,7 @@ func build(world: Variant,incremental: bool=false) -> void:
 	pool_node.name="TemporaryBentPlants"
 	pool=pool_node.multimesh
 	pool.visible_instance_count=0
+	pool_node.hide()
 	# Pool is visible only when it contains visible contacts. Conservative bounds.
 	pool.custom_aabb=AABB(Vector3(-33,-1,-33),Vector3(66,60,66))
 	patches.seed=world.seed_value+271
@@ -146,24 +161,57 @@ func build_region(region: Vector2i) -> void:
 			data.append({"transform":tr,"id":id,"family":family,"palette":palette,"yaw":yaw,"width":width,"height":height,"region":region,"slot":keys.size()-1})
 			family_counts[family]+=1
 	if keys.is_empty(): return
+	var publish_start:=Time.get_ticks_usec()
 	var cards := make_batch(static_mesh,keys.size(),true)
 	var shadows := make_batch(shadow_mesh,keys.size(),false)
 	cards.name="Plants_%d_%d" % [region.x,region.y]
 	shadows.name="PlantShadows_%d_%d" % [region.x,region.y]
 	batches[region]={"cards":cards,"shadows":shadows,"keys":keys}
+	# Upload each immutable region once per MultiMesh, not three server calls
+	# per plant. Keep a CPU copy of the shadow transform for forage restoration.
+	var card_buffer := PackedFloat32Array()
+	var shadow_buffer := PackedFloat32Array()
+	if bulk_upload:
+		card_buffer.resize(keys.size()*16)
+		shadow_buffer.resize(keys.size()*12)
+	var card_box := AABB()
+	var shadow_box := AABB()
 	for i: int in range(keys.size()):
 		var item: Dictionary=data[i]
 		var tr: Transform3D=item.transform
 		records[keys[i]]=item
-		cards.multimesh.set_instance_transform(i,tr)
-		cards.multimesh.set_instance_custom_data(i,custom_data(item.id,item.palette))
+		var custom := custom_data(item.id,item.palette)
+		if bulk_upload:
+			write_transform(card_buffer,i*16,tr)
+			card_buffer[i*16+12]=custom.r; card_buffer[i*16+13]=custom.g
+			card_buffer[i*16+14]=custom.b; card_buffer[i*16+15]=custom.a
+		else:
+			cards.multimesh.set_instance_transform(i,tr)
+			cards.multimesh.set_instance_custom_data(i,custom)
+		var bounds: AABB=tr*static_mesh.get_aabb()
+		card_box=bounds if i==0 else card_box.merge(bounds)
 		var diameter: float=clampf(float(item.width)*0.76,0.08,0.34)
 		# Keep the baked contact spot within its own 20cm terrain column.
 		var vx := S.voxel_at(tr.origin)
 		var vcenter := (Vector2(vx)+Vector2(0.5,0.5))*S.VOXEL_M
 		var shadow_pos := Vector3(vcenter.x,tr.origin.y+0.003,vcenter.y)
-		shadows.multimesh.set_instance_transform(i,Transform3D(Basis.from_scale(Vector3(minf(diameter,0.18),1,minf(diameter,0.18))),shadow_pos))
+		var shadow_tr:=Transform3D(Basis.from_scale(Vector3(minf(diameter,0.18),1,minf(diameter,0.18))),shadow_pos)
+		item["shadow_transform"]=shadow_tr
+		if bulk_upload: write_transform(shadow_buffer,i*12,shadow_tr)
+		else: shadows.multimesh.set_instance_transform(i,shadow_tr)
+		var sb: AABB=shadow_tr*shadow_mesh.get_aabb()
+		shadow_box=sb if i==0 else shadow_box.merge(sb)
+	# Hiding/restoring contacts never moves an instance beyond the original
+	# region bounds. Fixed conservative AABBs avoid invalidation/recalculation.
+	cards.multimesh.custom_aabb=card_box.grow(0.001)
+	shadows.multimesh.custom_aabb=shadow_box.grow(0.001)
+	if bulk_upload:
+		cards.multimesh.buffer=card_buffer
+		shadows.multimesh.buffer=shadow_buffer
 	plant_count+=keys.size()
+	var cost:=Time.get_ticks_usec()-publish_start
+	publish_usec+=cost
+	publish_peak_usec=maxi(publish_peak_usec,cost)
 
 func rebuild_near(nav: Vector2i, extent: int) -> void:
 	var first := Vector2(nav-Vector2i.ONE*extent)*S.NAV_M
@@ -198,12 +246,13 @@ func activate(key: Vector2i, direction: Vector2, strength: float) -> void:
 		if active_keys.size()>=POOL_LIMIT: return
 		var index := active_keys.size()
 		active_keys.append(key)
-		active[key]={"slot":index,"until":elapsed+RECOVERY,"strength":strength,"angle":0.0}
+		active[key]={"slot":index,"until":elapsed+RECOVERY,"strength":strength,"angle":0.0,"last_custom":null}
 		var cards: MultiMesh=batches[item.region].cards.multimesh
 		var tr: Transform3D=item.transform
 		cards.set_instance_transform(item.slot,Transform3D(Basis.from_scale(Vector3.ONE*0.00001),tr.origin))
 		pool.set_instance_transform(index,tr)
 		pool.visible_instance_count=active_keys.size()
+		if index==0: pool_node.show()
 	var entry: Dictionary=active[key]
 	entry.until=elapsed+RECOVERY
 	entry.strength=maxf(float(entry.strength),strength)
@@ -225,16 +274,20 @@ func release(key: Vector2i) -> void:
 		pool.set_instance_transform(index,other.transform)
 		var other_entry: Dictionary=active[last]
 		var amount := float(other_entry.strength)*smoothstep(0.0,RECOVERY,float(other_entry.until)-elapsed)
-		pool.set_instance_custom_data(index,custom_data(other.id,other.palette,other_entry.angle,amount))
+		var custom:=custom_data(other.id,other.palette,other_entry.angle,amount)
+		pool.set_instance_custom_data(index,custom)
+		other_entry["last_custom"]=custom
 	pool.visible_instance_count=active_keys.size()
+	if active_keys.is_empty(): pool_node.hide()
 
 func contact_segment(from: Vector3, to: Vector3, camera: Camera3D) -> void:
 	var a := Vector2(from.x,from.z)
 	var b := Vector2(to.x,to.z)
 	var motion := b-a
-	if motion.length_squared()<0.000225: return
+	var motion_sq:=motion.length_squared()
+	if motion_sq<0.000225: return
 	# Teleports/region switches are not swept across the world.
-	if motion.length_squared()>4.0: return
+	if motion_sq>4.0: return
 	var lo := a.min(b)-Vector2.ONE*0.95
 	var hi := a.max(b)+Vector2.ONE*0.95
 	for z: int in range(floori(lo.y/STEP),floori(hi.y/STEP)+1):
@@ -245,7 +298,7 @@ func contact_segment(from: Vector3, to: Vector3, camera: Camera3D) -> void:
 			if not visible_plant(item,camera): continue
 			checked_last+=1
 			var tr: Transform3D=item.transform
-			var t := clampf((Vector2(tr.origin.x,tr.origin.z)-a).dot(motion)/motion.length_squared(),0,1)
+			var t := clampf((Vector2(tr.origin.x,tr.origin.z)-a).dot(motion)/motion_sq,0,1)
 			if absf(tr.origin.y-lerpf(from.y,to.y,t))>0.45: continue
 			var outward := Vector2(tr.origin.x,tr.origin.z)-(a+motion*t)
 			var distance := outward.length()
@@ -284,7 +337,7 @@ func pluck_grass(key: Vector2i,at: Vector3) -> bool:
 	var cards: MultiMesh=batches[item["region"]]["cards"].multimesh
 	var shadows: MultiMesh=batches[item["region"]]["shadows"].multimesh
 	var slot := int(item["slot"])
-	grazed[key]={"until":elapsed+REGROW_SECONDS,"shadow":shadows.get_instance_transform(slot)}
+	grazed[key]={"until":elapsed+REGROW_SECONDS,"shadow":item["shadow_transform"]}
 	var hidden := Transform3D(Basis.from_scale(Vector3.ONE*0.00001),tr.origin)
 	cards.set_instance_transform(slot,hidden)
 	shadows.set_instance_transform(slot,hidden)
@@ -327,4 +380,7 @@ func tick(delta: float, actors: Dictionary, camera: Camera3D) -> void:
 			release(key)
 			continue
 		var amount := float(entry.strength)*smoothstep(0.0,RECOVERY,time_left)
-		pool.set_instance_custom_data(entry.slot,custom_data(item.id,item.palette,entry.angle,amount))
+		var custom:=custom_data(item.id,item.palette,entry.angle,amount)
+		if entry["last_custom"]!=custom:
+			pool.set_instance_custom_data(entry.slot,custom)
+			entry["last_custom"]=custom

@@ -13,6 +13,9 @@ var material: ShaderMaterial
 var clip := "idle"
 var elapsed := 0.0
 var blend_time := 1.0
+var published_current:=Vector3.INF
+var published_previous:=Vector3.INF
+var published_transition: float=NAN
 var previous := Vector3.ZERO
 var current := Vector3.ZERO
 var broken_mask := 0
@@ -102,9 +105,15 @@ static func sample(name: String,t: float) -> Vector3:
 
 func publish() -> void:
 	if material==null: return
-	material.set_shader_parameter("frames",Vector2(current.x,current.y)); material.set_shader_parameter("frame_mix",current.z)
-	material.set_shader_parameter("previous_frames",Vector2(previous.x,previous.y)); material.set_shader_parameter("previous_mix",previous.z)
-	material.set_shader_parameter("transition",smoothstep(0.0,1.0,blend_time))
+	if current.x!=published_current.x or current.y!=published_current.y:
+		material.set_shader_parameter("frames",Vector2(current.x,current.y))
+	if current.z!=published_current.z: material.set_shader_parameter("frame_mix",current.z)
+	if previous.x!=published_previous.x or previous.y!=published_previous.y:
+		material.set_shader_parameter("previous_frames",Vector2(previous.x,previous.y))
+	if previous.z!=published_previous.z: material.set_shader_parameter("previous_mix",previous.z)
+	var w:=smoothstep(0.0,1.0,blend_time)
+	if w!=published_transition: material.set_shader_parameter("transition",w)
+	published_current=current; published_previous=previous; published_transition=w
 
 # Diagnostic access to the exact baked samples used by the GPU. No per-frame
 # readback in production. Foot centres also select a coherent transition phase.
@@ -125,12 +134,17 @@ func matching_phase(requested: String) -> float:
 	if requested not in GAITS: return 0.0
 	var c: Dictionary=data["clips"][requested]
 	var best := 0; var error := INF
+	var feet:=PackedVector3Array()
+	var supported:=PackedByteArray()
+	for leg: int in range(4):
+		feet.append(foot_centre(leg))
+		supported.append(int(foot_supported(leg)))
 	for k: int in range(int(c["count"])-1):
 		var score := 0.0
 		for leg: int in range(4):
-			var old := foot_centre(leg); var candidate := baked_foot(int(c["start"])+k,leg)
-			score+=old.distance_squared_to(candidate)
-			if foot_supported(leg) and not bool(data["foot_support"][int(c["start"])+k][leg]): score+=0.001
+			var candidate := baked_foot(int(c["start"])+k,leg)
+			score+=feet[leg].distance_squared_to(candidate)
+			if supported[leg]!=0 and not bool(data["foot_support"][int(c["start"])+k][leg]): score+=0.001
 		if score<error: error=score; best=k
 	return float(best)/float(int(c["count"])-1)*float(c["duration"])
 

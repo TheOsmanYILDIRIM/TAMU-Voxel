@@ -2,6 +2,54 @@ extends "res://voxel3d/game.gd"
 # Separate launch scene; no normal boot, player mesh/rig, gameplay tick, save,
 # tree bake, harvest, interaction, old model preview or long performance probe.
 const DiagnosticPage=preload("res://voxel3d/diagnostic_page.gd")
+const DiagPlants=preload("res://voxel3d/vegetation.gd")
+var renderer_button: Button
+var bulk_button: Button
+var renderer_request:=-1
+var renderer_switching:=false
+var renderer_started_us:=0
+var renderer_switch_us:=0
+# Only the CI fixture sets this before entering the scene.
+var diagnostic_single_page:=false
+
+func desired_stream_pages() -> Array[Vector2i]:
+	if diagnostic_single_page: return []
+	return super.desired_stream_pages()
+
+func request_renderer(fixed: bool) -> void:
+	if sample_active or not ready_world or renderer_request>=0 or renderer_switching or fixed==terrain_runtime.surface.fixed_trial: return
+	renderer_request=int(fixed)
+	renderer_button.disabled=true
+	message("Arazi çizimi değiştiriliyor…")
+
+func update_renderer_button() -> void:
+	if not is_instance_valid(renderer_button): return
+	renderer_button.text="Arazi: "+("Sabit mesh (deneysel)" if is_instance_valid(terrain_runtime.surface) and terrain_runtime.surface.fixed_trial else "Terrain3D")
+	renderer_button.disabled=renderer_request>=0 or renderer_switching
+
+func begin_renderer_switch() -> void:
+	renderer_started_us=Time.get_ticks_usec()
+	renderer_switching=true
+	ready_world=false
+	terrain_runtime.fixed_surface_trial=renderer_request==1
+	renderer_request=-1
+	terrain_runtime.configure(SEED,false,false,active_sector,true)
+	for target: World in resident_pages():
+		terrain_runtime.register_page(target)
+		if stream_warm_pages.has(target.sector): terrain_runtime.set_page_visible(target.sector,false)
+	update_renderer_button()
+
+func set_bulk_mode(on: bool) -> void:
+	if sample_active or renderer_switching or renderer_request>=0 or on==DiagPlants.bulk_default: return
+	DiagPlants.bulk_default=on
+	bulk_button.text="Bitki yükleme: "+("Toplu (deneysel)" if on else "Tekil")
+	for target: World in resident_pages():
+		var p:=target as DiagnosticPage
+		if p.plants_requested:
+			p.set_plants(false)
+			p.set_plants(true)
+			p.set_plant_shadows(bool(options.shadows))
+
 const LOG_COMMIT="res://voxel3d/data/diagnostic_commit.json"
 var options: Dictionary={"trees":true,"plants":true,"mobs":true,"shadows":true}
 var terrain_only:=false
@@ -39,6 +87,7 @@ var commit_id:="unavailable"
 
 func _ready() -> void:
 	started_us=Time.get_ticks_usec()
+	DiagPlants.bulk_default=false
 	player.name="CameraStreamAnchor"
 	add_child(player)
 	# These inherited nodes are disabled and are never gameplay-ticked.
@@ -74,6 +123,7 @@ func _ready() -> void:
 		if meta is Dictionary: commit_id=str(meta.get("commit","unavailable"))
 	make_diagnostic_ui()
 	terrain_runtime.configure(SEED,false,false,Vector2i.ZERO,true)
+	update_renderer_button()
 	stream_worker=Thread.new()
 	stream_worker_sector=Vector2i.ZERO
 	stream_worker_epoch=stream_epoch
@@ -167,12 +217,14 @@ func pump_sector_stream() -> void:
 			stage_error="Başlangıç arazisi hazırlanamadı."
 			message(stage_error)
 	if not is_instance_valid(world): return
+	if renderer_request>=0 and stream_worker==null and terrain_runtime.worker==null:
+		begin_renderer_switch()
 	var wanted:=desired_stream_pages()
 	prune_stream_pages(wanted)
 	var view:=get_viewport().get_visible_rect().size
 	var radius:=ceilf(clampf(camera.size*maxf(1.0,view.x/maxf(1.0,view.y))*0.75+20.0,float(S.VIEW_M),visual_stream_radius()))
-	terrain_runtime.set_frame(active_sector,player.position,radius,MobConfig.SIM_FAR,camera,stream_worker==null)
-	if stream_worker==null:
+	terrain_runtime.set_frame(active_sector,player.position,radius,MobConfig.SIM_FAR,camera,stream_worker==null and renderer_request<0)
+	if stream_worker==null and renderer_request<0 and not renderer_switching:
 		for key: Vector2i in wanted:
 			if not stream_pages.has(key):
 				request_sector_preview(key-active_sector)
@@ -182,6 +234,11 @@ func pump_sector_stream() -> void:
 	if world.terrain_ready(AABB(player.position-Vector3(0.2,0,0.2),Vector3(0.4,1,0.4)),false):
 		if first_terrain_us==0: first_terrain_us=Time.get_ticks_usec()-started_us
 		ready_world=true
+		if renderer_switching:
+			renderer_switching=false
+			renderer_switch_us=Time.get_ticks_usec()-renderer_started_us
+			update_renderer_button()
+			message("Arazi çizimi hazır")
 		if first_ready_us==0 and (world as DiagnosticPage).plants_ready and (not bool(options.mobs) or not world.ecology.is_empty()):
 			first_ready_us=Time.get_ticks_usec()-started_us
 			message("Sürükle: gez · +/−: yakınlık · ↻: yön")
@@ -189,7 +246,7 @@ func pump_sector_stream() -> void:
 	stream_peak_pump_usec=maxi(stream_peak_pump_usec,Time.get_ticks_usec()-began)
 
 func move_anchor(step: Vector2) -> void:
-	if not ready_world or step.is_zero_approx(): return
+	if not ready_world or renderer_request>=0 or renderer_switching or step.is_zero_approx(): return
 	var next:=player.position+Vector3(step.x,0,step.y)
 	var d:=Vector2i(floori((next.x+32.0)/64.0),floori((next.z+32.0)/64.0))
 	if d!=Vector2i.ZERO:
@@ -289,7 +346,7 @@ func _process(delta: float) -> void:
 		elif sample_active: message("Ölçüm: %d sn" % maxi(0,ceili(float(sample_end-now)/1000000.0)))
 
 func set_options(next: Dictionary,only: bool=false) -> void:
-	if sample_active: return
+	if sample_active or renderer_switching or renderer_request>=0: return
 	var before:=options.duplicate()
 	options=next.duplicate()
 	terrain_only=only
@@ -360,6 +417,9 @@ func make_diagnostic_ui() -> void:
 			settings_box.add_child(row)
 		mode_buttons[key]=button(row,key,func(): toggle_mode(key))
 	button(settings_box,"Yalnız arazi / geri",toggle_terrain_only)
+	renderer_button=button(settings_box,"Arazi: Terrain3D",func():
+		if is_instance_valid(terrain_runtime.surface): request_renderer(not terrain_runtime.surface.fixed_trial))
+	bulk_button=button(settings_box,"Bitki yükleme: Tekil",func(): set_bulk_mode(not DiagPlants.bulk_default))
 	update_buttons()
 	var controls:=HBoxContainer.new()
 	col.add_child(controls)
@@ -395,6 +455,11 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func actual_counts() -> Dictionary:
 	var result: Dictionary={"player_visual_nodes":player.get_child_count(),"old_tree_sources":VoxelTrees.sources.size(),"old_hybrid_meshes":VoxelTrees.Hybrid.cache.size(),"old_tree_bakes":VoxelTrees.baked.size(),"old_wood_bakes":VoxelTrees.wood_baked.size(),"old_fallen_meshes":VoxelTrees.fallen_cache.size(),"old_branch_meshes":VoxelTrees.branch_cache.size(),"old_tree_batches":0,"native_instances":0,"native_groups":0,"plants":0,"plant_batches":0,"plant_pools":0,"plant_shadow_batches_visible":0,"ground_decor":0,"mob_actors":0,"mob_providers":0,"mob_bodies":0,"nav_jobs":0,"nav_pending":0,"nav_indices_running":0,"missing_trees":{},"mob_tick_calls":mob_tick_calls,"mob_render_calls":mob_render_calls,"plant_tick_calls":plant_tick_calls,"stream_pumps":stream_pumps}
+	result["renderer"]="fixed" if is_instance_valid(terrain_runtime.surface) and terrain_runtime.surface.fixed_trial else "native"
+	result["bulk_plants"]=DiagPlants.bulk_default
+	result["plant_publish_us"]=0
+	result["plant_publish_peak_us"]=0
+	result["mob_metrics"]={}
 	for target: World in resident_pages():
 		var p:=target as DiagnosticPage
 		result.old_tree_batches+=p.tree_batches.size()
@@ -408,17 +473,20 @@ func actual_counts() -> Dictionary:
 		for body: Node3D in p.objects.values():
 			if is_instance_valid(body) and not MobConfig.instance_species(str(body.get_meta("id","")),"surface").is_empty(): result.mob_bodies+=1
 		if is_instance_valid(p.vegetation):
+			result.plant_publish_us+=p.vegetation.publish_usec
+			result.plant_publish_peak_us=maxi(int(result.plant_publish_peak_us),p.vegetation.publish_peak_usec)
 			result.plants+=p.vegetation.plant_count
 			result.plant_batches+=p.vegetation.batches.size()
 			result.plant_pools+=int(is_instance_valid(p.vegetation.pool_node))
 			for row: Dictionary in p.vegetation.batches.values(): result.plant_shadow_batches_visible+=int(row.shadows.is_visible_in_tree())
 		if not p.ecology.is_empty():
+			result.mob_metrics[str(p.sector)]=p.ecology.runtime.metrics()
 			result.mob_actors+=p.ecology.runtime.records.size()
 			result.mob_providers+=p.ecology.groups.size()+1
 	return result
 
 func start_measurement() -> void:
-	if not ready_world or sample_active: return
+	if not ready_world or sample_active or renderer_request>=0 or renderer_switching: return
 	settings_box.hide()
 	sample_active=true
 	sample_frames.clear()
@@ -454,7 +522,7 @@ func finish_measurement(complete: bool) -> void:
 	var sum:=0.0
 	for x: float in durations: sum+=x
 	var valid:=complete and elapsed>=15.0 and durations.size()>=30
-	perf_probe.report={"kind":"TAMU_DIAGNOSTIC_15S","commit":commit_id,"complete":valid,"sample_seconds":elapsed,"frame_count":durations.size(),"fps":float(durations.size())*1000.0/sum if sum>0 else null,"frame_ms":{"p50":perf_probe.percentile(durations,0.50) if not durations.is_empty() else null,"p95":perf_probe.percentile(durations,0.95) if not durations.is_empty() else null,"p99":perf_probe.percentile(durations,0.99) if not durations.is_empty() else null,"max":durations[-1] if not durations.is_empty() else null},"options":options.duplicate(),"terrain_only":terrain_only,"zoom":camera.size,"heading":heading,"top":top_view,"resolution":str(get_viewport().get_visible_rect().size),"device":{"os":OS.get_name(),"model":OS.get_model_name(),"cpu":OS.get_processor_name(),"gpu":RenderingServer.get_video_adapter_name(),"driver":RenderingServer.get_video_adapter_api_version(),"gpu_time":"unavailable on Compatibility; memory monitors null if unsupported"},"startup_us":{"facts":first_facts_us,"terrain":first_terrain_us,"components":first_ready_us},"start_counts":sample_state,"end_counts":actual_counts(),"samples":sample_rows.duplicate(true),"stream_events":stream_events.duplicate(true),"stream_cache":{"hits":stream_cache_hits,"misses":stream_cache_misses,"parks":stream_cache_parks,"evictions":stream_cache_evictions,"peak_pump_us":stream_peak_pump_usec},"limitations":["no player actor, no normal save reads/writes, no old tree fallback","unmapped adult/age IDs and fallen candidate slots listed; loose branches omitted without old geometry","fixed time of day; mob AI observes camera anchor as proximity reference only","no physical device GPU timing claim","null monitor means unavailable or unsupported/zero"] }
+	perf_probe.report={"kind":"TAMU_DIAGNOSTIC_15S","commit":commit_id,"complete":valid,"sample_seconds":elapsed,"frame_count":durations.size(),"fps":float(durations.size())*1000.0/sum if sum>0 else null,"frame_ms":{"p50":perf_probe.percentile(durations,0.50) if not durations.is_empty() else null,"p95":perf_probe.percentile(durations,0.95) if not durations.is_empty() else null,"p99":perf_probe.percentile(durations,0.99) if not durations.is_empty() else null,"max":durations[-1] if not durations.is_empty() else null},"options":options.duplicate(),"renderer":"fixed" if terrain_runtime.surface.fixed_trial else "native","renderer_switch_us":renderer_switch_us,"bulk_plants":DiagPlants.bulk_default,"terrain_only":terrain_only,"zoom":camera.size,"heading":heading,"top":top_view,"resolution":str(get_viewport().get_visible_rect().size),"device":{"os":OS.get_name(),"model":OS.get_model_name(),"cpu":OS.get_processor_name(),"gpu":RenderingServer.get_video_adapter_name(),"driver":RenderingServer.get_video_adapter_api_version(),"gpu_time":"unavailable on Compatibility; memory monitors null if unsupported"},"startup_us":{"facts":first_facts_us,"terrain":first_terrain_us,"components":first_ready_us},"start_counts":sample_state,"end_counts":actual_counts(),"samples":sample_rows.duplicate(true),"stream_events":stream_events.duplicate(true),"stream_cache":{"hits":stream_cache_hits,"misses":stream_cache_misses,"parks":stream_cache_parks,"evictions":stream_cache_evictions,"peak_pump_us":stream_peak_pump_usec},"limitations":["no player actor, no normal save reads/writes, no old tree fallback","unmapped adult/age IDs and fallen candidate slots listed; loose branches omitted without old geometry","fixed time of day; mob AI observes camera anchor as proximity reference only","no physical device GPU timing claim","null monitor means unavailable or unsupported/zero"] }
 	perf_probe.public_name=""
 	perf_probe.download_path=""
 	var filename:=perf_probe.next_public_name()

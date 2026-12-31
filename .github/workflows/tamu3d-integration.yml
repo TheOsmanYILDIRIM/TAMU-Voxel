@@ -14,6 +14,7 @@ jobs:
       prebake_only: ${{ steps.route.outputs.prebake_only }}
       northern_only: ${{ steps.route.outputs.northern_only }}
       explorer_only: ${{ steps.route.outputs.explorer_only }}
+      combined_only: ${{ steps.route.outputs.combined_only }}
       motion_only: ${{ steps.route.outputs.motion_only }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -30,12 +31,17 @@ jobs:
           prebake=false
           northern=false
           explorer=false
+          combined=false
           motion=false
           # Runtime, assets, shaders and ordinary workflow edits always use full CI.
           # One-time bootstrap is permitted only from the exact green checkpoint.
           if [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             changed="$(git diff --name-only "$BEFORE" HEAD)"
-            if [ "$BEFORE" = ebd65399871a5bb57c7a951a915cd56e8d1f7d41 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/terrain_motion.gd .github/workflows/tamu3d-integration.yml voxel3d/diagnostic_explorer.gd voxel3d/game.gd voxel3d/tamu3d_runtime.gd voxel3d/tamu3d_surface_backend.gd)" ]; then
+            if [ "$BEFORE" = c13601da03826b01dd153cdc34b100a97ebeb3c9 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/diagnostic_combined.gd .github/workflows/a2-mob-cost.yml .github/workflows/a3-foliage-cost.yml .github/workflows/tamu3d-integration.yml voxel3d/diagnostic_explorer.gd voxel3d/fisilti_tavsani.gd voxel3d/iz_avcisi.gd voxel3d/kabuk_sirti.gd voxel3d/kirikdis_visual.gd voxel3d/mob_pose_cache.gd voxel3d/mob_runtime.gd voxel3d/taskabuk.gd voxel3d/tests/a2_mob_cost.gd voxel3d/tests/a3_foliage_cost.gd voxel3d/tests/vegetation_test.gd voxel3d/vegetation.gd voxel3d/vegetation.gdshader voxel3d/voxel_trees.gd voxel3d/woodland_deer.gd voxel3d/yosun_gezgincigi.gd)" ]; then
+              mode=true
+              explorer=true
+              combined=true
+            elif [ "$BEFORE" = ebd65399871a5bb57c7a951a915cd56e8d1f7d41 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/terrain_motion.gd .github/workflows/tamu3d-integration.yml voxel3d/diagnostic_explorer.gd voxel3d/game.gd voxel3d/tamu3d_runtime.gd voxel3d/tamu3d_surface_backend.gd)" ]; then
               mode=true
               motion=true
             elif [ "$BEFORE" = 92bc994cae4e85e81c00c6facbd2d2487b55d697 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/terrain_motion.gd .github/workflows/tamu3d-integration.yml voxel3d/diagnostic_explorer.gd voxel3d/game.gd voxel3d/tamu3d_runtime.gd voxel3d/tamu3d_surface_backend.gd)" ]; then
@@ -81,6 +87,7 @@ jobs:
           echo "prebake_only=$prebake" >> "$GITHUB_OUTPUT"
           echo "northern_only=$northern" >> "$GITHUB_OUTPUT"
           echo "explorer_only=$explorer" >> "$GITHUB_OUTPUT"
+          echo "combined_only=$combined" >> "$GITHUB_OUTPUT"
           echo "motion_only=$motion" >> "$GITHUB_OUTPUT"
           echo "Diagnostic-only route: $mode"
   terrain-motion:
@@ -426,7 +433,11 @@ jobs:
           cp "$RUNNER_TEMP/native-approved/northern-pilot.res" voxel3d/baked/
           test "$(find voxel3d/baked -name '*-color.res' -o -name '*-shadow.res' -o -path '*/tree-source/*' | wc -l)" = 0
           printf '{"commit":"%s"}\n' "$(git rev-parse HEAD)" > voxel3d/data/diagnostic_commit.json
-          cp .github/tamu3d-integration/diagnostic_fixture.gd voxel3d/tests/tamu3d_diagnostic_fixture.gd
+          if [ "${{ needs.scope.outputs.combined_only }}" = true ]; then
+            cp .github/tamu3d-integration/diagnostic_combined.gd voxel3d/tests/tamu3d_diagnostic_fixture.gd
+          else
+            cp .github/tamu3d-integration/diagnostic_fixture.gd voxel3d/tests/tamu3d_diagnostic_fixture.gd
+          fi
           # Staging-only launcher/package: no production save namespace or main-scene mutation in git.
           python - <<'PY'
           from pathlib import Path

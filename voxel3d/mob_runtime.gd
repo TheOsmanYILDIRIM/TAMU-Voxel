@@ -515,15 +515,29 @@ func begin_render(dt: float,at: Vector3,camera: Camera3D=null,offset: Vector3=Ve
 	render_offset=offset
 	adapt(dt)
 	render_now+=maxf(dt,0.0); render_focus=at; render_granted.clear(); pose_updates=0; visible_count=0; hidden_count=0
-	pose_usec=0; pose_start=0; frustum_rejected=0; frustum_planes.clear(); frustum_signs.clear()
+	pose_usec=0; pose_start=0; frustum_rejected=0
+	# The caller passes one render budget dictionary to all pages in the same
+	# camera pass (game.gd:1083-1104). Reuse immutable planes/signs, not results.
+	# Camera moves after all pages render. Unshared callers retain fresh planes.
+	frustum_planes=[]; frustum_signs=PackedFloat32Array()
 	if is_instance_valid(camera) and camera.is_inside_tree():
-		frustum_planes=camera.get_frustum()
-		frustum_inside=camera.global_position-camera.global_basis.z*((camera.near+camera.far)*0.5)
-		for plane: Plane in frustum_planes: frustum_signs.append(1.0 if plane.distance_to(frustum_inside)>=0.0 else -1.0)
+		var frame:=Engine.get_process_frames()
+		var stamp: Variant=shared_budget.get("_a2_frustum")
+		if stamp is Dictionary and stamp.frame==frame and stamp.camera==camera and stamp.transform==camera.global_transform and stamp.projection==camera.get_camera_projection():
+			frustum_planes=stamp.planes
+			frustum_signs=stamp.signs
+			frustum_inside=stamp.inside
+		else:
+			frustum_planes=camera.get_frustum()
+			frustum_inside=camera.global_position-camera.global_basis.z*((camera.near+camera.far)*0.5)
+			for plane: Plane in frustum_planes: frustum_signs.append(1.0 if plane.distance_to(frustum_inside)>=0.0 else -1.0)
+			if shared_budget.has("poses"):
+				shared_budget["_a2_frustum"]={"frame":frame,"camera":camera,"transform":camera.global_transform,"projection":camera.get_camera_projection(),"planes":frustum_planes,"signs":frustum_signs,"inside":frustum_inside}
 	var n := ids.size()
 	if n==0: render_cursor=0; return
 	var best_ids: Array[int]=[]
 	var best_scores: Array[float]=[]
+	var quota := mini(pose_quota,int(shared_budget.get("poses",pose_quota)))
 	for k: int in range(n):
 		var i := (render_cursor+k)%n; var id := ids[i]
 		var a: Dictionary=records[id]; var value: Variant=a["body"]
@@ -541,13 +555,12 @@ func begin_render(dt: float,at: Vector3,camera: Camera3D=null,offset: Vector3=Ve
 		if draw: visible_count+=1
 		else: hidden_count+=1
 		if not draw and float(a.get("health",0.0))>0.0: pose_last[i]=render_now
-		if not bool(profiles[id]["pose"]) or bool(a.get("visual_done",false)): continue
+		if quota<=0 or not bool(profiles[id]["pose"]) or bool(a.get("visual_done",false)): continue
 		if not draw and (windowed or float(a.get("health",0.0))>0.0): continue
 		if render_now+0.000001<pose_due[i]: continue
 		# Overdue poses eventually outrank near poses; urgent animation wins
 		# the initial tie. Time is not tied to the render frame count.
 		var score := (render_now-pose_due[i])*20.0+(0.25 if d<C.PRIORITY_RADIUS*C.PRIORITY_RADIUS else 0.0)+(0.20 if urgent_flags[i]!=0 else 0.0)
-		var quota := mini(pose_quota,int(shared_budget.get("poses",pose_quota)))
 		if quota>0: insert_candidate(best_ids,best_scores,i,score,quota)
 	for i: int in best_ids: render_granted[ids[i]]=true
 	render_cursor=(render_cursor+maxi(1,best_ids.size()))%n
@@ -661,7 +674,8 @@ func in_view(at: Vector3) -> bool:
 func group_snapshot(key: String,members: Dictionary) -> Dictionary:
 	if group_cache.has(key): return group_cache[key]
 	var center := Vector3.ZERO; var count := 0
-	for a: Dictionary in members.values():
+	for key_id: Variant in members:
+		var a: Dictionary=members[key_id]
 		if float(a.get("health",0.0))<=0.0: continue
 		var body: Variant=a.get("body")
 		if not is_instance_valid(body): continue

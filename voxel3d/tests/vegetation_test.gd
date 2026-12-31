@@ -7,6 +7,19 @@ func check(ok: bool, msg: String) -> void:
 	else:
 		failures+=1
 		printerr("FAIL: ",msg)
+# Compare the complete indexed triangle stream (including winding, UV and normal)
+# against the original unindexed generator. Vertex-count-only tests cannot
+# prove geometry equality after indexing.
+func exact_card(mesh: ArrayMesh, segments: int) -> bool:
+	var reference: Array=Plants.card_mesh(segments).surface_get_arrays(0)
+	var candidate: Array=mesh.surface_get_arrays(0)
+	var indices: PackedInt32Array=candidate[Mesh.ARRAY_INDEX]
+	if indices.size()!=segments*12 or candidate[Mesh.ARRAY_VERTEX].size()!=4*(segments+1): return false
+	for i: int in range(indices.size()):
+		var j:=indices[i]
+		for channel: int in [Mesh.ARRAY_VERTEX,Mesh.ARRAY_NORMAL,Mesh.ARRAY_TEX_UV]:
+			if not candidate[channel][j].is_equal_approx(reference[channel][i]): return false
+	return true
 func _initialize() -> void:
 	call_deferred("run")
 func run() -> void:
@@ -19,8 +32,8 @@ func run() -> void:
 	check(plants.family_counts[0]>0 and plants.family_counts[1]>0 and plants.family_counts[2]>0,"all three families generated")
 	print("TAMU_VEGETATION_COUNTS ",plants.family_counts," regions=",plants.batches.size())
 	check(not DisplayServer.get_name()=="headless","real rendering backend for MultiMesh transform readback")
-	check(plants.static_mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX].size()==12,"normal crossed cards exactly 4 triangles")
-	check(plants.curved_mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX].size()==48,"shared curved cards exactly 16 triangles")
+	check(exact_card(plants.static_mesh,1),"normal crossed cards exactly 4 triangles")
+	check(exact_card(plants.curved_mesh,4),"shared curved cards exactly 16 triangles")
 	check(plants.pool.instance_count==Plants.POOL_LIMIT and plants.pool.visible_instance_count==0,"bounded initially empty pool")
 	var image := Plants.ATLAS.get_image()
 	check(image.get_width()==640 and image.get_height()==384 and image.has_mipmaps(),"packed atlas resolution and mipmaps")
