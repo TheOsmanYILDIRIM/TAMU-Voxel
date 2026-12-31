@@ -1,6 +1,8 @@
 extends SceneTree
-const Explorer=preload("res://voxel3d/diagnostic_explorer.gd")
-var game: Explorer
+const Trees=preload("res://voxel3d/voxel_trees.gd")
+const MobConfig=preload("res://voxel3d/mob_config.gd")
+# Load the scene after autoload initialization, as in the normal GL fixture.
+var game: Variant
 var out: String
 var failures:=0
 var evidence: Dictionary={}
@@ -23,14 +25,14 @@ func wait_components(max_ms: int=120000) -> void:
 	while Time.get_ticks_msec()<until:
 		var ok:=true
 		for p: Node in game.visible_pages_test():
-			if not p.plants_ready or (bool(game.options.mobs) and game.page_distance_sq(p.sector)<=game.MobConfig.SIM_FAR*game.MobConfig.SIM_FAR and p.ecology.is_empty()): ok=false
+			if not p.plants_ready or (bool(game.options.mobs) and game.page_distance_sq(p.sector)<=MobConfig.SIM_FAR*MobConfig.SIM_FAR and p.ecology.is_empty()): ok=false
 		if ok: return
 		await process_frame
 	check(false,"requested components ready")
 func off_checks(tag: String) -> void:
-	var c:=game.actual_counts()
+	var c: Dictionary=game.actual_counts()
 	check(c.player_visual_nodes==0 and c.old_tree_sources==0 and c.old_hybrid_meshes==0 and c.old_tree_bakes==0 and c.old_wood_bakes==0 and c.old_fallen_meshes==0 and c.old_branch_meshes==0 and c.old_tree_batches==0,"no player or old trees "+tag)
-	if not bool(game.options.trees): check(c.native_instances==0 and c.native_groups==0 and game.VoxelTrees.northern_library==null,"tree nodes and library released "+tag)
+	if not bool(game.options.trees): check(c.native_instances==0 and c.native_groups==0 and Trees.northern_library==null,"tree nodes and library released "+tag)
 	if not bool(game.options.plants): check(c.plants==0 and c.plant_batches==0 and c.plant_pools==0 and c.ground_decor==0 and c.plant_shadow_batches_visible==0,"no plant work "+tag)
 	if not bool(game.options.mobs): check(c.mob_actors==0 and c.mob_providers==0 and c.mob_bodies==0 and c.nav_jobs==0 and c.nav_pending==0 and c.nav_indices_running==0,"no mob/nav work "+tag)
 	if not bool(game.options.shadows): check(not game.sun.shadow_enabled and c.plant_shadow_batches_visible==0,"shadows off "+tag)
@@ -99,9 +101,9 @@ func run() -> void:
 		off_checks("combo-"+str(bits))
 	game.set_options({"trees":false,"plants":false,"mobs":false,"shadows":false},true)
 	await process_frame
-	var before:=game.actual_counts()
+	var before: Dictionary=game.actual_counts()
 	for i: int in range(5): await process_frame
-	var after:=game.actual_counts()
+	var after: Dictionary=game.actual_counts()
 	check(before.mob_tick_calls==after.mob_tick_calls and before.mob_render_calls==after.mob_render_calls and before.plant_tick_calls==after.plant_tick_calls,"off actual work does not advance")
 	for zoom: float in [14.0,24.0]:
 		game.camera.size=zoom
