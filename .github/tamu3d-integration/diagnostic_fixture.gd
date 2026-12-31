@@ -38,6 +38,7 @@ func page_keys() -> Array:
 func settle(max_ms: int=210000) -> void:
 	var until:=Time.get_ticks_msec()+max_ms
 	var stable:=0
+	var next_report:=0
 	while Time.get_ticks_msec()<until:
 		var wanted: Array=game.desired_stream_pages()
 		var ok: bool=game.stream_worker==null and not game.terrain_runtime.worker_busy() and game.stream_pages.size()==wanted.size()
@@ -45,6 +46,12 @@ func settle(max_ms: int=210000) -> void:
 			if not game.stream_pages.has(key): ok=false
 		for p: Node in game.visible_pages_test():
 			if not p.static_ready or not p.plants_ready or (bool(game.options.mobs) and game.page_distance_sq(p.sector)<=MobConfig.SIM_FAR*MobConfig.SIM_FAR and p.ecology.is_empty()): ok=false
+		if Time.get_ticks_msec()>=next_report:
+			next_report=Time.get_ticks_msec()+5000
+			var per_page: Array=[]
+			for p: Node in game.visible_pages_test():
+				per_page.append({"page":str(p.sector),"static":p.static_ready,"plants":p.plants_ready,"decor_pending":p.decor_build_pending,"decor_cursor":p.decor_build_cursor,"plant_cursor":p.vegetation.build_cursor if is_instance_valid(p.vegetation) else -1,"ecology":not p.ecology.is_empty(),"distance_sq":game.page_distance_sq(p.sector)})
+			print("TAMU_SETTLE_STATE ",JSON.stringify({"wanted":str(wanted),"resident":str(page_keys()),"stream_worker":game.stream_worker!=null,"runtime":game.terrain_runtime.statistics(),"per_page":per_page,"stable":stable}))
 		stable=stable+1 if ok else 0
 		if stable>=20: return
 		await process_frame
