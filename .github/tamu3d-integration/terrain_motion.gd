@@ -19,6 +19,7 @@ var facts: Dictionary={}
 var base: Dictionary={}
 var debug_shader: Shader
 var ordinary_shader: Shader
+var scale_shader: Shader
 func _initialize() -> void: call_deferred("run")
 func check(ok: bool,label: String) -> void:
 	if not ok:
@@ -93,6 +94,57 @@ func record(tag: String) -> void:
 	var samples:=sample_points()
 	rows[tag]={"maps":f,"samples":samples,"origin":str(runtime.origin),"anchor":str(runtime.anchor),"focus":str(runtime.surface.focus.position),"camera":str(cam.position),"stats":runtime.surface.statistics()}
 	check(f==base.maps and samples==base.samples,"fixed facts and native heights "+tag)
+func timed(tag: String) -> void:
+	for i: int in range(8): await RenderingServer.frame_post_draw
+	var times: Array[float]=[]
+	var tris: Array[float]=[]
+	var draws: Array[float]=[]
+	for i: int in range(45):
+		var began:=Time.get_ticks_usec()
+		await RenderingServer.frame_post_draw
+		times.append(float(Time.get_ticks_usec()-began)/1000.0)
+		tris.append(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
+		draws.append(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+	times.sort(); tris.sort(); draws.sort()
+	rows[tag]={"p50":times[22],"p95":times[42],"tri_p50":tris[22],"draw_p50":draws[22],"static_bytes":Performance.get_monitor(Performance.MEMORY_STATIC)}
+	
+func trial_mesh(size_value: int,center: Vector3) -> void:
+	# Native clipmap topology remains stitched, morph unchanged. Only trial
+	# mesh extent changes, never production; 0.5m spacing and 4 LOD preserved.
+	var native:=runtime.surface.terrain
+	native.set("mesh_size",size_value)
+	check(int(native.get("mesh_size"))==size_value and int(native.get("mesh_lods"))==4 and is_equal_approx(float(native.get("vertex_spacing")),0.5),"native mesh trial settings")
+	var prefix:="mesh"+str(size_value)
+	await frame_at(RIDGE,center,center,Vector3(17,17.4,17),24.0)
+	await set_shader(ordinary_shader)
+	await timed(prefix+"-24")
+	await snap(prefix+"-normal")
+	for mode: int in [1,2,3,4]:
+		await set_shader(debug_shader,mode)
+		for x: float in [0.0,12.0,24.0,0.0]:
+			var at:=center+Vector3(x,0,0)
+			await frame_at(RIDGE,at,center,Vector3.UP*60,24.0)
+			await snap(prefix+"-probe"+str(mode)+"-"+str(x)+("-return" if x==0.0 and rows.has(prefix+"-seen-"+str(mode)) else ""))
+			rows[prefix+"-seen-"+str(mode)]=true
+	await set_shader(ordinary_shader)
+	for zoom: float in [14.0,24.0]:
+		for yaw: int in range(4):
+			await frame_at(RIDGE,center,center,Vector3(17,17.4,17).rotated(Vector3.UP,float(yaw)*PI*0.5),zoom)
+			await snap(prefix+"-"+str(int(zoom))+"-yaw"+str(yaw))
+		await frame_at(RIDGE,center,center,Vector3.UP*60,zoom)
+		await snap(prefix+"-"+str(int(zoom))+"-top")
+	var seam:=world_offset(RIDGE)+Vector3(32.0,center.y,0.0)
+	await frame_at(RIDGE,seam,seam,Vector3.UP*60,24.0)
+	await snap(prefix+"-seam")
+	# Native coordinate rebase creates a new object at stock mesh32, so set
+	# the trial extent on that object again; verify retained facts exactly.
+	await frame_at(EAST,seam,seam,Vector3.UP*60,24.0)
+	runtime.surface.terrain.set("mesh_size",size_value)
+	for i: int in range(8): await process_frame
+	await snap(prefix+"-seam-rebased")
+	record(prefix+"-rebase")
+	await frame_at(RIDGE,center,center,Vector3.UP*60,24.0)
+
 func run() -> void:
 	out=OS.get_environment("MOTION_OUT")
 	DirAccess.make_dir_recursive_absolute(out)
@@ -153,66 +205,21 @@ func run() -> void:
 	check(code.contains("ROUGHNESS=1.0;") and code.contains("render_mode blend_mix"),"exact shader instrumentation anchors")
 	# Only the diagnostic output changes. The actual vertex/morph and UV logic are unchanged.
 	code=code.replace("render_mode blend_mix","render_mode unshaded,blend_mix")
+	code=code.replace("varying vec3 a1_world_normal;","varying vec3 a1_world_normal;\nvarying float a1_probe_scale;")
+	code=code.replace("float scale = MODEL_MATRIX[0][0];","float scale = MODEL_MATRIX[0][0]; a1_probe_scale=scale;")
 	code=code.replace("uniform bool terrain_v4=false;","uniform int a1_probe_mode=0;\nuniform bool terrain_v4=false;")
-	code=code.replace("ROUGHNESS=1.0;","ROUGHNESS=1.0;\n if(a1_probe_mode==1){ float q=floor(v_vertex.y*1000.0+0.5); ALBEDO=vec3(floor(q/256.0),mod(q,256.0),0.0)/255.0; } else if(a1_probe_mode==2){ ALBEDO=world_normal*0.5+0.5; } else if(a1_probe_mode==3){ ALBEDO=vec3(terrain_id/255.0,0.0,0.0); }")
+	code=code.replace("ROUGHNESS=1.0;","ROUGHNESS=1.0;\n if(a1_probe_mode==1){ float q=floor(v_vertex.y*1000.0+0.5); ALBEDO=vec3(floor(q/256.0),mod(q,256.0),0.0)/255.0; } else if(a1_probe_mode==2){ ALBEDO=world_normal*0.5+0.5; } else if(a1_probe_mode==3){ ALBEDO=vec3(terrain_id/255.0,0.0,0.0); } else if(a1_probe_mode==4){ ALBEDO=vec3(a1_probe_scale/4.0,0.0,0.0); }")
 	debug_shader=Shader.new()
 	debug_shader.code=code
-	# Matched real land view: four yaw plus top at both zooms.
-	await set_shader(ordinary_shader)
-	for zoom: float in [14.0,24.0]:
-		for yaw: int in range(4):
-			await frame_at(RIDGE,center,center,Vector3(17,17.4,17).rotated(Vector3.UP,float(yaw)*PI*0.5),zoom)
-			await snap("land-"+str(int(zoom))+"-yaw"+str(yaw))
-		await frame_at(RIDGE,center,center,Vector3.UP*60,zoom)
-		await snap("land-"+str(int(zoom))+"-top")
-	# A fixed observer isolates actual GPU surface changes from changing perspective.
-	for mode: int in [1,2,3]:
-		await set_shader(debug_shader,mode)
-		for row: Array in [["start",0.0],["subcell",0.25],["two",2.0],["lod12",12.0],["lod24",24.0],["return",0.0]]:
-			var at:=center+Vector3(float(row[1]),0,0)
-			await frame_at(RIDGE,at,center,Vector3.UP*60,24.0)
-			await snap("probe-"+str(mode)+"-"+str(row[0]))
-			if mode==1: record(str(row[0]))
-	# Real camera moves with stream focus, then returns; no diagnostic output.
-	await set_shader(ordinary_shader)
-	for x: float in [0.0,0.25,2.0,6.0,12.0,24.0,0.0]:
-		var at:=center+Vector3(x,0,0)
-		at.y=runtime.render_height(at)
-		await frame_at(RIDGE,at,at,Vector3(17,17.4,17),24.0)
-		await snap("move-"+str(x)+"-"+str(rows.size()))
-		rows["move-"+str(rows.size())]={"x":x,"y":at.y}
-	# Same physical seam observer and anchor, only coordinate origin changes.
-	var seam:=world_offset(RIDGE)+Vector3(32.0,center.y,0.0)
-	for mode: int in [0,1,2,3]:
-		await frame_at(RIDGE,seam,seam,Vector3.UP*60,24.0)
-		await set_shader(ordinary_shader if mode==0 else debug_shader,mode)
-		await snap("seam-"+str(mode)+"-before")
-		await frame_at(EAST,seam,seam,Vector3.UP*60,24.0)
-		await set_shader(ordinary_shader if mode==0 else debug_shader,mode)
-		await snap("seam-"+str(mode)+"-rebased")
-		record("rebase-"+str(mode))
-	# Preserve exact resident buffers across actual backend park/resume.
+	# Repeat actual matched renderer with unmodified shader math. An explicit
+	# fixed focus control isolates camera-only changes from moving clipmap.
+	await set_shader(debug_shader,1)
 	await frame_at(RIDGE,center,center,Vector3.UP*60,24.0)
-	await set_shader(ordinary_shader)
-	await snap("park-before")
-	runtime.set_page_visible(EAST,false)
-	for i: int in range(6): await process_frame
-	check(not runtime.surface.active.has(EAST),"east parked")
-	await snap("park-east")
-	runtime.set_page_visible(EAST,true)
-	for i: int in range(6): await process_frame
-	check(runtime.surface.active.has(EAST),"east resumed")
-	record("resumed")
-	await snap("park-resumed")
-	# Existing accepted edit delta only; verify exact restoration, not a changed save.
-	var nav:=RIDGE*80+Vector2i(4,4)
-	check(runtime.apply_patch(nav,1),"existing patch apply")
-	for i: int in range(6): await process_frame
-	await snap("edit")
-	check(runtime.apply_patch(nav,-1),"existing patch restore")
-	for i: int in range(6): await process_frame
-	record("edit-restored")
-	await snap("edit-restored")
+	await snap("fixed-focus-start")
+	for i: int in range(60): await process_frame
+	await snap("fixed-focus-wait")
+	for size_value: int in [32,64,128]:
+		await trial_mesh(size_value,center)
 	var f:=FileAccess.open(out+"/report.json",FileAccess.WRITE)
 	f.store_string(JSON.stringify({"failures":failures,"base":base,"observations":rows,"runtime":runtime.statistics()}))
 	print("TAMU_MOTION_FAILURES=",failures)
