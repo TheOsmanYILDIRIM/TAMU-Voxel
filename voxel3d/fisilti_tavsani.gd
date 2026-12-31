@@ -7,7 +7,10 @@ const GAITS := ["walk","hop","run","flee"]
 const TERRAIN_CLIPS := ["step_up","step_down"]
 const TERRAIN_HALF_SPAN := 1.2
 static var data: Dictionary = {}
+const PoseCache=preload("res://voxel3d/mob_pose_cache.gd")
+static var decoded_frames:=PoseCache.new()
 static var bank := PackedFloat32Array()
+var published_pose: Array[Transform3D]=[]
 static var shared_mesh: ArrayMesh
 static var shared_skin: Skin
 static var shared_material: ShaderMaterial
@@ -26,6 +29,7 @@ var prior: Array[Transform3D] = []
 var blend := 1.0
 var lid := 0.0
 var prior_lid := 0.0
+var published_lid: float=NAN
 var planted: Array[bool] = [false,false,false,false]
 var anchors: Array[Vector3] = [Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,Vector3.ZERO]
 var paw_basis: Array[Basis] = [Basis.IDENTITY,Basis.IDENTITY,Basis.IDENTITY,Basis.IDENTITY]
@@ -102,7 +106,9 @@ static func frame_pose(frame: int,bone: int) -> Transform3D:
 
 static func sample(name: String,t: float) -> Array[Transform3D]:
 	var f := frame_pair(name,t); var result: Array[Transform3D]=[]
-	for i: int in range(31): result.append(frame_pose(int(f.x),i).interpolate_with(frame_pose(int(f.y),i),f.z))
+	var left:=decoded_frames.read_transforms(bank,31,int(f.x))
+	var right:=left if f.x==f.y else decoded_frames.read_transforms(bank,31,int(f.y))
+	for i: int in range(31): result.append(left[i].interpolate_with(right[i],f.z))
 	# Transform interpolation alone disconnects independently weighted rigid limbs.
 	# Interpolate the actual ankle points, then reconstruct the same signed knee plane.
 	if name in GAITS or name.begins_with("step_"):
@@ -146,10 +152,17 @@ static func sample_lid(name: String,t: float) -> float:
 
 func publish() -> void:
 	if rig==null: return
+	var first:=published_pose.size()!=pose.size()
+	if first: published_pose.resize(pose.size())
 	for i: int in range(pose.size()):
-		rig.set_bone_pose_position(i,pose[i].origin)
-		rig.set_bone_pose_rotation(i,pose[i].basis.get_rotation_quaternion())
-	model.set_instance_shader_parameter("blink_level",lid*8.0)
+		var next: Transform3D=pose[i]
+		var old: Transform3D=published_pose[i]
+		if first or next.origin!=old.origin: rig.set_bone_pose_position(i,next.origin)
+		if first or next.basis!=old.basis: rig.set_bone_pose_rotation(i,next.basis.get_rotation_quaternion())
+		published_pose[i]=next
+	if lid!=published_lid:
+		model.set_instance_shader_parameter("blink_level",lid*8.0)
+		published_lid=lid
 
 func reset_motion(at: Vector3,_ground: Callable) -> void:
 	previous_at=at; initialized=true; planted.fill(false)
@@ -157,11 +170,14 @@ func reset_motion(at: Vector3,_ground: Callable) -> void:
 func phase_for(name: String) -> float:
 	if name not in GAITS: return 0.0
 	var c: Dictionary=data["clips"][name]; var best := INF; var index := 0
+	var old_feet:=PackedVector3Array()
+	for i: int in range(4):
+		var leg: Dictionary=data["legs"][i]; var foot := int(leg["bones"][-1]); var p := vec(leg["paw"])
+		old_feet.append(pose[foot]*p)
 	for k: int in range(0,int(c["count"])-1,3):
 		var score := 0.0
 		for i: int in range(4):
-			var leg: Dictionary=data["legs"][i]; var foot := int(leg["bones"][-1]); var p := vec(leg["paw"])
-			score+=(pose[foot]*p).distance_squared_to(vec(data["feet"][int(c["start"])+k][i]))
+			score+=old_feet[i].distance_squared_to(vec(data["feet"][int(c["start"])+k][i]))
 		if score<best: best=score; index=k
 	return float(index)*float(c["duration"])/float(int(c["count"])-1)
 

@@ -1,0 +1,50 @@
+name: A2 mob exact pose cost
+on:
+  push:
+    branches: ['experiment/tamu3d-a2-mob-cost']
+permissions:
+  contents: read
+jobs:
+  mob-cost:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+      - name: Verify engine
+        run: |
+          set -euo pipefail
+          archive=Godot_v4.7.2-stable_linux.x86_64.zip
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          echo "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  $RUNNER_TEMP/$archive" | sha512sum -c
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot-bin"
+          mv "$RUNNER_TEMP/godot-bin/Godot_v4.7.2-stable_linux.x86_64" "$RUNNER_TEMP/godot-bin/godot"
+          echo "$RUNNER_TEMP/godot-bin" >> "$GITHUB_PATH"
+      - name: Single isolated import and real actor comparison
+        run: |
+          set -euo pipefail
+          mini="$RUNNER_TEMP/mob"
+          export A2_MOB_OUT="$RUNNER_TEMP/mob-captures"
+          mkdir -p "$mini/voxel3d/"{assets,data,tests} "$A2_MOB_OUT"
+          cp voxel3d/{scale,mob_config,mob_step,mob_runtime,mob_pose_cache,mob_mobile_assets,woodland_deer,woodland_deer_data,fisilti_tavsani,iz_avcisi,kabuk_sirti,taskabuk,taskabuk_model,taskabuk_impostor,yosun_gezgincigi,kirikdis_visual}.gd "$mini/voxel3d/"
+          cp voxel3d/{fisilti_tavsani,kabuk_sirti}.gdshader "$mini/voxel3d/"
+          cp voxel3d/assets/woodland_deer_skin.webp "$mini/voxel3d/assets/"
+          cp voxel3d/data/{fisilti_tavsani_animation,iz_avcisi_animation,kabuk_sirti_hy3d,taskabuk_v6,taskabuk_v6_animation,yosun_gezgincigi_v3,yosun_gezgincigi_v3_animation,kirikdis_v7,taskabuk_mobile,yosun_mobile,kirikdis_mobile}.zip "$mini/voxel3d/data/"
+          cp voxel3d/tests/a2_mob_cost.gd "$mini/voxel3d/tests/"
+          for name in woodland_deer fisilti_tavsani iz_avcisi kabuk_sirti taskabuk yosun_gezgincigi kirikdis_visual; do
+            git show 92bc994cae4e85e81c00c6facbd2d2487b55d697:voxel3d/$name.gd > "$mini/voxel3d/tests/a2_reference_$name.gd"
+          done
+          printf 'config_version=5\n[application]\nconfig/name="A2 mob cost"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n' > "$mini/project.godot"
+          timeout 120 godot --headless --editor --path "$mini" --import 2>&1 | tee "$A2_MOB_OUT/import.log"
+          if grep -Eq 'SCRIPT ERROR|Parse Error|Compile Error|Failed loading resource' "$A2_MOB_OUT/import.log"; then exit 1; fi
+          timeout 150 xvfb-run -a -s "-screen 0 960x540x24" godot --path "$mini" --resolution 960x540 --windowed --audio-driver Dummy -s res://voxel3d/tests/a2_mob_cost.gd 2>&1 | tee "$A2_MOB_OUT/run.log"
+          grep -Eq 'A2_MOB_COST .*"failures":0([,}])' "$A2_MOB_OUT/run.log"
+          if grep -Eq 'SCRIPT ERROR|Parse Error|Compile Error|SHADER ERROR|A2_MOB_FAIL|ERROR:' "$A2_MOB_OUT/run.log"; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a2-mob-cost
+          path: ${{ runner.temp }}/mob-captures/
+          if-no-files-found: warn

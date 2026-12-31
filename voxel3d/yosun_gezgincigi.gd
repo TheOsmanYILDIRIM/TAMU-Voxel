@@ -14,7 +14,11 @@ static var shared_mesh: ArrayMesh
 static var shared_material: StandardMaterial3D
 static var shared_skin: Skin
 static var data: Dictionary = {}
+const PoseCache=preload("res://voxel3d/mob_pose_cache.gd")
+static var decoded_frames:=PoseCache.new()
 static var samples := PackedFloat32Array()
+var published_positions:=PackedVector3Array()
+var published_rotations: Array[Quaternion]=[]
 static var rest_local: Array[Transform3D] = []
 static var owners := PackedInt32Array()
 var skeleton: Skeleton3D
@@ -204,13 +208,23 @@ func seek(name: String,t: float) -> void:
 		return
 	clip=name; elapsed=t
 	var pair := frame_pair(name,t)
+	var left:=decoded_frames.read_components(samples,BONES,int(pair.x))
+	var right:=left if pair.x==pair.y else decoded_frames.read_components(samples,BONES,int(pair.y))
+	var lp: PackedVector3Array=left[0]; var rp: PackedVector3Array=right[0]
+	var lq: Array[Quaternion]=left[1]; var rq: Array[Quaternion]=right[1]
+	var first:=published_positions.size()!=BONES
+	if first:
+		published_positions.resize(BONES)
+		published_rotations.resize(BONES)
 	for b: int in range(BONES):
-		var i := (int(pair.x)*BONES+b)*7; var j := (int(pair.y)*BONES+b)*7
-		var pos := Vector3(samples[i],samples[i+1],samples[i+2]).lerp(Vector3(samples[j],samples[j+1],samples[j+2]),pair.z)
-		var qa := Quaternion(samples[i+3],samples[i+4],samples[i+5],samples[i+6]).normalized()
-		var qb := Quaternion(samples[j+3],samples[j+4],samples[j+5],samples[j+6]).normalized()
-		skeleton.set_bone_pose_position(b,pos)
-		skeleton.set_bone_pose_rotation(b,nlerp(qa,qb,pair.z))
+		var pos:=lp[b].lerp(rp[b],pair.z)
+		var q:=nlerp(lq[b],rq[b],pair.z)
+		if first or pos!=published_positions[b]:
+			skeleton.set_bone_pose_position(b,pos)
+			published_positions[b]=pos
+		if first or q!=published_rotations[b]:
+			skeleton.set_bone_pose_rotation(b,q)
+			published_rotations[b]=q
 
 func advance_preview(dt: float) -> void:
 	if not is_instance_valid(skeleton) or dt <= 0.0:
