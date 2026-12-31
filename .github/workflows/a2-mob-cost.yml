@@ -7,7 +7,7 @@ permissions:
 jobs:
   mob-cost:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -22,6 +22,15 @@ jobs:
           unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot-bin"
           mv "$RUNNER_TEMP/godot-bin/Godot_v4.7.2-stable_linux.x86_64" "$RUNNER_TEMP/godot-bin/godot"
           echo "$RUNNER_TEMP/godot-bin" >> "$GITHUB_PATH"
+      - name: Prepare three approved motion archives using existing production recipe
+        run: |
+          set -euo pipefail
+          python -m pip install numpy scipy numba Pillow opencv-python-headless
+          python tools/bake_kabuk_sirti.py
+          OPENBLAS_NUM_THREADS=1 python tools/kabuk_sirti/bake_hy3d.py tools/kabuk_sirti/approved_hy3d_800.glb voxel3d/data/kabuk_sirti_animation.zip tools/kabuk_sirti/approved_hy3d_800_etc2.ktx "$RUNNER_TEMP/kabuk-hy3d"
+          cp "$RUNNER_TEMP/kabuk-hy3d/kabuk_sirti_hy3d.zip" voxel3d/data/kabuk_sirti_hy3d.zip
+          python tools/bake_iz_avcisi.py
+          python tools/bake_fisilti_tavsani.py
       - name: Single isolated import and real actor comparison
         run: |
           set -euo pipefail
