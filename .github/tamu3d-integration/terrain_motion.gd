@@ -145,6 +145,183 @@ func trial_mesh(size_value: int,center: Vector3) -> void:
 	record(prefix+"-rebase")
 	await frame_at(RIDGE,center,center,Vector3.UP*60,24.0)
 
+# Diagnostic-only fixed 16m tiles at the exact 0.5m sample spacing.
+# No new noise, decimation, texture or palette; the production fragment shader
+# is reused verbatim. Native renderer is hidden only during the comparison.
+var fixed_root: Node3D
+var fixed_material: ShaderMaterial
+var fixed_normal: Shader
+var fixed_probe: Shader
+func fixed_height(g: Vector2i) -> float:
+	var k:=Vector2i(floori(float(g.x+64)/128.0),floori(float(g.y+64)/128.0))
+	if not runtime.surface.pages.has(k): return NAN
+	var p:=g-k*128+Vector2i(64,64)
+	var buf: PackedFloat32Array=runtime.surface.pages[k].region_heights[(p.y>>6)*2+(p.x>>6)]
+	return buf[(p.y&63)*64+(p.x&63)]
+
+func fixed_shader(source: Shader) -> Shader:
+	var code:=source.code
+	var start:=code.find("void vertex() {")
+	var end:=code.find("void fragment()",start)
+	check(start>=0 and end>start,"same fragment shader anchor")
+	var vertex: String="""void vertex() {
+	v_camera_pos = MAIN_CAM_INV_VIEW_MATRIX[3].xyz;
+	v_vertex = (MODEL_MATRIX * vec4(VERTEX,1.0)).xyz;
+	v_vertex_xz_dist = 0.0;
+	UV = v_vertex.xz * 2.0;
+	UV2 = UV;
+	a1_world_normal = normalize(mat3(MODEL_MATRIX)*NORMAL);
+	VERTEX = (VIEW_MATRIX * vec4(v_vertex,1.0)).xyz;
+	NORMAL = normalize((MODELVIEW_MATRIX * vec4(NORMAL,0.0)).xyz);
+	TANGENT = normalize((MODELVIEW_MATRIX * vec4(TANGENT,0.0)).xyz);
+	BINORMAL = normalize((MODELVIEW_MATRIX * vec4(BINORMAL,0.0)).xyz);
+}
+"""
+	if code.contains("varying float a1_probe_scale;"):
+		vertex=vertex.replace("v_vertex_xz_dist = 0.0;","v_vertex_xz_dist = 0.0; a1_probe_scale=0.5;")
+	var shader:=Shader.new()
+	shader.code=code.substr(0,start)+vertex+code.substr(end)
+	return shader
+
+func build_fixed() -> void:
+	if is_instance_valid(fixed_root): fixed_root.free()
+	fixed_root=Node3D.new()
+	stage.add_child(fixed_root)
+	var began:=Time.get_ticks_usec()
+	var triangles:=0
+	var tiles:=0
+	for k: Vector2i in [RIDGE,EAST]:
+		for tz: int in range(4):
+			for tx: int in range(4):
+				var corner:=k*128-Vector2i(64,64)+Vector2i(tx,tz)*32
+				# No invented heights at unloaded exterior edges. Interior seam
+				# shares the real neighbour's exact boundary samples.
+				var nx:=32 if is_finite(fixed_height(corner+Vector2i(32,0))) else 31
+				var nz:=32 if is_finite(fixed_height(corner+Vector2i(0,32))) else 31
+				var vertices:=PackedVector3Array()
+				var normals:=PackedVector3Array()
+				var indices:=PackedInt32Array()
+				for z: int in range(nz+1):
+					for x: int in range(nx+1):
+						var g:=corner+Vector2i(x,z)
+						var y:=fixed_height(g)
+						check(is_finite(y),"finite exact tile vertex")
+						var hx:=fixed_height(g+Vector2i.RIGHT)
+						var hz:=fixed_height(g+Vector2i.DOWN)
+						vertices.append(Vector3(x*0.5,y,z*0.5))
+						normals.append(Vector3(y-(hx if is_finite(hx) else y),0.5,y-(hz if is_finite(hz) else y)).normalized())
+				for z: int in range(nz):
+					for x: int in range(nx):
+						var i:=z*(nx+1)+x
+						var b:=i+1
+						var c:=i+nx+1
+						var d:=c+1
+						indices.append_array(PackedInt32Array([i,b,c,b,d,c]))
+				var arrays: Array=[]
+				arrays.resize(Mesh.ARRAY_MAX)
+				arrays[Mesh.ARRAY_VERTEX]=vertices
+				arrays[Mesh.ARRAY_NORMAL]=normals
+				arrays[Mesh.ARRAY_INDEX]=indices
+				var mesh:=ArrayMesh.new()
+				mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+				mesh.surface_set_material(0,fixed_material)
+				var node:=MeshInstance3D.new()
+				node.mesh=mesh
+				fixed_root.add_child(node)
+				node.position=Vector3(corner.x*0.5,0,corner.y*0.5)-world_offset(RIDGE)
+				tiles+=1
+				triangles+=indices.size()/3
+	rows["fixed_build"]={"tiles":tiles,"triangles_total":triangles,"build_us":Time.get_ticks_usec()-began,"outer_missing_neighbor_strip_m":0.5}
+
+func fixed_sync(shader: Shader,mode: int=0) -> void:
+	runtime.surface.terrain.hide()
+	fixed_root.position=world_offset(RIDGE)-world_offset(runtime.surface.origin_sector)
+	fixed_material.shader=shader
+	for name: String in DETAILS: fixed_material.set_shader_parameter(name,load("res://voxel3d/"+name+".png"))
+	fixed_material.set_shader_parameter("terrain_v4",true)
+	fixed_material.set_shader_parameter("diagnostic_simple",false)
+	fixed_material.set_shader_parameter("grass_detail_strength",1.0)
+	fixed_material.set_shader_parameter("grass_tile_metres",2.0)
+	var keys:=PackedVector2Array()
+	keys.resize(25)
+	var i:=0
+	for k: Vector2i in runtime.surface.active:
+		keys[i]=Vector2(k-runtime.surface.origin_sector)
+		i+=1
+	fixed_material.set_shader_parameter("a1_material_ids",runtime.surface.materials)
+	fixed_material.set_shader_parameter("a1_page_keys",keys)
+	fixed_material.set_shader_parameter("a1_page_count",i)
+	fixed_material.set_shader_parameter("a1_origin_m",Vector2(runtime.surface.origin_sector)*64.0)
+	if shader==fixed_probe: fixed_material.set_shader_parameter("a1_probe_mode",mode)
+	for node: Node3D in runtime.surface.water_nodes.values(): node.visible=shader==fixed_normal
+	for j: int in range(4): await process_frame
+
+func fixed_trial(center: Vector3) -> void:
+	await frame_at(RIDGE,center,center,Vector3(17,17.4,17),24.0)
+	await set_shader(ordinary_shader)
+	await timed("native32-24")
+	await snap("native32-normal")
+	for mode: int in [1,2,3]:
+		await set_shader(debug_shader,mode)
+		await frame_at(RIDGE,center,center,Vector3.UP*60,24.0)
+		await snap("native32-probe"+str(mode))
+	await set_shader(ordinary_shader)
+	fixed_normal=fixed_shader(ordinary_shader)
+	fixed_probe=fixed_shader(debug_shader)
+	fixed_material=ShaderMaterial.new()
+	fixed_material.shader=fixed_normal
+	build_fixed()
+	await frame_at(RIDGE,center,center,Vector3(17,17.4,17),24.0)
+	await fixed_sync(fixed_normal)
+	await timed("fixed-24")
+	await snap("fixed-normal")
+	for mode: int in [1,2,3]:
+		for x: float in [0.0,12.0,24.0]:
+			await frame_at(RIDGE,center+Vector3(x,0,0),center,Vector3.UP*60,24.0)
+			await fixed_sync(fixed_probe,mode)
+			await snap("fixed-probe"+str(mode)+"-"+str(x))
+	for zoom: float in [14.0,24.0]:
+		for yaw: int in range(4):
+			await frame_at(RIDGE,center,center,Vector3(17,17.4,17).rotated(Vector3.UP,float(yaw)*PI*0.5),zoom)
+			await fixed_sync(fixed_normal)
+			await snap("fixed-"+str(int(zoom))+"-yaw"+str(yaw))
+		await frame_at(RIDGE,center,center,Vector3.UP*60,zoom)
+		await fixed_sync(fixed_normal)
+		await snap("fixed-"+str(int(zoom))+"-top")
+	for x: float in [0.0,6.0,12.0,24.0,0.0]:
+		var at:=center+Vector3(x,0,0)
+		at.y=runtime.render_height(at)
+		await frame_at(RIDGE,at,at,Vector3(17,17.4,17),24.0)
+		await fixed_sync(fixed_normal)
+		await snap("fixed-move-"+str(x)+("-return" if x==0.0 and rows.has("fixed_seen") else ""))
+		rows["fixed_seen"]=true
+	var seam:=world_offset(RIDGE)+Vector3(32.0,center.y,0.0)
+	await frame_at(RIDGE,seam,seam,Vector3.UP*60,24.0)
+	await fixed_sync(fixed_normal)
+	await snap("fixed-seam")
+	await frame_at(EAST,seam,seam,Vector3.UP*60,24.0)
+	await fixed_sync(fixed_normal)
+	await snap("fixed-seam-rebased")
+	record("fixed-rebase")
+	await frame_at(RIDGE,center,center,Vector3.UP*60,24.0)
+	await fixed_sync(fixed_normal)
+	await snap("fixed-before-edit")
+	var nav:=RIDGE*80+Vector2i(4,4)
+	check(runtime.apply_patch(nav,1),"existing edit")
+	build_fixed()
+	await fixed_sync(fixed_normal)
+	await snap("fixed-edit")
+	check(runtime.apply_patch(nav,-1),"existing restore")
+	build_fixed()
+	await fixed_sync(fixed_normal)
+	await snap("fixed-restored")
+	record("fixed-restored")
+	fixed_root.free()
+	runtime.surface.terrain.show()
+	await frame_at(RIDGE,center,center,Vector3(17,17.4,17),24.0)
+	await set_shader(ordinary_shader)
+	await timed("native32-return-24")
+
 func run() -> void:
 	out=OS.get_environment("MOTION_OUT")
 	DirAccess.make_dir_recursive_absolute(out)
@@ -218,8 +395,7 @@ func run() -> void:
 	await snap("fixed-focus-start")
 	for i: int in range(60): await process_frame
 	await snap("fixed-focus-wait")
-	for size_value: int in [32,64,128]:
-		await trial_mesh(size_value,center)
+	await fixed_trial(center)
 	var f:=FileAccess.open(out+"/report.json",FileAccess.WRITE)
 	f.store_string(JSON.stringify({"failures":failures,"base":base,"observations":rows,"runtime":runtime.statistics()}))
 	print("TAMU_MOTION_FAILURES=",failures)

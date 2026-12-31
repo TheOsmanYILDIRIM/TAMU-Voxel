@@ -35,7 +35,10 @@ jobs:
           # One-time bootstrap is permitted only from the exact green checkpoint.
           if [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             changed="$(git diff --name-only "$BEFORE" HEAD)"
-            if [ "$BEFORE" = e53e0d3c531ee1d617525d7d32d3ce3f187ae59b ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/terrain_motion.gd .github/workflows/tamu3d-integration.yml)" ]; then
+            if [ "$BEFORE" = d8b9bbd2567038bc73c0b241db3f6098150142a2 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/terrain_motion.gd .github/workflows/tamu3d-integration.yml)" ]; then
+              mode=true
+              motion=true
+            elif [ "$BEFORE" = e53e0d3c531ee1d617525d7d32d3ce3f187ae59b ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/terrain_motion.gd .github/workflows/tamu3d-integration.yml)" ]; then
               mode=true
               motion=true
             elif [ "$BEFORE" = 9d7add8d2884c2b38447fda2ad633fbcf7f9edbd ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/diagnostic_fixture.gd .github/tamu3d-integration/terrain_motion.gd .github/workflows/tamu3d-integration.yml)" ]; then
