@@ -8,6 +8,8 @@ var group_index := 0
 var initial_site_cache: Dictionary={}
 var initial_site_search:=false
 const Visual = preload("res://voxel3d/kabuk_sirti.gd")
+const VatBatch = preload("res://voxel3d/a2_kabuk_batch.gd")
+var vat_batch: VatBatch
 const S = preload("res://voxel3d/scale.gd")
 const DIRECTIONS = C.DIRECTIONS
 const SPECIES := &"core:kabuk_sirti"
@@ -508,7 +510,9 @@ func tick(dt: float,player_at: Vector3,other_threats: Dictionary = {},hurt_preda
 	return damage
 
 func render(dt: float,alpha: float,paused: bool) -> void:
-	if paused: return
+	if paused:
+		_sync_vat_batch()
+		return
 	for id: Variant in animals:
 		var a: Dictionary=animals[id]; var body: StaticBody3D=a["body"]; var visual: Visual=a["visual"]
 		var previous: Vector3=a["previous"]; var point := previous.lerp(body.position,alpha)
@@ -551,6 +555,20 @@ func render(dt: float,alpha: float,paused: bool) -> void:
 					visual.previous=visual.current; visual.blend_time=1.0
 			visual.advance_motion(pose_dt,mode,travel,turn)
 		if runtime!=null: runtime.finish_pose()
+	_sync_vat_batch()
+
+# Session-only opt-in; existing render path remains default.
+func _sync_vat_batch() -> void:
+	if not VatBatch.live_enabled:
+		if is_instance_valid(vat_batch): vat_batch.restore()
+		return
+	if not is_instance_valid(vat_batch):
+		vat_batch=VatBatch.new()
+		add_child(vat_batch)
+	var visuals:Array[Visual]=[]
+	for a:Dictionary in animals.values():
+		if is_instance_valid(a.get("visual")): visuals.append(a["visual"])
+	vat_batch.sync(visuals,true)
 
 func hurt(id: String,damage: float,attacker: Vector3,_attacker_id: String="") -> Dictionary:
 	if not animals.has(id) or damage<=0.0 or not is_finite(damage): return {"ok":false}
