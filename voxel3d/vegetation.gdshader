@@ -6,7 +6,10 @@ varying flat float palette;
 varying vec2 atlas_uv;
 varying flat vec3 leaf;
 varying flat vec3 stem;
+varying flat vec3 view_up;
 void vertex() {
+    // Camera-space up is constant over each primitive, not a per-pixel matrix multiply.
+    view_up = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
     float id = floor(INSTANCE_CUSTOM.r * 255.0 + 0.5);
     family = floor(id / 5.0);
     palette = floor(INSTANCE_CUSTOM.g * 255.0 + 0.5);
@@ -43,7 +46,7 @@ void fragment() {
     vec3 c = mix(stem, leaf, data.g / max(0.001, data.g + data.b)) * detail * 0.96 / 255.0;
     ALBEDO = OUTPUT_IS_SRGB ? clamp(c, vec3(0.0), vec3(1.0)) : pow(clamp(c, vec3(0.0), vec3(1.0)), vec3(2.2));
     // Broad foliage lighting: soften camera-facing card orientation without losing texture detail.
-    NORMAL = normalize(mix(NORMAL, normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz), 0.30));
+    NORMAL = normalize(mix(NORMAL, view_up, 0.30));
     ROUGHNESS = 1.0;
     ALPHA = data.a;
     ALPHA_SCISSOR_THRESHOLD = 0.45;
