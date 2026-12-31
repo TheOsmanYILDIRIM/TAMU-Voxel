@@ -29,6 +29,27 @@ func wait_components(max_ms: int=120000) -> void:
 		if ok: return
 		await process_frame
 	check(false,"requested components ready")
+func page_keys() -> Array:
+	var keys: Array=game.stream_pages.keys()
+	keys.append(game.active_sector)
+	keys.sort()
+	return keys
+
+func settle(max_ms: int=210000) -> void:
+	var until:=Time.get_ticks_msec()+max_ms
+	var stable:=0
+	while Time.get_ticks_msec()<until:
+		var wanted: Array=game.desired_stream_pages()
+		var ok: bool=game.stream_worker==null and not game.terrain_runtime.worker_busy() and game.stream_pages.size()==wanted.size()
+		for key: Vector2i in wanted:
+			if not game.stream_pages.has(key): ok=false
+		for p: Node in game.visible_pages_test():
+			if not p.static_ready or not p.plants_ready or (bool(game.options.mobs) and game.page_distance_sq(p.sector)<=MobConfig.SIM_FAR*MobConfig.SIM_FAR and p.ecology.is_empty()): ok=false
+		stable=stable+1 if ok else 0
+		if stable>=20: return
+		await process_frame
+	check(false,"settled fixed camera page set")
+
 func off_checks(tag: String) -> void:
 	var c: Dictionary=game.actual_counts()
 	check(c.player_visual_nodes==0 and c.old_tree_sources==0 and c.old_hybrid_meshes==0 and c.old_tree_bakes==0 and c.old_wood_bakes==0 and c.old_fallen_meshes==0 and c.old_branch_meshes==0 and c.old_tree_batches==0,"no player or old trees "+tag)
@@ -60,7 +81,19 @@ func save_state() -> Dictionary:
 func run() -> void:
 	out=OS.get_environment("DIAGNOSTIC_OUT")
 	DirAccess.make_dir_recursive_absolute(out)
+	# CI only: prove actual existing slot-like bytes survive, not merely an
+	# empty directory comparison. Never overwrite an existing path.
+	var sentinel_dir:="user://saves/diagnostic-fixture-"+str(Time.get_ticks_usec())
+	check(DirAccess.make_dir_recursive_absolute(sentinel_dir)==OK,"isolated save sentinel directory")
+	var sentinel_path:=sentinel_dir+"/state.json"
+	check(not FileAccess.file_exists(sentinel_path),"sentinel fresh path")
+	var sentinel:=FileAccess.open(sentinel_path,FileAccess.WRITE)
+	check(sentinel!=null,"sentinel opened")
+	if sentinel!=null:
+		sentinel.store_string('{"diagnostic_fixture":true,"unchanged":123}')
+		sentinel.close()
 	var saves:=save_state()
+	check(saves.has(sentinel_path),"nonempty save snapshot")
 	game=load("res://voxel3d/diagnostic_explorer.tscn").instantiate()
 	root.add_child(game)
 	await wait_ready()
@@ -81,15 +114,24 @@ func run() -> void:
 		game.top_view=false
 	game.heading=0
 	game.camera.size=24.0
-	await measure_short("all")
+	await settle()
+	var matched_pages:=page_keys()
+	var anchor: Vector3=game.player.position
+	evidence["matched_pages"]=str(matched_pages)
 	for key: String in ["trees","plants","mobs","shadows"]:
 		var mode: Dictionary={"trees":true,"plants":true,"mobs":true,"shadows":true}
+		game.set_options(mode)
+		await settle()
+		check(page_keys()==matched_pages and game.player.position==anchor,"same baseline page set and anchor "+key)
+		await measure_short("baseline-"+key)
 		mode[key]=false
 		game.set_options(mode)
-		await wait_components()
+		await settle()
+		check(page_keys()==matched_pages and game.player.position==anchor,"same off page set and anchor "+key)
 		off_checks("off-"+key)
 		await measure_short("measure-off-"+key)
 		await capture("off-"+key)
+		check(page_keys()==matched_pages and game.player.position==anchor,"same pages after sample "+key)
 	# Gray code exercises each of the 16 settings combinations.
 	for i: int in range(16):
 		var bits:=i^(i>>1)
@@ -138,12 +180,21 @@ func run() -> void:
 	off_checks("resumed-on")
 	await capture("resumed-on")
 	game.set_options({"trees":false,"plants":false,"mobs":false,"shadows":false},true)
+	# Return through the same real sector boundary; avoid water-only LOG.
+	var deadline:=Time.get_ticks_msec()+180000
+	while (game.active_sector!=Vector2i.ZERO or absf(game.player.position.x)>0.8) and Time.get_ticks_msec()<deadline:
+		game.move_anchor(Vector2(-0.8,0))
+		await process_frame
+	check(game.active_sector==Vector2i.ZERO and absf(game.player.position.x)<=0.8,"return to origin land")
+	await settle()
+	await capture("return-land")
 	game.start_measurement()
 	while game.sample_active: await process_frame
 	check(not game.saved_log_path.is_empty(),"verified log file")
 	var log: Variant=JSON.parse_string(FileAccess.get_file_as_string(game.saved_log_path)) if not game.saved_log_path.is_empty() else null
 	check(log is Dictionary and bool(log.get("complete",false)) and float(log.get("sample_seconds",0))>=15.0 and log.get("commit","")!="unavailable","real 15s report and exact commit")
-	check(save_state()==saves,"normal saves unchanged")
+	check(save_state()==saves,"normal saves unchanged including nonempty sentinel")
+	check(DirAccess.remove_absolute(sentinel_path)==OK and DirAccess.remove_absolute(sentinel_dir)==OK,"remove only fixture sentinel")
 	await capture("log-saved")
 	evidence["failures"]=failures
 	evidence["log"]=log
