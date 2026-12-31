@@ -218,15 +218,20 @@ func move_anchor(step: Vector2) -> void:
 func place_camera() -> void:
 	var at:=player.position
 	if top_view:
-		camera.position=at+Vector3.UP*55
-		camera.look_at(at,Vector3.FORWARD)
+		var eye:=at+Vector3.UP*55
+		if camera.position!=eye or camera.basis.z.dot(Vector3.UP)<0.99999:
+			camera.position=eye
+			camera.look_at(at,Vector3.FORWARD)
 	else:
 		var offset:=CAMERA_OFFSET.rotated(Vector3.UP,float(heading)*PI*0.5)
-		camera.position=at+offset
+		var eye:=at+offset
 		# Do not let a steep ridge put the free camera underground.
-		var ground:=terrain_runtime.render_height(camera.position+Vector3(active_sector.x*64.0,0,active_sector.y*64.0)) if is_instance_valid(world) else NAN
-		if is_finite(ground): camera.position.y=maxf(camera.position.y,ground+2.0)
-		camera.look_at(at+Vector3.UP*0.5)
+		var ground:=terrain_runtime.render_height(eye+Vector3(active_sector.x*64.0,0,active_sector.y*64.0)) if is_instance_valid(world) else NAN
+		if is_finite(ground): eye.y=maxf(eye.y,ground+2.0)
+		var back:=(eye-at-Vector3.UP*0.5).normalized()
+		if camera.position!=eye or camera.basis.z.dot(back)<0.99999:
+			camera.position=eye
+			camera.look_at(at+Vector3.UP*0.5)
 
 func _physics_process(delta: float) -> void:
 	if not ready_world or not bool(options.mobs): return

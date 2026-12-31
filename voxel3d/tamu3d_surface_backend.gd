@@ -17,6 +17,16 @@ const NO_FLUID: int = Rules.NO_FLUID
 const SURFACE_SHADER = preload("res://voxel3d/tamu3d_surface.gdshader")
 const WATER_SHADER = preload("res://voxel3d/tamu3d_surface_water.gdshader")
 const DETAIL_NAMES: Array[String] = ["grass_detail","rock_detail","soil_detail","sand_detail","mud_detail","gravel_detail","moss_detail","ore_mask","snow_detail","ice_detail"]
+var fixed_trial:=false
+var fixed_root: Node3D
+var fixed_shader: Shader
+var fixed_pages: Dictionary={}
+var fixed_indices:=PackedInt32Array()
+var view_syncs:=0
+var view_sync_skips:=0
+var last_view_anchor:=Vector2(INF,INF)
+var last_view_radius:=-1.0
+var last_collision_radius:=-1.0
 var terrain: Node3D
 var focus: Node3D
 var assigned_camera: Camera3D
@@ -47,14 +57,62 @@ var last_collision_snap := Vector2i(2147483647,2147483647)
 var counters: Dictionary = {"publishes":0,"stale":0,"evictions":0,"warm_hits":0,"max_cached":0,"publish_peak_us":0,"edit_us":0,"full_edit_us":0,"collision_shapes":0,"rebase_count":0,"native_resets":0,"native_region_peak":0}
 
 func _ready() -> void:
-	if not ClassDB.class_exists("Terrain3D"):
+	if not fixed_trial and not ClassDB.class_exists("Terrain3D"):
 		push_error("A1 surface requires Terrain3D 1.1.0")
 		return
 	focus = Node3D.new()
 	add_child(focus)
 	water_material = ShaderMaterial.new()
 	water_material.shader = WATER_SHADER
-	_create_native()
+	if fixed_trial:
+		fixed_root=Node3D.new()
+		fixed_root.name="FixedSurfaceTrial"
+		add_child(fixed_root)
+		fixed_shader=make_fixed_shader(SURFACE_SHADER)
+		for z: int in range(32):
+			for x: int in range(32):
+				var i:=z*33+x
+				fixed_indices.append_array(PackedInt32Array([i,i+1,i+33,i+1,i+34,i+33]))
+		water_material.set_shader_parameter("a1_origin_m",Vector2(origin_sector)*64.0)
+	else: _create_native()
+
+func renderer_ready() -> bool:
+	return is_instance_valid(fixed_root) if fixed_trial else is_instance_valid(terrain)
+
+# Exact production fragment/palette/detail logic. A page-owned R8 image
+# eliminates the 25-entry per-fragment layer scan; vertices are world-fixed.
+static func make_fixed_shader(source: Shader) -> Shader:
+	var code:=source.code
+	var start:=code.find("void vertex() {")
+	var end:=code.find("void fragment()",start)
+	var vertex: String="""void vertex() {
+	v_camera_pos = MAIN_CAM_INV_VIEW_MATRIX[3].xyz;
+	v_vertex = (MODEL_MATRIX * vec4(VERTEX,1.0)).xyz;
+	v_vertex_xz_dist = 0.0;
+	UV = v_vertex.xz * 2.0;
+	UV2 = UV;
+	a1_world_normal = normalize(mat3(MODEL_MATRIX)*NORMAL);
+	VERTEX = (VIEW_MATRIX * vec4(v_vertex,1.0)).xyz;
+	NORMAL = normalize((MODELVIEW_MATRIX * vec4(NORMAL,0.0)).xyz);
+	TANGENT = normalize((MODELVIEW_MATRIX * vec4(TANGENT,0.0)).xyz);
+	BINORMAL = normalize((MODELVIEW_MATRIX * vec4(BINORMAL,0.0)).xyz);
+}
+"""
+	if code.contains("varying float a1_probe_scale;"):
+		vertex=vertex.replace("v_vertex_xz_dist = 0.0;","v_vertex_xz_dist = 0.0; a1_probe_scale=0.5;")
+	code=code.substr(0,start)+vertex+code.substr(end)
+	start=code.find("float a1_id(")
+	end=code.find("float hash21(",start)
+	code=code.substr(0,start)+"""uniform highp sampler2D fixed_ids : filter_nearest, repeat_disable;
+uniform vec2 fixed_page_center;
+float a1_id(vec2 local_xz) {
+    ivec2 pixel=ivec2(clamp(floor((local_xz-fixed_page_center+vec2(32.0))/0.2),vec2(0.0),vec2(319.0)));
+    return floor(texelFetch(fixed_ids,pixel,0).r*255.0+0.5);
+}
+"""+code.substr(end)
+	var shader:=Shader.new()
+	shader.code=code
+	return shader
 
 func _create_native() -> void:
 	terrain = ClassDB.instantiate("Terrain3D") as Node3D
@@ -139,7 +197,7 @@ static func _smooth(sources: Dictionary, at: Vector2) -> float:
 ## CPU-only, worker-safe. facts = dictionary of immutable A2 pages keyed by
 ## global sector (self, west, north, NW halo required). edits = local nav sparse keys.
 ## No source object retained in returned page. No scene/RenderingServer access here.
-static func prepare_page(facts: Dictionary, edits: Dictionary, layer: String, sector: Vector2i, page_epoch: int) -> Dictionary:
+static func prepare_page(facts: Dictionary, edits: Dictionary, layer: String, sector: Vector2i, page_epoch: int,with_fixed_edge: bool=false) -> Dictionary:
 	if layer!="surface" or not S.valid_sector(sector) or not facts.has(sector): return {}
 	var source: Object = facts[sector]
 	var legacy: bool=source.get("legacy")
@@ -175,11 +233,42 @@ static func prepare_page(facts: Dictionary, edits: Dictionary, layer: String, se
 				var v:=Vector2i(x-160,z-160)
 				page.ids[z*320+x]=source.call("surface_type",v,_column_height(page,x,z))
 	page["region_heights"]=_region_buffers(page)
+	if with_fixed_edge:
+		# Positive edge and one forward-normal sample: exact procedural 50cm
+		# samples from 4-deep immutable neighbour halos (including diagonals).
+		# A resident edited neighbour always overrides this unloaded-edge fallback.
+		var edge:=PackedFloat32Array()
+		edge.resize(2*130+2*128)
+		for z: int in range(130):
+			for x: int in range(128,130):
+				var v:=_fixed_edge_value(facts,sector,x,z)
+				if not is_finite(v): return {}
+				edge[z*2+x-128]=v
+		for z: int in range(128,130):
+			for x: int in range(128):
+				var v:=_fixed_edge_value(facts,sector,x,z)
+				if not is_finite(v): return {}
+				edge[260+(z-128)*128+x]=v
+		page["fixed_edge"]=edge
 	page["halo"]=_water_halo(facts,sector,legacy)
 	page["water_rows"]=[]
 	_init_water_cache(page)
 	page["water"]=_water_data(page)
 	return page
+
+static func _fixed_edge_value(facts: Dictionary,sector: Vector2i,x: int,z: int) -> float:
+	var at:=Vector2(sector)*64.0-Vector2.ONE*32.0+Vector2(x,z)*STEP
+	var owner:=sector_for_world(at)
+	var raw:=_smooth(facts,at)
+	if not is_finite(raw): return NAN
+	# Match float32 smooth buffer rounding before the existing edit clamp.
+	var packed:=PackedFloat32Array([raw])
+	var delta:=0
+	var src: Object=facts.get(owner)
+	if src!=null and "edits" in src:
+		var nav:=Vector2i(floori((at.x-owner.x*64.0)/0.8+0.000001),floori((at.y-owner.y*64.0)/0.8+0.000001))
+		delta=int(src.get("edits").get(S.key(nav),0))
+	return clampf(packed[0]+delta*0.2,0.2,float(Rules.MAX_Y)*0.2)
 
 static func _column_height(page: Dictionary, x: int, z: int) -> int:
 	var nav := Vector2i(floori(float(x-160)/4.0),floori(float(z-160)/4.0))
@@ -355,6 +444,9 @@ func _region_base(sector: Vector2i) -> Vector2i:
 	return (sector-origin_sector)*2-Vector2i.ONE
 
 func _install_page(sector: Vector2i) -> void:
+	if fixed_trial:
+		_install_fixed(sector)
+		return
 	var page: Dictionary=pages[sector]
 	var base := _region_base(sector)
 	var data: Object=terrain.get("data")
@@ -401,17 +493,132 @@ func _install_water(sector: Vector2i) -> void:
 	water_nodes[sector]=node
 
 func _remove_page(sector: Vector2i) -> void:
-	var data: Object=terrain.get("data")
-	var base := _region_base(sector)
-	for z: int in range(2):
-		for x: int in range(2):
-			data.call("remove_regionl",base+Vector2i(x,z),false)
+	if fixed_trial:
+		if fixed_pages.has(sector):
+			var row: Dictionary=fixed_pages[sector]
+			row.root.free()
+			fixed_pages.erase(sector)
+	else:
+		var data: Object=terrain.get("data")
+		var base := _region_base(sector)
+		for z: int in range(2):
+			for x: int in range(2):
+				data.call("remove_regionl",base+Vector2i(x,z),false)
 	if water_nodes.has(sector):
 		var node: Node3D=water_nodes[sector]
 		remove_child(node)
 		node.queue_free()
 		water_nodes.erase(sector)
 	active.erase(sector)
+
+# Positive border ownership: east/south/SE own the shared lattice vertex.
+# Read their current region buffer when resident (including warm edits).
+func fixed_height(k: Vector2i,x: int,z: int) -> float:
+	var owner:=k+Vector2i(x>>7,z>>7)
+	var page: Dictionary=pages.get(owner,{})
+	if not page.is_empty():
+		var px:=x&127
+		var pz:=z&127
+		var buf: PackedFloat32Array=page.region_heights[(pz>>6)*2+(px>>6)]
+		return buf[(pz&63)*64+(px&63)]
+	var edge: PackedFloat32Array=pages[k].fixed_edge
+	return edge[z*2+x-128] if x>=128 else edge[260+(z-128)*128+x]
+
+func _fixed_tile(k: Vector2i,tile: Vector2i,mat: ShaderMaterial) -> ArrayMesh:
+	var verts:=PackedVector3Array()
+	var normals:=PackedVector3Array()
+	verts.resize(1089)
+	normals.resize(1089)
+	for z: int in range(33):
+		for x: int in range(33):
+			var gx:=tile.x*32+x
+			var gz:=tile.y*32+z
+			var y:=fixed_height(k,gx,gz)
+			var hx:=fixed_height(k,gx+1,gz)
+			var hz:=fixed_height(k,gx,gz+1)
+			var i:=z*33+x
+			verts[i]=Vector3(x*STEP,y,z*STEP)
+			normals[i]=Vector3(y-hx,STEP,y-hz).normalized()
+	var arrays: Array=[]
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX]=verts
+	arrays[Mesh.ARRAY_NORMAL]=normals
+	arrays[Mesh.ARRAY_INDEX]=fixed_indices
+	var mesh:=ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	mesh.surface_set_material(0,mat)
+	return mesh
+
+func _install_fixed(k: Vector2i) -> void:
+	var page: Dictionary=pages[k]
+	if not page.has("fixed_edge"):
+		push_error("A1 fixed edge missing "+str(k))
+		return
+	var mat:=ShaderMaterial.new()
+	mat.shader=fixed_shader
+	for name: String in DETAIL_NAMES: mat.set_shader_parameter(name,load("res://voxel3d/"+name+".png"))
+	mat.set_shader_parameter("terrain_v4",not legacy_palette)
+	mat.set_shader_parameter("grass_detail_strength",1.0)
+	mat.set_shader_parameter("grass_tile_metres",2.0)
+	mat.set_shader_parameter("fixed_ids",ImageTexture.create_from_image(Image.create_from_data(320,320,false,Image.FORMAT_R8,page.ids)))
+	var root:=Node3D.new()
+	fixed_root.add_child(root)
+	var tiles: Dictionary={}
+	for z: int in range(4):
+		for x: int in range(4):
+			var tile:=Vector2i(x,z)
+			var node:=MeshInstance3D.new()
+			node.mesh=_fixed_tile(k,tile,mat)
+			root.add_child(node)
+			node.position=Vector3(x*16.0-32.0,0,z*16.0-32.0)
+			tiles[tile]=node
+	fixed_pages[k]={"root":root,"mat":mat,"tiles":tiles}
+	_position_fixed(k)
+	active[k]=true
+	_install_water(k)
+	counters["fixed_tiles_built"]=int(counters.get("fixed_tiles_built",0))+16
+
+func _position_fixed(k: Vector2i) -> void:
+	var row: Dictionary=fixed_pages[k]
+	row.root.position=Vector3((k.x-origin_sector.x)*64.0,0,(k.y-origin_sector.y)*64.0)
+	row.mat.set_shader_parameter("fixed_page_center",Vector2(k-origin_sector)*64.0)
+	row.mat.set_shader_parameter("a1_origin_m",Vector2(origin_sector)*64.0)
+
+# Only tiles whose positive halo depends on a published/edited neighbour.
+# Page visibility/rebase does not touch geometry; actual edits update owner
+# and its dependent western/northern borders.
+func _fixed_changed(k: Vector2i,own: bool=false) -> void:
+	for d: Vector2i in [Vector2i.ZERO,Vector2i.LEFT,Vector2i.UP,Vector2i(-1,-1)]:
+		if d==Vector2i.ZERO and not own: continue
+		var key:=k+d
+		if not fixed_pages.has(key): continue
+		var row: Dictionary=fixed_pages[key]
+		for tile: Vector2i in row.tiles:
+			if d.x<0 and tile.x!=3: continue
+			if d.y<0 and tile.y!=3: continue
+			row.tiles[tile].mesh=_fixed_tile(key,tile,row.mat)
+			counters["fixed_tiles_built"]=int(counters.get("fixed_tiles_built",0))+1
+
+func _sync_fixed() -> void:
+	for k: Vector2i in active.keys():
+		if not _desired(k):
+			_remove_page(k)
+			warm.erase(k)
+			warm.append(k)
+	for k: Vector2i in pages:
+		if _desired(k) and not active.has(k) and active.size()<MAX_ACTIVE:
+			if warm.has(k): counters.warm_hits+=1
+			warm.erase(k)
+			_install_page(k)
+		elif not active.has(k) and not warm.has(k): warm.append(k)
+	while warm.size()>MAX_WARM:
+		var victim: Vector2i=warm.pop_front()
+		pages.erase(victim)
+		_fixed_changed(victim)
+		counters.evictions+=1
+	focus.position=local_position(anchor_m)
+	ready_after_frame=Engine.get_physics_frames()+2
+	counters.max_cached=maxi(counters.max_cached,pages.size())
 
 func _desired(sector: Vector2i) -> bool:
 	if restrict_pages and not allowed_pages.has(sector): return false
@@ -421,6 +628,9 @@ func _desired(sector: Vector2i) -> bool:
 	return maxf(d.x,d.y)<=visual_radius
 
 func _refresh_materials() -> void:
+	if fixed_trial:
+		water_material.set_shader_parameter("a1_origin_m",Vector2(origin_sector)*64.0)
+		return
 	var images: Array[Image]=[]
 	var keys:=PackedVector2Array()
 	keys.resize(MAX_ACTIVE)
@@ -476,6 +686,14 @@ func _reset_native() -> void:
 func set_game_origin(sector: Vector2i) -> void:
 	integration_origin_locked=true
 	if sector==origin_sector: return
+	if fixed_trial:
+		origin_sector=sector
+		for k: Vector2i in fixed_pages: _position_fixed(k)
+		for k: Vector2i in water_nodes: water_nodes[k].position=Vector3((k.x-origin_sector.x)*64.0,0,(k.y-origin_sector.y)*64.0)
+		_refresh_materials()
+		counters.rebase_count+=1
+		_sync_view()
+		return
 	var started:=Time.get_ticks_usec()
 	var retained: Dictionary=terrain.get("data").call("get_regions_all")
 	counters["rebase_retained_regions"]=retained.size()
@@ -486,7 +704,11 @@ func set_game_origin(sector: Vector2i) -> void:
 	counters["rebase_peak_us"]=maxi(int(counters.get("rebase_peak_us",0)),Time.get_ticks_usec()-started)
 
 func _sync_view() -> void:
-	if not is_instance_valid(terrain) or parked or disposed: return
+	if not renderer_ready() or parked or disposed: return
+	view_syncs+=1
+	if fixed_trial:
+		_sync_fixed()
+		return
 	var changed:=false
 	for k: Vector2i in active.keys():
 		if not _desired(k):
@@ -563,7 +785,7 @@ func _reconcile_water_neighbours(k: Vector2i) -> void:
 			if active.has(k+d): _install_water(k+d)
 
 func _process(_dt: float) -> void:
-	if parked or disposed or not is_instance_valid(terrain): return
+	if parked or disposed or not renderer_ready(): return
 	if not queue.is_empty():
 		var t:=Time.get_ticks_usec()
 		var p: Dictionary=queue.pop_front()
@@ -575,6 +797,7 @@ func _process(_dt: float) -> void:
 			pages[k]=p
 			_reconcile_water_neighbours(k)
 			_sync_view()
+			if fixed_trial: _fixed_changed(k)
 			counters.publishes+=1
 		counters.publish_peak_us=maxi(counters.publish_peak_us,Time.get_ticks_usec()-t)
 
@@ -582,8 +805,17 @@ func set_view(p: Vector3, visual_radius_m: float, collision_radius_m: float) -> 
 	anchor_m=p
 	visual_radius=clampf(visual_radius_m,0.0,MAX_VISUAL_RADIUS)
 	collision_radius=clampf(collision_radius_m,8.0,40.0)
-	if not is_instance_valid(terrain) or parked or disposed: return
+	if not renderer_ready() or parked or disposed: return
 	if not native_collision_enabled:
+		# Exact stationary XZ/radius fast path; publication/visibility/rebase
+		# still call _sync_view explicitly. Y does not change page membership.
+		var xz:=Vector2(p.x,p.z)
+		if xz==last_view_anchor and visual_radius==last_view_radius:
+			view_sync_skips+=1
+			focus.position=local_position(anchor_m)
+			return
+		last_view_anchor=xz
+		last_view_radius=visual_radius
 		_sync_view()
 		return
 	var c: Object=terrain.get("collision")
@@ -602,7 +834,7 @@ func set_view(p: Vector3, visual_radius_m: float, collision_radius_m: float) -> 
 ## Readiness is conservative: actual loaded page coverage with one-vertex halo,
 ## and a smaller inner disk of the native snapped collision window.
 func is_ready(bounds_m: AABB, needs_collision: bool) -> bool:
-	if parked or disposed or not is_instance_valid(terrain) or Engine.get_physics_frames()<ready_after_frame: return false
+	if parked or disposed or not renderer_ready() or Engine.get_physics_frames()<ready_after_frame: return false
 	var a:=Vector2(bounds_m.position.x,bounds_m.position.z)-Vector2.ONE*STEP
 	var b:=Vector2(bounds_m.end.x,bounds_m.end.z)+Vector2.ONE*STEP
 	var lo:=sector_for_world(a)
@@ -635,7 +867,7 @@ func apply_patch(nav_cell: Vector2i, delta: int, revision: int) -> bool:
 	var z0:=ceili((local.y*0.8+32.0)/STEP-0.00001)
 	var x1:=ceili(((local.x+1)*0.8+32.0)/STEP-0.00001)
 	var z1:=ceili(((local.y+1)*0.8+32.0)/STEP-0.00001)
-	var data: Object=terrain.get("data")
+	var data: Object=null if fixed_trial else terrain.get("data")
 	var base:=_region_base(k)
 	var dirty: Dictionary={}
 	for z: int in range(z0,z1):
@@ -647,14 +879,18 @@ func apply_patch(nav_cell: Vector2i, delta: int, revision: int) -> bool:
 			var heights: PackedFloat32Array=page.region_heights[idx]
 			heights[(z&63)*REGION+(x&63)]=value
 			page.region_heights[idx]=heights
-			data.call("set_height",pos,value)
-			dirty[base+Vector2i(x>>6,z>>6)]=true
-	for loc: Vector2i in dirty:
-		var region: Object=data.call("get_region",loc)
-		region.set("edited",true)
-		region.set("modified",true)
-	data.call("calc_height_range",true)
-	data.call("update_maps",0,false,false)
+			if not fixed_trial:
+				data.call("set_height",pos,value)
+				dirty[base+Vector2i(x>>6,z>>6)]=true
+	if fixed_trial:
+		_fixed_changed(k,true)
+	else:
+		for loc: Vector2i in dirty:
+			var region: Object=data.call("get_region",loc)
+			region.set("edited",true)
+			region.set("modified",true)
+		data.call("calc_height_range",true)
+		data.call("update_maps",0,false,false)
 	_refresh_collision()
 	counters.edit_us=Time.get_ticks_usec()-t
 	# Water stays a separate exact 20cm mesh. Rebuild only when fluid membership/depth changes.
@@ -706,8 +942,20 @@ func gameplay_height(p: Vector3) -> float:
 	return gameplay_height_voxel(S.voxel_at(p))
 
 func visual_height(p: Vector3) -> float:
-	if parked or disposed or not is_instance_valid(terrain): return NAN
-	if not active.has(sector_for_world(Vector2(p.x,p.z))): return NAN
+	if parked or disposed or not renderer_ready(): return NAN
+	var k:=sector_for_world(Vector2(p.x,p.z))
+	if not active.has(k): return NAN
+	if fixed_trial:
+		# Exact triangle interpolation of the candidate mesh (same diagonal
+		# as _fixed_tile). Gameplay voxel facts remain unchanged.
+		var uv:=(Vector2(p.x,p.z)-Vector2(k)*64.0+Vector2.ONE*32.0)/STEP
+		var q:=Vector2i(floori(uv.x),floori(uv.y))
+		var t:=uv-Vector2(q)
+		var a:=fixed_height(k,q.x,q.y)
+		var b:=fixed_height(k,q.x+1,q.y)
+		var c:=fixed_height(k,q.x,q.y+1)
+		var d:=fixed_height(k,q.x+1,q.y+1)
+		return a+(b-a)*t.x+(c-a)*t.y if t.x+t.y<=1.0 else d+(c-d)*(1.0-t.x)+(b-d)*(1.0-t.y)
 	return terrain.get("data").call("get_surface_height",local_position(p))
 
 # Traverse the exact 20cm X/Z lattice; intersect each solid column's [0,h].
@@ -768,6 +1016,7 @@ func park() -> void:
 	if is_instance_valid(terrain):
 		terrain.hide()
 		terrain.get("collision").set("mode",0)
+	if is_instance_valid(fixed_root): fixed_root.hide()
 	for node: Node3D in water_nodes.values(): node.hide()
 
 func resume() -> void:
@@ -778,6 +1027,9 @@ func resume() -> void:
 		terrain.get("collision").set("mode",1)
 		_sync_view()
 		_refresh_collision(true)
+	if is_instance_valid(fixed_root):
+		fixed_root.show()
+		_sync_view()
 	for node: Node3D in water_nodes.values(): node.show()
 
 func dispose() -> void:
@@ -791,6 +1043,8 @@ func dispose() -> void:
 	for node: Node3D in water_nodes.values(): node.queue_free()
 	water_nodes.clear()
 	if is_instance_valid(terrain): terrain.queue_free()
+	if is_instance_valid(fixed_root): fixed_root.queue_free()
+	fixed_pages.clear()
 
 func statistics() -> Dictionary:
 	var out:=counters.duplicate(true)
@@ -800,6 +1054,10 @@ func statistics() -> Dictionary:
 	out["cached"]=pages.size()
 	out["epoch"]=epoch
 	out["parked"]=parked
+	out["fixed_trial"]=fixed_trial
+	out["fixed_pages"]=fixed_pages.size()
+	out["view_syncs"]=view_syncs
+	out["view_sync_skips"]=view_sync_skips
 	out["origin_sector"]=str(origin_sector)
 	out["last_revision"]=last_revision
 	if is_instance_valid(terrain):

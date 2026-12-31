@@ -35,7 +35,10 @@ jobs:
           # One-time bootstrap is permitted only from the exact green checkpoint.
           if [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             changed="$(git diff --name-only "$BEFORE" HEAD)"
-            if [ "$BEFORE" = d8b9bbd2567038bc73c0b241db3f6098150142a2 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/terrain_motion.gd .github/workflows/tamu3d-integration.yml)" ]; then
+            if [ "$BEFORE" = 92bc994cae4e85e81c00c6facbd2d2487b55d697 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/terrain_motion.gd .github/workflows/tamu3d-integration.yml voxel3d/diagnostic_explorer.gd voxel3d/game.gd voxel3d/tamu3d_runtime.gd voxel3d/tamu3d_surface_backend.gd)" ]; then
+              mode=true
+              motion=true
+            elif [ "$BEFORE" = d8b9bbd2567038bc73c0b241db3f6098150142a2 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/terrain_motion.gd .github/workflows/tamu3d-integration.yml)" ]; then
               mode=true
               motion=true
             elif [ "$BEFORE" = e53e0d3c531ee1d617525d7d32d3ce3f187ae59b ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/terrain_motion.gd .github/workflows/tamu3d-integration.yml)" ]; then
