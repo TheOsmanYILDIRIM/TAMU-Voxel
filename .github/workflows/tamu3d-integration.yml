@@ -16,6 +16,7 @@ jobs:
       explorer_only: ${{ steps.route.outputs.explorer_only }}
       combined_only: ${{ steps.route.outputs.combined_only }}
       motion_only: ${{ steps.route.outputs.motion_only }}
+      plant_geometry_only: ${{ steps.route.outputs.plant_geometry_only }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -33,11 +34,15 @@ jobs:
           explorer=false
           combined=false
           motion=false
+          plant_geometry=false
           # Runtime, assets, shaders and ordinary workflow edits always use full CI.
           # One-time bootstrap is permitted only from the exact green checkpoint.
           if [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             changed="$(git diff --name-only "$BEFORE" HEAD)"
-            if [ "$BEFORE" = 0fb898c36683708982212366460227fecb7c2977 ] && [ "$changed" = "$(printf '%s\n' .github/workflows/tamu3d-integration.yml voxel3d/tamu3d_surface_backend.gd)" ]; then
+            if [ "$BEFORE" = 23234f6c318575b13074fd504a26580d9c031b87 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/plant_geometry.gd .github/workflows/tamu3d-integration.yml voxel3d/vegetation.gd voxel3d/vegetation.gdshader)" ]; then
+              mode=true
+              plant_geometry=true
+            elif [ "$BEFORE" = 0fb898c36683708982212366460227fecb7c2977 ] && [ "$changed" = "$(printf '%s\n' .github/workflows/tamu3d-integration.yml voxel3d/tamu3d_surface_backend.gd)" ]; then
               mode=true
               motion=true
             elif [ "$BEFORE" = 0ebb827a3dd5c74a9fc858cd209d07c52e897ffb ] && [ "$changed" = "$(printf '%s\n' .github/workflows/tamu3d-integration.yml voxel3d/tamu3d_surface_backend.gd)" ]; then
@@ -98,7 +103,43 @@ jobs:
           echo "explorer_only=$explorer" >> "$GITHUB_OUTPUT"
           echo "combined_only=$combined" >> "$GITHUB_OUTPUT"
           echo "motion_only=$motion" >> "$GITHUB_OUTPUT"
+          echo "plant_geometry_only=$plant_geometry" >> "$GITHUB_OUTPUT"
           echo "Diagnostic-only route: $mode"
+  plant-geometry:
+    needs: scope
+    if: needs.scope.outputs.plant_geometry_only == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verified engine and actual atlas import
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/plant-proof" "$RUNNER_TEMP/plant-mini/voxel3d"
+          archive=Godot_v4.7.2-stable_linux.x86_64.zip
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          echo "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  $RUNNER_TEMP/$archive" | sha512sum -c
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot-bin"
+          mini="$RUNNER_TEMP/plant-mini"
+          cp voxel3d/{vegetation.gd,vegetation.gdshader,vegetation_shadow.gdshader,vegetation_atlas.png,vegetation_atlas.png.import,scale.gd} "$mini/voxel3d/"
+          cp .github/tamu3d-integration/plant_geometry.gd "$mini/probe.gd"
+          printf 'config_version=5\n[application]\nconfig/name="A1 plant geometry"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\nlights_and_shadows/directional_shadow/size=1024\n' > "$mini/project.godot"
+          git rev-parse HEAD > "$RUNNER_TEMP/plant-proof/commit.txt"
+          godot="$RUNNER_TEMP/godot-bin/Godot_v4.7.2-stable_linux.x86_64"
+          timeout 60 "$godot" --headless --editor --path "$mini" --import 2>&1 | tee "$RUNNER_TEMP/plant-proof/import.log"
+          ! grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR' "$RUNNER_TEMP/plant-proof/import.log"
+          A1_PLANT_OUT="$RUNNER_TEMP/plant-proof" timeout 360 python -u .github/tamu3d-integration/fail_fast.py xvfb-run -a -s "-screen 0 540x960x24" "$godot" --path "$mini" --resolution 540x960 --windowed --rendering-method gl_compatibility --disable-vsync --audio-driver Dummy -s res://probe.gd 2>&1 | tee "$RUNNER_TEMP/plant-proof/run.log"
+          grep -Fx 'A1_PLANT_FAILURES=0' "$RUNNER_TEMP/plant-proof/run.log"
+          ! grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|A1_PLANT_FAIL |(^| )ERROR:' "$RUNNER_TEMP/plant-proof/run.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TAMU-plant-geometry-proof
+          path: ${{ runner.temp }}/plant-proof/
+          if-no-files-found: error
+
   terrain-motion:
     needs: scope
     if: needs.scope.outputs.motion_only == 'true'
@@ -162,7 +203,7 @@ jobs:
 
   surface-diagnostic:
     needs: scope
-    if: needs.scope.outputs.diagnostic_only == 'true' && needs.scope.outputs.prebake_only != 'true' && needs.scope.outputs.northern_only != 'true' && needs.scope.outputs.explorer_only != 'true' && needs.scope.outputs.motion_only != 'true'
+    if: needs.scope.outputs.diagnostic_only == 'true' && needs.scope.outputs.prebake_only != 'true' && needs.scope.outputs.northern_only != 'true' && needs.scope.outputs.explorer_only != 'true' && needs.scope.outputs.motion_only != 'true' && needs.scope.outputs.plant_geometry_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

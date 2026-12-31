@@ -1,6 +1,10 @@
 shader_type spatial;
 render_mode cull_disabled, diffuse_lambert, specular_disabled;
 uniform sampler2D atlas : filter_linear_mipmap, repeat_disable;
+// All 15 atlas IDs share one topology/material; only their conservative
+// per-row horizontal envelope differs. The original bent pool is untouched.
+uniform bool trim_cards = false;
+uniform vec2 trim_bounds[60];
 varying flat float family;
 varying flat float palette;
 varying vec2 atlas_uv;
@@ -14,7 +18,14 @@ void vertex() {
     family = floor(id / 5.0);
     palette = floor(INSTANCE_CUSTOM.g * 255.0 + 0.5);
     vec2 cell = vec2(mod(id, 5.0), family);
-    atlas_uv = (cell * 128.0 + vec2(8.5) + UV * 111.0) / vec2(640.0, 384.0);
+    vec2 source_uv = UV;
+    if (trim_cards) {
+        int row = int(floor(UV.y * 3.0 + 0.5));
+        vec2 span = trim_bounds[int(id) * 4 + row];
+        source_uv.x = mix(span.x, span.y, UV.x);
+        VERTEX.xz += vec2(NORMAL.z, -NORMAL.x) * (source_uv.x - UV.x);
+    }
+    atlas_uv = (cell * 128.0 + vec2(8.5) + source_uv * 111.0) / vec2(640.0, 384.0);
     vec3 short_base = vec3(122.0, 135.0, 64.0);
     vec3 tall_base = vec3(105.0, 125.0, 56.0);
     vec3 dry_base = vec3(169.0, 153.0, 81.0);

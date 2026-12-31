@@ -34,6 +34,57 @@ var palettes := FastNoiseLite.new()
 var world_ref: Variant
 var build_cursor := 100
 static var bulk_default:=false
+# Opt-in diagnostic candidate; the accepted 4-triangle cards are default.
+static var silhouette_default:=false
+static var render_batch_cells_default:=REGION_CELLS
+static var silhouette_profiles:=PackedVector2Array()
+const SILHOUETTE_SEGMENTS:=3
+var silhouette_cards:=false
+var render_batch_cells:=REGION_CELLS
+var silhouette_area_ratio:=1.0
+
+# Derive conservative coverage from every mip of the actual lossless atlas.
+# A bilinear/trilinear result >= .45 requires at least one supporting texel
+# >= .45. Its footprint extends one texel from the center in both axes.
+# Every band's two boundaries contain the full band footprint, so remapping
+# UV and XY together preserves the original sampled plane without clipping.
+static func atlas_profiles() -> PackedVector2Array:
+	if silhouette_profiles.size()==15*(SILHOUETTE_SEGMENTS+1): return silhouette_profiles
+	var image:=ATLAS.get_image()
+	if image==null or image.get_format()!=Image.FORMAT_RGBA8 or image.get_size()!=Vector2i(640,384): return PackedVector2Array()
+	var bytes:=image.get_data()
+	var bounds:=PackedVector2Array()
+	for id: int in range(15):
+		var bands:=PackedVector2Array()
+		bands.resize(SILHOUETTE_SEGMENTS)
+		for j: int in range(SILHOUETTE_SEGMENTS): bands[j]=Vector2(1,0)
+		var offset:=Vector2(128*(id%5)+8.5,128*floori(float(id)/5.0)+8.5)
+		for mip: int in range(image.get_mipmap_count()+1):
+			var width:=maxi(1,640>>mip)
+			var height:=maxi(1,384>>mip)
+			var base_byte:=image.get_mipmap_offset(mip)
+			var first:=Vector2i((offset/Vector2(640,384)*Vector2(width,height)-Vector2.ONE*2.0).floor()).max(Vector2i.ZERO)
+			var last:=Vector2i(((offset+Vector2.ONE*111.0)/Vector2(640,384)*Vector2(width,height)+Vector2.ONE*2.0).ceil()).min(Vector2i(width-1,height-1))
+			for y: int in range(first.y,last.y+1):
+				var low_y:=((float(y)-0.5)*384.0/height-offset.y)/111.0-0.001
+				var high_y:=((float(y)+1.5)*384.0/height-offset.y)/111.0+0.001
+				if high_y<0.0 or low_y>1.0: continue
+				for x: int in range(first.x,last.x+1):
+					if bytes[base_byte+(y*width+x)*4+3]<115: continue
+					var lo:=clampf(((float(x)-0.5)*640.0/width-offset.x)/111.0-0.001,0.0,1.0)
+					var hi:=clampf(((float(x)+1.5)*640.0/width-offset.x)/111.0+0.001,0.0,1.0)
+					for j: int in range(SILHOUETTE_SEGMENTS):
+						if high_y<float(j)/SILHOUETTE_SEGMENTS or low_y>float(j+1)/SILHOUETTE_SEGMENTS: continue
+						bands[j]=Vector2(minf(bands[j].x,lo),maxf(bands[j].y,hi))
+		for j: int in range(SILHOUETTE_SEGMENTS+1):
+			var span:=Vector2(1,0)
+			for band: int in [j-1,j]:
+				if band<0 or band>=SILHOUETTE_SEGMENTS: continue
+				if bands[band].x<=bands[band].y: span=Vector2(minf(span.x,bands[band].x),maxf(span.y,bands[band].y))
+			if span.x>span.y: span=Vector2(0.499,0.501)
+			bounds.append(span)
+	silhouette_profiles=bounds
+	return bounds
 var bulk_upload:=false
 var publish_usec:=0
 var publish_peak_usec:=0
@@ -63,13 +114,30 @@ static func write_transform(buffer: PackedFloat32Array, offset: int, tr: Transfo
 func build(world: Variant,incremental: bool=false) -> void:
 	world_ref = world
 	bulk_upload=bulk_default
+	render_batch_cells=render_batch_cells_default if render_batch_cells_default in [4,8,16] else REGION_CELLS
+	silhouette_cards=silhouette_default
 	publish_usec=0
 	publish_peak_usec=0
 	var material := ShaderMaterial.new()
 	material.shader = preload("res://voxel3d/vegetation.gdshader")
 	material.set_shader_parameter("atlas", ATLAS)
-	static_mesh = card_mesh(1,true)
-	static_mesh.surface_set_material(0,material)
+	var profiles:=atlas_profiles() if silhouette_cards else PackedVector2Array()
+	silhouette_cards=silhouette_cards and profiles.size()==15*(SILHOUETTE_SEGMENTS+1)
+	static_mesh = card_mesh(SILHOUETTE_SEGMENTS if silhouette_cards else 1,true)
+	if silhouette_cards:
+		var trimmed:=material.duplicate() as ShaderMaterial
+		trimmed.set_shader_parameter("trim_cards",true)
+		trimmed.set_shader_parameter("trim_bounds",profiles)
+		static_mesh.surface_set_material(0,trimmed)
+		var area:=0.0
+		for id: int in range(15):
+			for j: int in range(SILHOUETTE_SEGMENTS):
+				var a:=profiles[id*(SILHOUETTE_SEGMENTS+1)+j]
+				var b:=profiles[id*(SILHOUETTE_SEGMENTS+1)+j+1]
+				area+=(a.y-a.x+b.y-b.x)*0.5/SILHOUETTE_SEGMENTS
+		silhouette_area_ratio=area/15.0
+	else:
+		static_mesh.surface_set_material(0,material)
 	curved_mesh = card_mesh(4,true)
 	curved_mesh.surface_set_material(0,material)
 	shadow_mesh = PlaneMesh.new()
@@ -161,6 +229,31 @@ func build_region(region: Vector2i) -> void:
 			data.append({"transform":tr,"id":id,"family":family,"palette":palette,"yaw":yaw,"width":width,"height":height,"region":region,"slot":keys.size()-1})
 			family_counts[family]+=1
 	if keys.is_empty(): return
+	if render_batch_cells==REGION_CELLS:
+		_publish_batch(region,keys,data)
+		return
+	# Preserve the approved generator's original 16-cell RNG sequence.
+	# Only render membership changes; records keep their original world keys.
+	var groups: Dictionary={}
+	for i: int in range(keys.size()):
+		var key:=keys[i]
+		var group:=Vector2i(floori(float(key.x)/render_batch_cells),floori(float(key.y)/render_batch_cells))
+		if not groups.has(group): groups[group]={"keys":[],"data":[]}
+		var row: Dictionary=groups[group]
+		var item: Dictionary=data[i]
+		item.region=group
+		item.slot=row.keys.size()
+		row.keys.append(key)
+		row.data.append(item)
+	for group: Vector2i in groups:
+		var row: Dictionary=groups[group]
+		var gkeys: Array[Vector2i]=[]
+		var gdata: Array[Dictionary]=[]
+		gkeys.assign(row.keys)
+		gdata.assign(row.data)
+		_publish_batch(group,gkeys,gdata)
+
+func _publish_batch(region: Vector2i,keys: Array[Vector2i],data: Array[Dictionary]) -> void:
 	var publish_start:=Time.get_ticks_usec()
 	var cards := make_batch(static_mesh,keys.size(),true)
 	var shadows := make_batch(shadow_mesh,keys.size(),false)
@@ -221,17 +314,21 @@ func rebuild_near(nav: Vector2i, extent: int) -> void:
 	for z: int in range(a.y,b.y+1):
 		for x: int in range(a.x,b.x+1):
 			var region := Vector2i(x,z)
-			if batches.has(region):
-				var batch: Dictionary=batches[region]
-				for key: Vector2i in batch["keys"]:
-					if active.has(key): release(key)
-					family_counts[records[key].family]-=1
-					grazed.erase(key)
-					records.erase(key)
-					plant_count-=1
-				batch.cards.free()
-				batch.shadows.free()
-				batches.erase(region)
+			var split:=floori(float(REGION_CELLS)/render_batch_cells)
+			for sz: int in range(split):
+				for sx: int in range(split):
+					var group:=region*split+Vector2i(sx,sz)
+					if not batches.has(group): continue
+					var batch: Dictionary=batches[group]
+					for key: Vector2i in batch["keys"]:
+						if active.has(key): release(key)
+						family_counts[records[key].family]-=1
+						grazed.erase(key)
+						records.erase(key)
+						plant_count-=1
+					batch.cards.free()
+					batch.shadows.free()
+					batches.erase(group)
 			if absi(x)<=5 and absi(z)<=5 and x<5 and z<5: build_region(region)
 
 func visible_plant(item: Dictionary, camera: Camera3D) -> bool:
