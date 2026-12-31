@@ -13,6 +13,7 @@ jobs:
       diagnostic_only: ${{ steps.route.outputs.diagnostic_only }}
       prebake_only: ${{ steps.route.outputs.prebake_only }}
       northern_only: ${{ steps.route.outputs.northern_only }}
+      explorer_only: ${{ steps.route.outputs.explorer_only }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -27,11 +28,15 @@ jobs:
           mode=false
           prebake=false
           northern=false
+          explorer=false
           # Runtime, assets, shaders and ordinary workflow edits always use full CI.
           # One-time bootstrap is permitted only from the exact green checkpoint.
           if [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             changed="$(git diff --name-only "$BEFORE" HEAD)"
-            if [ "$BEFORE" = 5421efb904df5b75d734c5cec616aab48fb7c1ab ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/northern_bake.gd .github/workflows/tamu3d-integration.yml)" ]; then
+            if [ -n "$changed" ] && ! printf '%s\n' "$changed" | grep -Evq '^((voxel3d/diagnostic_(explorer\.(gd|tscn)|page\.gd))|\.github/tamu3d-integration/diagnostic_fixture\.gd|\.github/workflows/tamu3d-integration\.yml)$' && printf '%s\n' "$changed" | grep -Eq '^(voxel3d/diagnostic_|\.github/tamu3d-integration/diagnostic_fixture)'; then
+              mode=true
+              explorer=true
+            elif [ "$BEFORE" = 5421efb904df5b75d734c5cec616aab48fb7c1ab ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/northern_bake.gd .github/workflows/tamu3d-integration.yml)" ]; then
               mode=true
               northern=true
             elif [ "$BEFORE" = b48d91cd4628e361fc26b0ad35df354ce5568653 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/northern_bake.gd .github/tamu3d-integration/northern_fixture.gd .github/workflows/tamu3d-integration.yml voxel3d/voxel_trees.gd voxel3d/world.gd)" ]; then
@@ -58,10 +63,11 @@ jobs:
           echo "diagnostic_only=$mode" >> "$GITHUB_OUTPUT"
           echo "prebake_only=$prebake" >> "$GITHUB_OUTPUT"
           echo "northern_only=$northern" >> "$GITHUB_OUTPUT"
+          echo "explorer_only=$explorer" >> "$GITHUB_OUTPUT"
           echo "Diagnostic-only route: $mode"
   surface-diagnostic:
     needs: scope
-    if: needs.scope.outputs.diagnostic_only == 'true' && needs.scope.outputs.prebake_only != 'true' && needs.scope.outputs.northern_only != 'true'
+    if: needs.scope.outputs.diagnostic_only == 'true' && needs.scope.outputs.prebake_only != 'true' && needs.scope.outputs.northern_only != 'true' && needs.scope.outputs.explorer_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -255,6 +261,185 @@ jobs:
           name: TAMU3D-Northern-pilot
           path: ${{ runner.temp }}/integration/
           if-no-files-found: error
+
+  diagnostic-explorer:
+    needs: scope
+    if: needs.scope.outputs.explorer_only == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install verified Godot and Terrain3D, no Voxel Tools
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/integration"
+          archive=Godot_v4.7.2-stable_linux.x86_64.zip
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          echo "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  $RUNNER_TEMP/$archive" | sha512sum -c
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot-bin"
+          mv "$RUNNER_TEMP/godot-bin/Godot_v4.7.2-stable_linux.x86_64" "$RUNNER_TEMP/godot-bin/godot"
+          chmod +x "$RUNNER_TEMP/godot-bin/godot"
+          echo "$RUNNER_TEMP/godot-bin" >> "$GITHUB_PATH"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/terrain.zip" https://github.com/TokisanGames/Terrain3D/releases/download/v1.1.0-stable/Terrain3D_v1.1.0-stable.zip
+          echo "51b78bc758f5759cbc8eaaab14e5cf4e8661717e265fdd760f5abf945f15b243  $RUNNER_TEMP/terrain.zip" | sha256sum -c
+          unzip -q "$RUNNER_TEMP/terrain.zip" -d "$RUNNER_TEMP/terrain-release"
+          mkdir -p addons
+          test ! -d addons/zylann.voxel
+          extension=$(find "$RUNNER_TEMP/terrain-release" -name terrain.gdextension -print -quit)
+          test -n "$extension"
+          cp -a "$(dirname "$extension")" addons/terrain_3d
+          git rev-parse HEAD > "$RUNNER_TEMP/integration/commit.txt"
+          python .github/tamu3d-integration/prepare.py "$RUNNER_TEMP/integration/oracle-only"
+          cp .github/tamu3d-integration/probe.gd voxel3d/tests/tamu3d_integration_probe.gd
+      - name: First runtime import (before expensive asset bakes)
+        run: |
+          set -euo pipefail
+          timeout 300 godot --headless --editor --path . --import 2>&1 | tee "$RUNNER_TEMP/integration/import.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed loading resource|Failed to load GDExtension' "$RUNNER_TEMP/integration/import.log"; then exit 1; fi
+      - name: Check runtime dependency graph with project autoloads
+        run: |
+          set -euo pipefail
+          cp .github/tamu3d-integration/check_runtime.gd voxel3d/tests/tamu3d_check_runtime.gd
+          timeout 90 godot --headless --path . -s res://voxel3d/tests/tamu3d_check_runtime.gd 2>&1 | tee "$RUNNER_TEMP/integration/check-runtime.log"
+          grep -Fx 'TAMU3D_RUNTIME_GRAPH_OK' "$RUNNER_TEMP/integration/check-runtime.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|Compile Error|Failed loading resource|Failed to load script' "$RUNNER_TEMP/integration/check-runtime.log"; then exit 1; fi
+      - name: Assemble approved C03 offline mesh
+        run: python tools/assemble_taskabuk_mesh.py
+      - name: Bake native O01 source animations
+        run: |
+          set -euo pipefail
+          python -m pip install numpy scipy numba Pillow opencv-python-headless
+          python tools/bake_terrain_noise.py
+          python tools/bake_o01.py
+          test -s voxel3d/data/o01_actions.zip
+          python tools/bake_defense.py --check
+          python tools/bake_ambient.py
+          python tools/bake_kabuk_sirti.py
+          OPENBLAS_NUM_THREADS=1 python tools/kabuk_sirti/bake_hy3d.py tools/kabuk_sirti/approved_hy3d_800.glb voxel3d/data/kabuk_sirti_animation.zip tools/kabuk_sirti/approved_hy3d_800_etc2.ktx "$RUNNER_TEMP/kabuk-hy3d"
+          cp "$RUNNER_TEMP/kabuk-hy3d/kabuk_sirti_hy3d.zip" voxel3d/data/kabuk_sirti_hy3d.zip
+          test -s voxel3d/data/kabuk_sirti_hy3d.zip
+          test -s voxel3d/data/kabuk_sirti_animation.zip
+          python tools/bake_iz_avcisi.py
+          test -s voxel3d/data/iz_avcisi_animation.zip
+          node tools/kirikdis/bake_v6.js tools/kirikdis/approved_v6_512.glb "$RUNNER_TEMP/kirikdis-v6-check.zip"
+          cmp "$RUNNER_TEMP/kirikdis-v6-check.zip" voxel3d/data/kirikdis_v6.zip
+          python tools/kirikdis/validate_v7.py
+          python tools/bake_fisilti_tavsani.py
+          test -s voxel3d/data/fisilti_tavsani_animation.zip
+      - name: Reimport approved asset banks
+        run: |
+          set -euo pipefail
+          timeout 240 godot --headless --editor --path . --import 2>&1 | tee "$RUNNER_TEMP/integration/asset-import.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed loading resource' "$RUNNER_TEMP/integration/asset-import.log"; then exit 1; fi
+      - name: Stage exact approved native-only tree library
+        uses: actions/download-artifact@v4
+        with:
+          name: TAMU3D-Northern-pilot
+          run-id: 52837388815
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/native-approved
+      - name: Stage isolated test entry and source identity
+        run: |
+          set -euo pipefail
+          test "$(cat "$RUNNER_TEMP/native-approved/commit.txt")" = a5c94e52ad3cc913cf467e9f622f8629edd6d533
+          mkdir -p voxel3d/baked "$RUNNER_TEMP/diagnostic"
+          cp "$RUNNER_TEMP/native-approved/northern-pilot.res" voxel3d/baked/
+          test "$(find voxel3d/baked -name '*-color.res' -o -name '*-shadow.res' -o -path '*/tree-source/*' | wc -l)" = 0
+          printf '{"commit":"%s"}\n' "$(git rev-parse HEAD)" > voxel3d/data/diagnostic_commit.json
+          cp .github/tamu3d-integration/diagnostic_fixture.gd voxel3d/tests/tamu3d_diagnostic_fixture.gd
+          # Staging-only launcher/package: no production save namespace or main-scene mutation in git.
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('project.godot'); s=p.read_text(); assert 'res://voxel3d/boot.tscn' in s
+          s=s.replace('res://voxel3d/boot.tscn','res://voxel3d/diagnostic_explorer.tscn').replace('TAMU Voxel 3D Wilderness','TAMU Arazi Testi')
+          p.write_text(s)
+          p=Path('export_presets.cfg'); s=p.read_text()
+          assert 'com.avenox.tamu.voxel3d.terrain3d.candidate' in s
+          s=s.replace('com.avenox.tamu.voxel3d.terrain3d.candidate','com.avenox.tamu.voxel3d.diagnostic').replace('TAMU Terrain3D Aday','TAMU Arazi Testi')
+          prefix='exclude_filter="'
+          assert s.count(prefix)==1
+          s=s.replace(prefix,prefix+'voxel3d/data/oak_hybrid_*.json,voxel3d/data/pine_hybrid_*.json,voxel3d/data/oak_??_age*.json,voxel3d/data/pine_??_age*.json,voxel3d/data/birch_??_age*.json,voxel3d/data/willow_??_age*.json,voxel3d/baked/tree-source/**,')
+          p.write_text(s)
+          PY
+          timeout 240 godot --headless --editor --path . --import 2>&1 | tee "$RUNNER_TEMP/diagnostic/import.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|Failed loading resource' "$RUNNER_TEMP/diagnostic/import.log"; then exit 1; fi
+      - name: Actual GL diagnostic scene and independent toggles
+        run: |
+          set -euo pipefail
+          export DIAGNOSTIC_OUT="$RUNNER_TEMP/diagnostic"
+          timeout 900 python -u .github/tamu3d-integration/fail_fast.py xvfb-run -a -s "-screen 0 540x960x24" godot --path . --resolution 540x960 --windowed --audio-driver Dummy --disable-vsync -s res://voxel3d/tests/tamu3d_diagnostic_fixture.gd 2>&1 | tee "$DIAGNOSTIC_OUT/run.log"
+          grep -Fx 'TAMU_DIAGNOSTIC_FAILURES=0' "$DIAGNOSTIC_OUT/run.log"
+          test -s "$DIAGNOSTIC_OUT/fixture.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TAMU-diagnostic-GL-evidence
+          path: ${{ runner.temp }}/diagnostic/
+          if-no-files-found: error
+      - name: Install verified official Android export template
+        run: |
+          set -euo pipefail
+          archive=Godot_v4.7.2-stable_export_templates.tpz
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          printf '%s  %s\n' f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011 "$RUNNER_TEMP/$archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/godot-template-extract" "$HOME/.local/share/godot/export_templates/4.7.2.stable"
+          unzip -q "$RUNNER_TEMP/$archive" 'templates/android_debug.apk' -d "$RUNNER_TEMP/godot-template-extract"
+          install -m 0644 "$RUNNER_TEMP/godot-template-extract/templates/android_debug.apk" "$HOME/.local/share/godot/export_templates/4.7.2.stable/android_debug.apk"
+          test -s "$HOME/.local/share/godot/export_templates/4.7.2.stable/android_debug.apk"
+
+      - name: Set up Android SDK command-line tools
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
+
+      - name: Prepare Android SDK and debug signing key
+        run: |
+          set -euo pipefail
+          test -n "${ANDROID_HOME:-}"
+          test -d "$ANDROID_HOME"
+          export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          command -v sdkmanager
+          command -v adb
+          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          mkdir -p "$HOME/.local/share/godot/keystores"
+          if [ ! -s "$HOME/.local/share/godot/keystores/debug.keystore" ]; then
+            keytool -genkeypair -v -keystore "$HOME/.local/share/godot/keystores/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Export isolated Android test APK and verify exact resources
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/diagnostic-apk"
+          apk="$RUNNER_TEMP/diagnostic-apk/TAMU-Arazi-Testi.apk"
+          godot --headless --path . --export-debug "Android Debug" "$apk" 2>&1 | tee "$RUNNER_TEMP/diagnostic-apk/export.log"
+          if grep -Eq 'SCRIPT ERROR|Parse Error|Failed loading resource' "$RUNNER_TEMP/diagnostic-apk/export.log"; then exit 1; fi
+          test -s "$apk"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/diagnostic-apk/files.txt"
+          unzip -p "$apk" assets/voxel3d/baked/northern-pilot.res | cmp - voxel3d/baked/northern-pilot.res
+          unzip -p "$apk" assets/voxel3d/data/diagnostic_commit.json | cmp - voxel3d/data/diagnostic_commit.json
+          if grep -E 'assets/voxel3d/baked/(tree-source/|.*-(color|shadow|wood_color|wood_shadow)\.res$)|assets/voxel3d/data/(oak_hybrid_|pine_hybrid_|(oak|pine|birch|willow)_[0-9][0-9]_age).*\.json$|^lib/(armeabi-v7a|x86|x86_64)/|^lib/arm64-v8a/[^/]*voxel[^/]*\.so$' "$RUNNER_TEMP/diagnostic-apk/files.txt"; then exit 1; fi
+          grep -Ei '^lib/arm64-v8a/[^/]*terrain[^/]*\.so$' "$RUNNER_TEMP/diagnostic-apk/files.txt"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | tee "$RUNNER_TEMP/diagnostic-apk/badging.txt"
+          grep -F "package: name='com.avenox.tamu.voxel3d.diagnostic'" "$RUNNER_TEMP/diagnostic-apk/badging.txt"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/diagnostic-apk/signature.txt"
+          grep -F 'Verified using v2 scheme (APK Signature Scheme v2): true' "$RUNNER_TEMP/diagnostic-apk/signature.txt"
+          grep -F 'Verified using v3 scheme (APK Signature Scheme v3): true' "$RUNNER_TEMP/diagnostic-apk/signature.txt"
+          git rev-parse HEAD > "$RUNNER_TEMP/diagnostic-apk/commit.txt"
+          sha256sum "$apk" > "$RUNNER_TEMP/diagnostic-apk/SHA256SUMS"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TAMU-Arazi-Testi-${{ github.sha }}
+          path: ${{ runner.temp }}/diagnostic-apk/
+          if-no-files-found: error
+          retention-days: 14
 
   candidate:
     needs: scope

@@ -1,0 +1,153 @@
+extends SceneTree
+const Explorer=preload("res://voxel3d/diagnostic_explorer.gd")
+var game: Explorer
+var out: String
+var failures:=0
+var evidence: Dictionary={}
+func _initialize() -> void: call_deferred("run")
+func check(ok: bool,why: String) -> void:
+	if not ok:
+		failures+=1
+		push_error("INTEGRATION_FAIL "+why)
+func capture(tag: String) -> void:
+	await RenderingServer.frame_post_draw
+	check(root.get_texture().get_image().save_png(out+"/"+tag+".png")==OK,"capture "+tag)
+func wait_ready(max_ms: int=180000) -> void:
+	var until:=Time.get_ticks_msec()+max_ms
+	while Time.get_ticks_msec()<until:
+		if game.ready_world and game.first_ready_us>0: return
+		await process_frame
+	check(false,"initial world ready")
+func wait_components(max_ms: int=120000) -> void:
+	var until:=Time.get_ticks_msec()+max_ms
+	while Time.get_ticks_msec()<until:
+		var ok:=true
+		for p: Node in game.visible_pages_test():
+			if not p.plants_ready or (bool(game.options.mobs) and game.page_distance_sq(p.sector)<=game.MobConfig.SIM_FAR*game.MobConfig.SIM_FAR and p.ecology.is_empty()): ok=false
+		if ok: return
+		await process_frame
+	check(false,"requested components ready")
+func off_checks(tag: String) -> void:
+	var c:=game.actual_counts()
+	check(c.player_visual_nodes==0 and c.old_tree_sources==0 and c.old_hybrid_meshes==0 and c.old_tree_bakes==0 and c.old_wood_bakes==0 and c.old_fallen_meshes==0 and c.old_branch_meshes==0 and c.old_tree_batches==0,"no player or old trees "+tag)
+	if not bool(game.options.trees): check(c.native_instances==0 and c.native_groups==0 and game.VoxelTrees.northern_library==null,"tree nodes and library released "+tag)
+	if not bool(game.options.plants): check(c.plants==0 and c.plant_batches==0 and c.plant_pools==0 and c.ground_decor==0 and c.plant_shadow_batches_visible==0,"no plant work "+tag)
+	if not bool(game.options.mobs): check(c.mob_actors==0 and c.mob_providers==0 and c.mob_bodies==0 and c.nav_jobs==0 and c.nav_pending==0 and c.nav_indices_running==0,"no mob/nav work "+tag)
+	if not bool(game.options.shadows): check(not game.sun.shadow_enabled and c.plant_shadow_batches_visible==0,"shadows off "+tag)
+	evidence[tag]=c
+func measure_short(tag: String) -> void:
+	for i: int in range(15): await RenderingServer.frame_post_draw
+	var times: Array[float]=[]
+	var draws: Array[float]=[]
+	var tris: Array[float]=[]
+	for i: int in range(50):
+		var start:=Time.get_ticks_usec()
+		await RenderingServer.frame_post_draw
+		times.append(float(Time.get_ticks_usec()-start)/1000.0)
+		draws.append(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+		tris.append(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
+	times.sort(); draws.sort(); tris.sort()
+	evidence[tag]={"p50":times[25],"p95":times[47],"draw_p50":draws[25],"tri_p50":tris[25],"counts":game.actual_counts()}
+func save_state() -> Dictionary:
+	var result: Dictionary={}
+	for dir: String in DirAccess.get_directories_at("user://saves"):
+		for file: String in DirAccess.get_files_at("user://saves/"+dir):
+			var path:="user://saves/"+dir+"/"+file
+			result[path]=FileAccess.get_sha256(path)
+	return result
+func run() -> void:
+	out=OS.get_environment("DIAGNOSTIC_OUT")
+	DirAccess.make_dir_recursive_absolute(out)
+	var saves:=save_state()
+	game=load("res://voxel3d/diagnostic_explorer.tscn").instantiate()
+	root.add_child(game)
+	await wait_ready()
+	await wait_components()
+	off_checks("default")
+	check(game.actual_counts().native_instances>0 and game.actual_counts().plants>0 and game.actual_counts().mob_actors>0,"actual native tree plant and mob content")
+	await capture("ui-default")
+	game.settings_box.hide()
+	for zoom: float in [14.0,24.0]:
+		game.camera.size=zoom
+		for yaw: int in range(4):
+			game.heading=yaw
+			await process_frame
+			await capture("all-"+str(int(zoom))+"-yaw"+str(yaw))
+		game.top_view=true
+		await process_frame
+		await capture("all-"+str(int(zoom))+"-top")
+		game.top_view=false
+	game.heading=0
+	game.camera.size=24.0
+	await measure_short("all")
+	for key: String in ["trees","plants","mobs","shadows"]:
+		var mode: Dictionary={"trees":true,"plants":true,"mobs":true,"shadows":true}
+		mode[key]=false
+		game.set_options(mode)
+		await wait_components()
+		off_checks("off-"+key)
+		await measure_short("measure-off-"+key)
+		await capture("off-"+key)
+	# Gray code exercises each of the 16 settings combinations.
+	for i: int in range(16):
+		var bits:=i^(i>>1)
+		var mode: Dictionary={}
+		var names:=["trees","plants","mobs","shadows"]
+		for j: int in range(4): mode[names[j]]=bool(bits&(1<<j))
+		game.set_options(mode)
+		await wait_components()
+		off_checks("combo-"+str(bits))
+	game.set_options({"trees":false,"plants":false,"mobs":false,"shadows":false},true)
+	await process_frame
+	var before:=game.actual_counts()
+	for i: int in range(5): await process_frame
+	var after:=game.actual_counts()
+	check(before.mob_tick_calls==after.mob_tick_calls and before.mob_render_calls==after.mob_render_calls and before.plant_tick_calls==after.plant_tick_calls,"off actual work does not advance")
+	for zoom: float in [14.0,24.0]:
+		game.camera.size=zoom
+		for yaw: int in range(4):
+			game.heading=yaw
+			await process_frame
+			await capture("terrain-"+str(int(zoom))+"-yaw"+str(yaw))
+		game.top_view=true
+		await process_frame
+		await capture("terrain-"+str(int(zoom))+"-top")
+		game.top_view=false
+	game.heading=0
+	# Free camera movement across real sector boundary; no character or path.
+	var until:=Time.get_ticks_msec()+180000
+	while game.active_sector==Vector2i.ZERO and Time.get_ticks_msec()<until:
+		game.move_anchor(Vector2(0.8,0))
+		await process_frame
+	check(game.active_sector==Vector2i(1,0),"east free-camera cross")
+	off_checks("new-sector-off")
+	await capture("cross-east")
+	# Explicit park/resume of an actual loaded neighbor, still under OFF toggles.
+	if game.stream_pages.has(Vector2i.ZERO):
+		var p: Node=game.stream_pages[Vector2i.ZERO]
+		game.stream_pages.erase(Vector2i.ZERO)
+		game.park_stream_page(Vector2i.ZERO,p)
+		off_checks("parked-off")
+		check(game.reuse_stream_page(Vector2i.ZERO),"warm reuse")
+		off_checks("resumed-off")
+	else: check(false,"origin present to park")
+	game.set_options({"trees":true,"plants":true,"mobs":true,"shadows":true})
+	await wait_components()
+	off_checks("resumed-on")
+	await capture("resumed-on")
+	game.set_options({"trees":false,"plants":false,"mobs":false,"shadows":false},true)
+	game.start_measurement()
+	while game.sample_active: await process_frame
+	check(not game.saved_log_path.is_empty(),"verified log file")
+	var log: Variant=JSON.parse_string(FileAccess.get_file_as_string(game.saved_log_path)) if not game.saved_log_path.is_empty() else null
+	check(log is Dictionary and bool(log.get("complete",false)) and float(log.get("sample_seconds",0))>=15.0 and log.get("commit","")!="unavailable","real 15s report and exact commit")
+	check(save_state()==saves,"normal saves unchanged")
+	await capture("log-saved")
+	evidence["failures"]=failures
+	evidence["log"]=log
+	var f:=FileAccess.open(out+"/fixture.json",FileAccess.WRITE)
+	f.store_string(JSON.stringify(evidence))
+	print("TAMU_DIAGNOSTIC_FAILURES=",failures)
+	game.queue_free()
+	await process_frame
+	quit(0 if failures==0 else 1)
