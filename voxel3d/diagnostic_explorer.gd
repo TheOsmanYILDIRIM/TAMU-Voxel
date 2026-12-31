@@ -68,6 +68,7 @@ func _ready() -> void:
 	camera.size=20.0
 	camera.current=true
 	add_child(terrain_runtime)
+	terrain_runtime.fixed_saved_edits=Callable(self,"fixed_saved_surface_edits")
 	if FileAccess.file_exists(LOG_COMMIT):
 		var meta: Variant=JSON.parse_string(FileAccess.get_file_as_string(LOG_COMMIT))
 		if meta is Dictionary: commit_id=str(meta.get("commit","unavailable"))

@@ -254,6 +254,7 @@ func _ready() -> void:
 	add_child(player)
 	add_child(camera)
 	add_child(terrain_runtime)
+	terrain_runtime.fixed_saved_edits=Callable(self,"fixed_saved_surface_edits")
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.size = 20.0
 	camera.current = true
@@ -331,6 +332,10 @@ func _prepare_tree_impostors() -> void:
 		for target: World in stream_pages.values():
 			if target.static_ready: target.refresh_tree_impostors()
 		apply_lighting()
+
+# Renderer-only lookup; does not create a record or mutate saved edits.
+func fixed_saved_surface_edits(page: Vector2i) -> Dictionary:
+	return page_state("surface",page).get("edits",{})
 
 func page_state(layer: String,page: Vector2i,create: bool=false) -> Dictionary:
 	if page==Vector2i.ZERO: return regions[layer]

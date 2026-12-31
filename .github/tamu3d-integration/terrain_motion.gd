@@ -28,7 +28,7 @@ func check(ok: bool,label: String) -> void:
 func digest(bytes: PackedByteArray) -> String:
 	var ctx:=HashingContext.new()
 	ctx.start(HashingContext.HASH_SHA256)
-	ctx.update(bytes)
+	if not bytes.is_empty(): check(ctx.update(bytes)==OK,"hash nonempty payload")
 	return ctx.finish().hex_encode()
 func world_offset(k: Vector2i) -> Vector3:
 	return Vector3(k.x*64.0,0,k.y*64.0)
@@ -191,12 +191,14 @@ func fixed_trial(center: Vector3) -> void:
 	await timed("fixed-24")
 	await snap("fixed-normal")
 	var initial_tiles: int=runtime.surface.counters.fixed_tiles_built
+	var ready_at: int=runtime.surface.ready_after_frame
 	for mode: int in [1,2,3]:
 		for x: float in [0.0,12.0,24.0]:
 			await frame_at(RIDGE,center+Vector3(x,0,0),center,Vector3.UP*60,24.0)
 			await fixed_set_shader(probe_shader,mode)
 			await snap("fixed-probe"+str(mode)+"-"+str(x))
 	check(int(runtime.surface.counters.fixed_tiles_built)==initial_tiles,"no camera-driven mesh builds")
+	check(runtime.surface.ready_after_frame==ready_at,"moving focus does not perpetually postpone readiness")
 	for zoom: float in [14.0,24.0]:
 		for yaw: int in range(4):
 			await frame_at(RIDGE,center,center,Vector3(17,17.4,17).rotated(Vector3.UP,float(yaw)*PI*0.5),zoom)
@@ -233,7 +235,22 @@ func fixed_trial(center: Vector3) -> void:
 	check(runtime.apply_patch(edge_nav,1),"edge edit")
 	for z: int in range(128):
 		check(runtime.surface.fixed_height(RIDGE,128,z)==runtime.surface.fixed_height(EAST,0,z),"edited shared edge")
+	# Simulate the authoritative accepted edit surviving owner unload, without
+	# inventing a second persistent edit store in the renderer.
+	var owner_page: Dictionary=runtime.surface.pages[EAST]
+	var expected_edge:=runtime.surface.fixed_height(EAST,0,64)
+	var record_ref: WeakRef=runtime.records[EAST]
+	var owner_world: Node3D=record_ref.get_ref()
+	owner_world.heights=owner_page.edits.duplicate(true)
+	runtime.set_page_visible(EAST,false)
+	runtime.surface.pages.erase(EAST)
+	runtime.surface.warm.erase(EAST)
+	runtime.surface._fixed_changed(EAST)
+	check(runtime.surface.fixed_height(RIDGE,128,64)==expected_edge,"unloaded owner retains accepted edge edit")
+	runtime.surface.pages[EAST]=owner_page
+	runtime.set_page_visible(EAST,true)
 	check(runtime.apply_patch(edge_nav,-1),"edge restore")
+	owner_world.heights.clear()
 	record("edge-restored")
 	runtime.set_page_visible(EAST,false)
 	check(not runtime.surface.active.has(EAST) and not runtime.surface.fixed_pages.has(EAST),"park releases mesh")

@@ -18,6 +18,8 @@ const SURFACE_SHADER = preload("res://voxel3d/tamu3d_surface.gdshader")
 const WATER_SHADER = preload("res://voxel3d/tamu3d_surface_water.gdshader")
 const DETAIL_NAMES: Array[String] = ["grass_detail","rock_detail","soil_detail","sand_detail","mud_detail","gravel_detail","moss_detail","ore_mask","snow_detail","ice_detail"]
 var fixed_trial:=false
+# Main-thread read-only lookup into the existing live/save authority.
+var fixed_border_edits: Callable
 var fixed_root: Node3D
 var fixed_shader: Shader
 var fixed_pages: Dictionary={}
@@ -261,14 +263,9 @@ static func _fixed_edge_value(facts: Dictionary,sector: Vector2i,x: int,z: int) 
 	var owner:=sector_for_world(at)
 	var raw:=_smooth(facts,at)
 	if not is_finite(raw): return NAN
-	# Match float32 smooth buffer rounding before the existing edit clamp.
-	var packed:=PackedFloat32Array([raw])
-	var delta:=0
-	var src: Object=facts.get(owner)
-	if src!=null and "edits" in src:
-		var nav:=Vector2i(floori((at.x-owner.x*64.0)/0.8+0.000001),floori((at.y-owner.y*64.0)/0.8+0.000001))
-		delta=int(src.get("edits").get(S.key(nav),0))
-	return clampf(packed[0]+delta*0.2,0.2,float(Rules.MAX_Y)*0.2)
+	# Keep raw immutable samples; unloaded-owner edits are read from the
+	# existing live/save authority at use time, never baked into a stale halo.
+	return raw
 
 static func _column_height(page: Dictionary, x: int, z: int) -> int:
 	var nav := Vector2i(floori(float(x-160)/4.0),floori(float(z-160)/4.0))
@@ -522,7 +519,14 @@ func fixed_height(k: Vector2i,x: int,z: int) -> float:
 		var buf: PackedFloat32Array=page.region_heights[(pz>>6)*2+(px>>6)]
 		return buf[(pz&63)*64+(px&63)]
 	var edge: PackedFloat32Array=pages[k].fixed_edge
-	return edge[z*2+x-128] if x>=128 else edge[260+(z-128)*128+x]
+	var raw: float=edge[z*2+x-128] if x>=128 else edge[260+(z-128)*128+x]
+	var delta:=0
+	if fixed_border_edits.is_valid():
+		var edits: Dictionary=fixed_border_edits.call(owner)
+		var nav:=Vector2i(floori(((x&127)*STEP-32.0)/0.8+0.000001),floori(((z&127)*STEP-32.0)/0.8+0.000001))
+		delta=int(edits.get(S.key(nav),0))
+	# Match _height() followed by the packed float32 region upload exactly.
+	return PackedFloat32Array([clampf(raw+delta*0.2,0.2,float(Rules.MAX_Y)*0.2)])[0]
 
 func _fixed_tile(k: Vector2i,tile: Vector2i,mat: ShaderMaterial) -> ArrayMesh:
 	var verts:=PackedVector3Array()
@@ -600,9 +604,11 @@ func _fixed_changed(k: Vector2i,own: bool=false) -> void:
 			counters["fixed_tiles_built"]=int(counters.get("fixed_tiles_built",0))+1
 
 func _sync_fixed() -> void:
+	var changed:=false
 	for k: Vector2i in active.keys():
 		if not _desired(k):
 			_remove_page(k)
+			changed=true
 			warm.erase(k)
 			warm.append(k)
 	for k: Vector2i in pages:
@@ -610,6 +616,7 @@ func _sync_fixed() -> void:
 			if warm.has(k): counters.warm_hits+=1
 			warm.erase(k)
 			_install_page(k)
+			changed=changed or active.has(k)
 		elif not active.has(k) and not warm.has(k): warm.append(k)
 	while warm.size()>MAX_WARM:
 		var victim: Vector2i=warm.pop_front()
@@ -617,7 +624,7 @@ func _sync_fixed() -> void:
 		_fixed_changed(victim)
 		counters.evictions+=1
 	focus.position=local_position(anchor_m)
-	ready_after_frame=Engine.get_physics_frames()+2
+	if changed: ready_after_frame=Engine.get_physics_frames()+2
 	counters.max_cached=maxi(counters.max_cached,pages.size())
 
 func _desired(sector: Vector2i) -> bool:

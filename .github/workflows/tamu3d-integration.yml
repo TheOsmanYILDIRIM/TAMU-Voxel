@@ -35,7 +35,10 @@ jobs:
           # One-time bootstrap is permitted only from the exact green checkpoint.
           if [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             changed="$(git diff --name-only "$BEFORE" HEAD)"
-            if [ "$BEFORE" = 92bc994cae4e85e81c00c6facbd2d2487b55d697 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/terrain_motion.gd .github/workflows/tamu3d-integration.yml voxel3d/diagnostic_explorer.gd voxel3d/game.gd voxel3d/tamu3d_runtime.gd voxel3d/tamu3d_surface_backend.gd)" ]; then
+            if [ "$BEFORE" = ebd65399871a5bb57c7a951a915cd56e8d1f7d41 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/terrain_motion.gd .github/workflows/tamu3d-integration.yml voxel3d/diagnostic_explorer.gd voxel3d/game.gd voxel3d/tamu3d_runtime.gd voxel3d/tamu3d_surface_backend.gd)" ]; then
+              mode=true
+              motion=true
+            elif [ "$BEFORE" = 92bc994cae4e85e81c00c6facbd2d2487b55d697 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/terrain_motion.gd .github/workflows/tamu3d-integration.yml voxel3d/diagnostic_explorer.gd voxel3d/game.gd voxel3d/tamu3d_runtime.gd voxel3d/tamu3d_surface_backend.gd)" ]; then
               mode=true
               motion=true
             elif [ "$BEFORE" = d8b9bbd2567038bc73c0b241db3f6098150142a2 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/terrain_motion.gd .github/workflows/tamu3d-integration.yml)" ]; then
@@ -128,6 +131,7 @@ jobs:
           git rev-parse HEAD > "$MOTION_OUT/commit.txt"
           timeout 420 python -u .github/tamu3d-integration/fail_fast.py xvfb-run -a -s "-screen 0 540x960x24" godot --path "$RUNNER_TEMP/runtime" --resolution 540x960 --windowed --audio-driver Dummy --disable-vsync -s res://probe.gd 2>&1 | tee "$MOTION_OUT/run.log"
           grep -Fx 'TAMU_MOTION_FAILURES=0' "$MOTION_OUT/run.log"
+          if grep -E '(^| )ERROR:|SCRIPT ERROR|SHADER ERROR|INTEGRATION_FAIL' "$MOTION_OUT/run.log"; then exit 1; fi
           test -s "$MOTION_OUT/report.json"
       - uses: actions/upload-artifact@v4
         if: always()

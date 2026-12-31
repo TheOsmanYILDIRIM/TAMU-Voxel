@@ -6,6 +6,7 @@ const Surface=preload("res://voxel3d/tamu3d_surface_backend.gd")
 const Cave=preload("res://voxel3d/tamu3d_cave_backend.gd")
 var surface: Surface
 var fixed_surface_trial:=false
+var fixed_saved_edits: Callable
 var wanted_cache: Array[Vector2i]=[]
 var wanted_anchor:=Vector2(INF,INF)
 var wanted_origin:=Vector2i(2147483647,2147483647)
@@ -175,8 +176,17 @@ func configure(seed_number: int,cave_value: bool,legacy_value: bool,sector: Vect
 		surface.restrict_pages=true
 		surface.native_collision_enabled=false
 		surface.fixed_trial=fixed_surface_trial and not legacy
+		if surface.fixed_trial: surface.fixed_border_edits=Callable(self,"_fixed_border_edits")
 		add_child(surface)
 		if not surface.fixed_trial: surface.terrain.get("collision").set("layer",0)
+
+func _fixed_border_edits(k: Vector2i) -> Dictionary:
+	var ref: WeakRef=records.get(k)
+	if ref!=null:
+		var world: Node3D=ref.get_ref()
+		if is_instance_valid(world): return world.get("heights")
+	if fixed_saved_edits.is_valid(): return fixed_saved_edits.call(k)
+	return {}
 
 func register_page(world: Node3D) -> void:
 	var k: Vector2i=world.get("sector")
