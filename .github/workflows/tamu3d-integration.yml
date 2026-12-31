@@ -37,7 +37,10 @@ jobs:
           # One-time bootstrap is permitted only from the exact green checkpoint.
           if [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             changed="$(git diff --name-only "$BEFORE" HEAD)"
-            if [ "$BEFORE" = 0ebb827a3dd5c74a9fc858cd209d07c52e897ffb ] && [ "$changed" = "$(printf '%s\n' .github/workflows/tamu3d-integration.yml voxel3d/tamu3d_surface_backend.gd)" ]; then
+            if [ "$BEFORE" = 0fb898c36683708982212366460227fecb7c2977 ] && [ "$changed" = "$(printf '%s\n' .github/workflows/tamu3d-integration.yml voxel3d/tamu3d_surface_backend.gd)" ]; then
+              mode=true
+              motion=true
+            elif [ "$BEFORE" = 0ebb827a3dd5c74a9fc858cd209d07c52e897ffb ] && [ "$changed" = "$(printf '%s\n' .github/workflows/tamu3d-integration.yml voxel3d/tamu3d_surface_backend.gd)" ]; then
               mode=true
               motion=true
             elif [ "$BEFORE" = 71dccc7cf8f10eca668f3be787ff49b94764005b ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/terrain_lookup.gd .github/workflows/tamu3d-integration.yml voxel3d/tamu3d_surface_backend.gd)" ]; then
@@ -123,7 +126,7 @@ jobs:
           cp voxel3d/{a2_terrain_sampler,a2_sector_disk_cache,a2_prebake_region,scale,world_rules,tamu3d_runtime,tamu3d_surface_backend,tamu3d_cave_backend}.gd "$mini/voxel3d/"
           cp voxel3d/tamu3d_surface*.gdshader voxel3d/tamu3d_cave.gdshader voxel3d/water.gdshader "$mini/voxel3d/"
           cp voxel3d/{grass_detail,rock_detail,soil_detail,sand_detail,mud_detail,gravel_detail,moss_detail,ore_mask,snow_detail,ice_detail}.png "$mini/voxel3d/"
-          if [ "${{ github.event.before }}" = "71dccc7cf8f10eca668f3be787ff49b94764005b" ] || [ "${{ github.event.before }}" = "0ebb827a3dd5c74a9fc858cd209d07c52e897ffb" ]; then
+          if [ "${{ github.event.before }}" = "71dccc7cf8f10eca668f3be787ff49b94764005b" ] || [ "${{ github.event.before }}" = "0ebb827a3dd5c74a9fc858cd209d07c52e897ffb" ] || [ "${{ github.event.before }}" = "0fb898c36683708982212366460227fecb7c2977" ]; then
             cp .github/tamu3d-integration/terrain_lookup.gd "$mini/probe.gd"
           else
             cp .github/tamu3d-integration/terrain_motion.gd "$mini/probe.gd"

@@ -249,8 +249,18 @@ void fragment() {
 	counters["lookup_cpu_total_us"]=int(counters.get("lookup_cpu_total_us",0))+int(row.lookup_cpu_us)
 	counters["lookup_cpu_peak_us"]=maxi(int(counters.get("lookup_cpu_peak_us",0)),int(row.lookup_cpu_us))
 	# No readback/stall; one offscreen draw, original shader until completion.
-	RenderingServer.frame_post_draw.connect(_finish_fixed_lookup.bind(k,vp.get_instance_id()),CONNECT_ONE_SHOT)
+	# Godot compares bound callables by object/method for signal connections.
+	# One callback handles all pending viewport draws in this frame.
+	if not RenderingServer.frame_post_draw.is_connected(_finish_pending_fixed_lookups):
+		RenderingServer.frame_post_draw.connect(_finish_pending_fixed_lookups,CONNECT_ONE_SHOT)
 	vp.render_target_update_mode=SubViewport.UPDATE_ONCE
+
+func _finish_pending_fixed_lookups() -> void:
+	if not fixed_lookup_requested or disposed: return
+	for k: Vector2i in fixed_pages.keys():
+		var row: Dictionary=fixed_pages[k]
+		if row.has("lookup_viewport") and not row.lookup_ready:
+			_finish_fixed_lookup(k,row.lookup_viewport.get_instance_id())
 
 func _finish_fixed_lookup(k: Vector2i,instance: int) -> void:
 	if not fixed_lookup_requested or not fixed_pages.has(k): return
