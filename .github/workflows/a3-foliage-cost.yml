@@ -1,8 +1,8 @@
-name: A3 foliage exact work reduction
+name: A3 analytic contact mask
 on:
   push:
     branches: ['experiment/tamu3d-a3-foliage-light-cost']
-    paths: ['voxel3d/vegetation.gd','voxel3d/vegetation.gdshader','voxel3d/voxel_trees.gd','voxel3d/tests/a3_foliage_cost.gd','.github/workflows/a3-foliage-cost.yml']
+    paths: ['voxel3d/vegetation.gd','voxel3d/vegetation_contact_mask.gd','voxel3d/vegetation_contact_mask.gdshaderinc','voxel3d/tests/a3_contact_mask.gd','.github/workflows/a3-foliage-cost.yml']
 permissions:
   contents: read
 jobs:
@@ -13,35 +13,40 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 3
+          fetch-depth: 1
       - name: Verified engine and isolated real renderer
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/a3-foliage" "$RUNNER_TEMP/a3-mini/voxel3d/tests"
+          mkdir -p "$RUNNER_TEMP/a3-mask" "$RUNNER_TEMP/a3-mini/voxel3d/tests"
           archive=Godot_v4.7.2-stable_linux.x86_64.zip
           curl -fL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
           echo "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  $RUNNER_TEMP/$archive" | sha512sum -c
           unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot-bin"
           mini="$RUNNER_TEMP/a3-mini"
-          cp voxel3d/{vegetation.gd,vegetation.gdshader,vegetation_shadow.gdshader,vegetation_atlas.png,vegetation_atlas.png.import,scale.gd} "$mini/voxel3d/"
+          cp voxel3d/{vegetation.gd,vegetation.gdshader,vegetation_shadow.gdshader,vegetation_atlas.png,vegetation_atlas.png.import,scale.gd,vegetation_contact_mask.gd,vegetation_contact_mask.gdshaderinc,terrain.gdshader} "$mini/voxel3d/"
           mkdir -p "$mini/voxel3d/data"
           cp -R voxel3d/data/northern_forest "$mini/voxel3d/data/"
-          cp voxel3d/{voxel_trees.gd,hybrid_oak.gd,voxel_tree_impostor.gdshader,voxel_tree_array.gdshader,voxel_tree_gpu_shadow.gdshader,voxel_tree_bark.gdshader} "$mini/voxel3d/"
-          cp voxel3d/data/{hybrid_oak_bark.png,hybrid_oak_leaf.png,hybrid_pine_leaf.png} "$mini/voxel3d/data/"
-          cp voxel3d/tests/a3_foliage_cost.gd "$mini/voxel3d/tests/"
-          # Original reference from pinned base, with only the shader resource path changed.
-          git show 92bc994cae4e85e81c00c6facbd2d2487b55d697:voxel3d/vegetation.gd | sed 's|res://voxel3d/vegetation.gdshader|res://voxel3d/vegetation_baseline.gdshader|g' > "$mini/voxel3d/tests/a3_foliage_baseline.gd"
-          git show 92bc994cae4e85e81c00c6facbd2d2487b55d697:voxel3d/vegetation.gdshader > "$mini/voxel3d/vegetation_baseline.gdshader"
+          cp voxel3d/tests/a3_contact_mask.gd "$mini/voxel3d/tests/"
+          python - "$mini" <<'PY'
+          from pathlib import Path
+          import sys
+          p=Path(sys.argv[1])/"voxel3d"
+          s=(p/"terrain.gdshader").read_text()
+          s=s.replace("void vertex() {", '#include "res://voxel3d/vegetation_contact_mask.gdshaderinc"\nvoid vertex() {',1)
+          assert s.count("ROUGHNESS=1.0;")==1
+          s=s.replace("ROUGHNESS=1.0;", "float a3_alpha = contact_coverage(world_pos, top);\n\tALBEDO *= 1.0 - a3_alpha;\n\tEMISSION = vec3(0.075, 0.085, 0.035) * a3_alpha;\n\tROUGHNESS=1.0;")
+          (p/"tests/a3_contact_terrain.gdshader").write_text(s)
+          PY
           printf 'config_version=5\n[application]\nconfig/name="A3 exact foliage"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\nlights_and_shadows/directional_shadow/size=1024\n' > "$mini/project.godot"
           godot="$RUNNER_TEMP/godot-bin/Godot_v4.7.2-stable_linux.x86_64"
-          timeout 60 "$godot" --headless --editor --path "$mini" --import 2>&1 | tee "$RUNNER_TEMP/a3-foliage/import.log"
-          ! grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR' "$RUNNER_TEMP/a3-foliage/import.log"
-          A3_FOLIAGE_OUT="$RUNNER_TEMP/a3-foliage" timeout 150 xvfb-run -a -s "-screen 0 540x960x24" "$godot" --path "$mini" --resolution 540x960 --rendering-method gl_compatibility --disable-vsync --audio-driver Dummy -s res://voxel3d/tests/a3_foliage_cost.gd 2>&1 | tee "$RUNNER_TEMP/a3-foliage/run.log"
-          grep -Fx 'A3_FOLIAGE_FAILURES=0' "$RUNNER_TEMP/a3-foliage/run.log"
-          ! grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|A3_FOLIAGE_FAIL ' "$RUNNER_TEMP/a3-foliage/run.log"
+          timeout 60 "$godot" --headless --editor --path "$mini" --import 2>&1 | tee "$RUNNER_TEMP/a3-mask/import.log"
+          ! grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR' "$RUNNER_TEMP/a3-mask/import.log"
+          A3_MASK_OUT="$RUNNER_TEMP/a3-mask" timeout 150 xvfb-run -a -s "-screen 0 540x960x24" "$godot" --path "$mini" --resolution 540x960 --rendering-method gl_compatibility --disable-vsync --audio-driver Dummy -s res://voxel3d/tests/a3_contact_mask.gd 2>&1 | tee "$RUNNER_TEMP/a3-mask/run.log"
+          grep -Fx 'A3_MASK_FAILURES=0' "$RUNNER_TEMP/a3-mask/run.log"
+          ! grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|A3_MASK_FAIL ' "$RUNNER_TEMP/a3-mask/run.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: a3-foliage-exact
-          path: ${{ runner.temp }}/a3-foliage/
+          name: a3-contact-mask
+          path: ${{ runner.temp }}/a3-mask/
           if-no-files-found: error

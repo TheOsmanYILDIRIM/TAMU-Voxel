@@ -9,6 +9,8 @@ const LEGS := [[9,10,11],[15,16,17],[12,13,14],[18,19,20]]
 const GAITS := {"walk":[1.10,0.70,6.0,1.05,[0.0,0.5,0.75,0.25],0.85,0.8],"trot":[0.70,0.55,12.4,1.6,[0.0,0.5,0.5,0.0],1.0,1.6],"run":[0.56,0.40,23.0,2.35,[0.0,0.08,0.50,0.58],1.25,3.0]}
 static var cached_mesh: ArrayMesh
 static var cached_material: StandardMaterial3D
+static var cached_skin: Skin
+var published_local: Array[Transform3D]=[]
 var rig := Skeleton3D.new()
 var model := MeshInstance3D.new()
 var pivots: Array[Vector3] = []
@@ -84,7 +86,8 @@ func _ready() -> void:
 	model.name="WoodlandDeerMesh"
 	rig.add_child(model)
 	model.mesh=source_mesh()
-	model.skin=rig.create_skin_from_rest_transforms()
+	if cached_skin==null: cached_skin=rig.create_skin_from_rest_transforms()
+	model.skin=cached_skin
 	model.skeleton=NodePath("..")
 	model.material_override=skin_material()
 	model.custom_aabb=AABB(Vector3(-1.1,-0.3,-1.2),Vector3(2.2,2.0,2.4))
@@ -140,11 +143,15 @@ func solve_leg(index: int,foot: Vector3,tilt: float) -> float:
 	return absf(d-dc)*UNIT
 
 func apply_pose() -> void:
+	var first:=published_local.size()!=transforms.size()
+	if first: published_local.resize(transforms.size())
 	for i: int in range(transforms.size()):
 		var p: int = Data.PARENTS[i]
 		var local := transforms[p].affine_inverse()*transforms[i] if p>=0 else transforms[i]
-		rig.set_bone_pose_position(i,local.origin*UNIT)
-		rig.set_bone_pose_rotation(i,local.basis.get_rotation_quaternion())
+		var old: Transform3D=published_local[i]
+		if first or local.origin!=old.origin: rig.set_bone_pose_position(i,local.origin*UNIT)
+		if first or local.basis!=old.basis: rig.set_bone_pose_rotation(i,local.basis.get_rotation_quaternion())
+		published_local[i]=local
 
 func rest_foot(index: int) -> Vector3:
 	return Vector3(pivots[LEGS[index][2]].x,0.0,6.5 if index<2 else -5.5)

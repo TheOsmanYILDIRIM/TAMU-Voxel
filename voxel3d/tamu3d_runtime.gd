@@ -5,6 +5,13 @@ const Source=preload("res://voxel3d/a2_terrain_sampler.gd")
 const Surface=preload("res://voxel3d/tamu3d_surface_backend.gd")
 const Cave=preload("res://voxel3d/tamu3d_cave_backend.gd")
 var surface: Surface
+var fixed_surface_trial:=false
+var fixed_saved_edits: Callable
+var wanted_cache: Array[Vector2i]=[]
+var wanted_anchor:=Vector2(INF,INF)
+var wanted_origin:=Vector2i(2147483647,2147483647)
+var wanted_radius:=-1.0
+var wanted_dirty:=true
 var cave_root: Node3D
 var cave_group: Array=[]
 var staged_root: Node3D
@@ -63,29 +70,32 @@ class HaloBorder extends RefCounted:
 	var material:=PackedByteArray()
 	var fluid:=PackedInt32Array()
 
-	func _init(src: Source) -> void:
-		raw.resize(1280)
-		base.resize(1280)
-		height.resize(1280)
-		material.resize(1280)
-		fluid.resize(1280)
+	var depth:=1
+	func _init(src: Source,width: int=1) -> void:
+		depth=width
+		raw.resize(1280*depth)
+		base.resize(1280*depth)
+		height.resize(1280*depth)
+		material.resize(1280*depth)
+		fluid.resize(1280*depth)
 		for side: int in range(4):
-			for along: int in range(320):
-				var p:=Vector2i(-160 if side==0 else (159 if side==1 else along-160),along-160 if side<2 else (-160 if side==2 else 159))
-				var i:=side*320+along
-				var h:=src.height_at(p)
-				raw[i]=src.raw_height_m(p)
-				base[i]=src.base_height(p)
-				height[i]=h
-				material[i]=src.surface_type(p,base[i])
-				fluid[i]=src.fluid_at(p,h)
+			for inset: int in range(depth):
+				for along: int in range(320):
+					var p:=Vector2i(-160+inset if side==0 else (159-inset if side==1 else along-160),along-160 if side<2 else (-160+inset if side==2 else 159-inset))
+					var i:=(side*depth+inset)*320+along
+					var h:=src.height_at(p)
+					raw[i]=src.raw_height_m(p)
+					base[i]=src.base_height(p)
+					height[i]=h
+					material[i]=src.surface_type(p,base[i])
+					fluid[i]=src.fluid_at(p,h)
 
 	func index(p: Vector2i) -> int:
 		if p.x< -160 or p.x>159 or p.y< -160 or p.y>159: return -1
-		if p.x== -160: return p.y+160
-		if p.x==159: return 320+p.y+160
-		if p.y== -160: return 640+p.x+160
-		if p.y==159: return 960+p.x+160
+		if p.x+160<depth: return (p.x+160)*320+p.y+160
+		if 159-p.x<depth: return (depth+159-p.x)*320+p.y+160
+		if p.y+160<depth: return (2*depth+p.y+160)*320+p.x+160
+		if 159-p.y<depth: return (3*depth+159-p.y)*320+p.x+160
 		return -1
 
 	func raw_height_m(p: Vector2i) -> float:
@@ -121,6 +131,7 @@ func _remember_halo(key: Vector2i,border: HaloBorder) -> void:
 
 func _ready() -> void:
 	headless=DisplayServer.get_name()=="headless"
+	fixed_surface_trial=bool(ProjectSettings.get_setting("tamu/fixed_surface_trial",false)) or OS.get_cmdline_user_args().has("--fixed-surface")
 
 func configure(seed_number: int,cave_value: bool,legacy_value: bool,sector: Vector2i,reset: bool=false) -> void:
 	if not headless: cache.enable_disk()
@@ -138,6 +149,7 @@ func configure(seed_number: int,cave_value: bool,legacy_value: bool,sector: Vect
 	prebake_generated=0
 	records.clear()
 	visible_pages.clear()
+	wanted_dirty=true
 	pending_surface.clear()
 	surface_preparation_history.clear()
 	halo_borders.clear()
@@ -163,32 +175,50 @@ func configure(seed_number: int,cave_value: bool,legacy_value: bool,sector: Vect
 		surface.legacy_palette=legacy
 		surface.restrict_pages=true
 		surface.native_collision_enabled=false
+		surface.fixed_trial=fixed_surface_trial and not legacy
+		if surface.fixed_trial: surface.fixed_border_edits=Callable(self,"_fixed_border_edits")
 		add_child(surface)
-		surface.terrain.get("collision").set("layer",0)
+		if not surface.fixed_trial: surface.terrain.get("collision").set("layer",0)
+
+func _fixed_border_edits(k: Vector2i) -> Dictionary:
+	var ref: WeakRef=records.get(k)
+	if ref!=null:
+		var world: Node3D=ref.get_ref()
+		if is_instance_valid(world): return world.get("heights")
+	if fixed_saved_edits.is_valid(): return fixed_saved_edits.call(k)
+	return {}
 
 func register_page(world: Node3D) -> void:
 	var k: Vector2i=world.get("sector")
 	records[k]=weakref(world)
 	visible_pages[k]=true
-	if is_instance_valid(surface): surface.allowed_pages[k]=true
+	wanted_dirty=true
+	if is_instance_valid(surface):
+		surface.allowed_pages[k]=true
+		surface._sync_view()
 
 func unregister_page(world: Node3D) -> void:
 	var k: Vector2i=world.get("sector")
 	if records.has(k) and records[k].get_ref()==world:
 		records.erase(k)
 		visible_pages.erase(k)
+		wanted_dirty=true
 		pending_surface.erase(k)
 		if is_instance_valid(surface):
 			surface.allowed_pages.erase(k)
 			surface._sync_view()
 			surface.pages.erase(k)
 			surface.warm.erase(k)
+			if surface.fixed_trial: surface._fixed_changed(k)
 
 func set_page_visible(k: Vector2i,on: bool) -> void:
+	if visible_pages.has(k)==on: return
+	wanted_dirty=true
 	if on: visible_pages[k]=true
 	else: visible_pages.erase(k)
 	if is_instance_valid(surface):
-		surface.allowed_pages=visible_pages.duplicate()
+		if on: surface.allowed_pages[k]=true
+		else: surface.allowed_pages.erase(k)
 		surface._sync_view()
 	if not on:
 		for node: Cave in cave_group:
@@ -236,7 +266,6 @@ func set_frame(sector: Vector2i,local_anchor: Vector3,visual_m: float,collision_
 	if visual_radius>Surface.MAX_VISUAL_RADIUS and not is_cave:
 		if not errors.has("surface radius exceeds 120m"): errors.append("surface radius exceeds 120m")
 	if is_instance_valid(surface):
-		surface.allowed_pages=visible_pages.duplicate()
 		if is_instance_valid(camera) and surface.assigned_camera!=camera: surface.set_camera(camera)
 		if surface.origin_sector!=origin: surface.set_game_origin(origin)
 		surface.set_view(anchor,visual_radius,collision_radius)
@@ -247,14 +276,16 @@ func set_frame(sector: Vector2i,local_anchor: Vector3,visual_m: float,collision_
 		node.parked=not visible_pages.has(node.page)
 		node.set_view(anchor-Vector3(node.page.x*64.0,0,node.page.y*64.0),visual_radius,collision_radius)
 
-func _surface_job(facts: Dictionary,k: Vector2i,seed_number: int,is_legacy: bool,token: int,cache_token: int,borders: Dictionary) -> Dictionary:
+func _surface_job(facts: Dictionary,k: Vector2i,seed_number: int,is_legacy: bool,token: int,cache_token: int,borders: Dictionary,with_fixed: bool=false) -> Dictionary:
 	var began:=Time.get_ticks_usec()
 	var halo_samples: Array[Dictionary]=[]
 	var new_borders: Dictionary={}
 	var hits: Array[Vector2i]=[]
 	if not is_legacy:
 		var needed: Array[Vector2i]=[]
-		for d: Vector2i in [Vector2i.ZERO,Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN,Vector2i(-1,-1)]:
+		var dirs: Array[Vector2i]=[Vector2i.ZERO,Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN,Vector2i(-1,-1)]
+		if with_fixed: dirs.append_array([Vector2i.ONE,Vector2i(-1,1),Vector2i(1,-1)])
+		for d: Vector2i in dirs:
 			if facts.has(k+d): continue
 			if d!=Vector2i.ZERO and borders.has(k+d):
 				facts[k+d]=borders[k+d]
@@ -267,10 +298,10 @@ func _surface_job(facts: Dictionary,k: Vector2i,seed_number: int,is_legacy: bool
 			for i: int in range(needed.size()):
 				var src: Source=batch[i]
 				facts[needed[i]]=src
-				new_borders[needed[i]]=HaloBorder.new(src)
+				new_borders[needed[i]]=HaloBorder.new(src,4 if with_fixed else 1)
 				halo_samples.append({"key":str(needed[i]),"cached":src.cache_hit,"generation_ms":src.generation_ms,"lattice_reused":src.lattice_reused})
 	var built_at:=Time.get_ticks_usec()
-	var page:=Surface.prepare_page(facts,facts[k].edits,"surface",k,token)
+	var page:=Surface.prepare_page(facts,facts[k].edits,"surface",k,token,with_fixed)
 	var finished:=Time.get_ticks_usec()
 	return {"page":page,"us":finished-began,"token":token,"key":k,"new_borders":new_borders,"halo_hits":hits,"timing":{"key":str(k),"halo_us":built_at-began,"build_us":finished-built_at,"halo_samples":halo_samples}}
 
@@ -288,6 +319,12 @@ func _cave_job(facts: Dictionary,signature: String,token: int) -> Dictionary:
 	return {"cave":data,"signature":signature,"token":token,"us":Time.get_ticks_usec()-began}
 
 func _wanted() -> Array[Vector2i]:
+	var xz:=Vector2(anchor.x,anchor.z)
+	if not wanted_dirty and xz==wanted_anchor and origin==wanted_origin and visual_radius==wanted_radius: return wanted_cache
+	wanted_dirty=false
+	wanted_anchor=xz
+	wanted_origin=origin
+	wanted_radius=visual_radius
 	var out: Array[Vector2i]=[]
 	for k: Vector2i in visible_pages:
 		if not records.has(k): continue
@@ -295,6 +332,7 @@ func _wanted() -> Array[Vector2i]:
 		if k==origin or maxf(d.x,d.y)<=visual_radius: out.append(k)
 	out.sort_custom(func(a: Vector2i,b: Vector2i)->bool:
 		return Vector2(a-origin).length_squared()<Vector2(b-origin).length_squared())
+	wanted_cache=out
 	return out
 
 func _signature(wanted: Array[Vector2i]) -> String:
@@ -377,12 +415,14 @@ func _process(_delta: float) -> void:
 		for k: Vector2i in wanted:
 			if surface.pages.has(k) or pending_surface.has(k) or surface.queue.any(func(p: Dictionary)->bool: return p.sector==k): continue
 			var facts: Dictionary={}
-			for d: Vector2i in [Vector2i.ZERO,Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN,Vector2i(-1,-1)]:
+			var dirs: Array[Vector2i]=[Vector2i.ZERO,Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN,Vector2i(-1,-1)]
+			if surface.fixed_trial: dirs.append_array([Vector2i.ONE,Vector2i(-1,1),Vector2i(1,-1)])
+			for d: Vector2i in dirs:
 				var snapshot:=_snapshot(k+d)
 				if snapshot!=null: facts[k+d]=snapshot
 			if not facts.has(k): continue
 			worker=Thread.new()
-			if worker.start(_surface_job.bind(facts,k,seed,legacy,epoch,cache.epoch(),halo_borders.duplicate()),Thread.PRIORITY_LOW)!=OK: worker=null
+			if worker.start(_surface_job.bind(facts,k,seed,legacy,epoch,cache.epoch(),halo_borders.duplicate(),surface.fixed_trial),Thread.PRIORITY_LOW)!=OK: worker=null
 			return
 		_pump_prebake()
 
@@ -565,7 +605,7 @@ func statistics() -> Dictionary:
 	result["cache"]=cache.stats()
 	result["surface_preparation_history"]=surface_preparation_history.duplicate(true)
 	result["worker_busy"]=worker!=null
-	result["halo_cache"]={"pages":halo_borders.size(),"payload_bytes":halo_borders.size()*HALO_BYTES,"hits":halo_cache_hits,"misses":halo_cache_misses}
+	result["halo_cache"]={"pages":halo_borders.size(),"payload_bytes":halo_borders.size()*HALO_BYTES*(4 if is_instance_valid(surface) and surface.fixed_trial else 1),"hits":halo_cache_hits,"misses":halo_cache_misses}
 	result["prebake"]={"center":str(prebake_center),"done":prebake_done,"total":prebake_total,"generated":prebake_generated,"remaining":prebake_queue.size(),"selected":prebake_selected,"worker":prebake_worker}
 	result["headless"]=headless
 	return result

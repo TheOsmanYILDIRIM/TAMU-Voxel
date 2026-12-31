@@ -3,6 +3,7 @@ extends Node3D
 ## curved mesh pool. No physics, per-plant nodes, save entries or dynamic shadows.
 const S = preload("res://voxel3d/scale.gd")
 const ATLAS = preload("res://voxel3d/vegetation_atlas.png")
+const ContactMask = preload("res://voxel3d/vegetation_contact_mask.gd")
 const STEP := 0.4
 const REGION_CELLS := 16
 const RECOVERY := 4.0
@@ -33,6 +34,13 @@ var patches := FastNoiseLite.new()
 var palettes := FastNoiseLite.new()
 var world_ref: Variant
 var build_cursor := 100
+static var bulk_default:=false
+var bulk_upload:=false
+var publish_usec:=0
+var publish_peak_usec:=0
+# Original transparent contact shadows remain the default and instant fallback.
+var contact_mask: ContactMask
+var contact_material: ShaderMaterial
 
 static func card_mesh(segments: int, indexed: bool=false) -> ArrayMesh:
 	var st := SurfaceTool.new()
@@ -58,6 +66,9 @@ static func write_transform(buffer: PackedFloat32Array, offset: int, tr: Transfo
 
 func build(world: Variant,incremental: bool=false) -> void:
 	world_ref = world
+	bulk_upload=bulk_default
+	publish_usec=0
+	publish_peak_usec=0
 	var material := ShaderMaterial.new()
 	material.shader = preload("res://voxel3d/vegetation.gdshader")
 	material.set_shader_parameter("atlas", ATLAS)
@@ -95,6 +106,47 @@ func advance_build(max_regions: int=3,budget_usec: int=2500) -> bool:
 		build_region(p)
 		build_cursor+=1; built+=1
 	return build_cursor>=100
+
+# Explicit opt-in from the page owner, only after all regions are built.
+# The caller must supply a unique material with the matching shader include,
+# applied to this page only. Never disable the old quads before successful upload.
+func set_contact_shadow_material(material: ShaderMaterial) -> bool:
+	disable_contact_mask()
+	if material==null or material.shader==null or build_cursor<100 or not global_basis.is_equal_approx(Basis.IDENTITY): return false
+	var required:=["contact_mask_enabled","contact_mask_tex","contact_mask_origin"]
+	for info: Dictionary in material.shader.get_shader_uniform_list():
+		required.erase(str(info.get("name","")))
+	if not required.is_empty(): return false
+	var mask:=ContactMask.new()
+	for key: Vector2i in records:
+		if not grazed.has(key) and not mask.add_record(key,records[key]): return false
+	if not mask.flush(): return false
+	contact_mask=mask
+	contact_material=material
+	contact_material.set_shader_parameter("contact_mask_tex",mask.texture)
+	contact_material.set_shader_parameter("contact_mask_origin",global_position)
+	contact_material.set_shader_parameter("contact_mask_enabled",true)
+	for batch: Dictionary in batches.values(): batch.shadows.hide()
+	set_notify_transform(true)
+	return true
+
+func disable_contact_mask() -> void:
+	if contact_material!=null:
+		contact_material.set_shader_parameter("contact_mask_enabled",false)
+		contact_material.set_shader_parameter("contact_mask_tex",null)
+	contact_material=null
+	contact_mask=null
+	set_notify_transform(false)
+	for batch: Dictionary in batches.values():
+		if is_instance_valid(batch.shadows): batch.shadows.show()
+
+func _notification(what: int) -> void:
+	if what==NOTIFICATION_TRANSFORM_CHANGED and contact_material!=null:
+		if not global_basis.is_equal_approx(Basis.IDENTITY): disable_contact_mask()
+		else: contact_material.set_shader_parameter("contact_mask_origin",global_position)
+
+func flush_contact_mask() -> void:
+	if contact_mask!=null and not contact_mask.flush(): disable_contact_mask()
 
 func reset_contacts() -> void:
 	for key: Vector2i in active_keys.duplicate(): release(key)
@@ -154,6 +206,7 @@ func build_region(region: Vector2i) -> void:
 			data.append({"transform":tr,"id":id,"family":family,"palette":palette,"yaw":yaw,"width":width,"height":height,"region":region,"slot":keys.size()-1})
 			family_counts[family]+=1
 	if keys.is_empty(): return
+	var publish_start:=Time.get_ticks_usec()
 	var cards := make_batch(static_mesh,keys.size(),true)
 	var shadows := make_batch(shadow_mesh,keys.size(),false)
 	cards.name="Plants_%d_%d" % [region.x,region.y]
@@ -163,18 +216,23 @@ func build_region(region: Vector2i) -> void:
 	# per plant. Keep a CPU copy of the shadow transform for forage restoration.
 	var card_buffer := PackedFloat32Array()
 	var shadow_buffer := PackedFloat32Array()
-	card_buffer.resize(keys.size()*16)
-	shadow_buffer.resize(keys.size()*12)
+	if bulk_upload:
+		card_buffer.resize(keys.size()*16)
+		shadow_buffer.resize(keys.size()*12)
 	var card_box := AABB()
 	var shadow_box := AABB()
 	for i: int in range(keys.size()):
 		var item: Dictionary=data[i]
 		var tr: Transform3D=item.transform
 		records[keys[i]]=item
-		write_transform(card_buffer,i*16,tr)
 		var custom := custom_data(item.id,item.palette)
-		card_buffer[i*16+12]=custom.r; card_buffer[i*16+13]=custom.g
-		card_buffer[i*16+14]=custom.b; card_buffer[i*16+15]=custom.a
+		if bulk_upload:
+			write_transform(card_buffer,i*16,tr)
+			card_buffer[i*16+12]=custom.r; card_buffer[i*16+13]=custom.g
+			card_buffer[i*16+14]=custom.b; card_buffer[i*16+15]=custom.a
+		else:
+			cards.multimesh.set_instance_transform(i,tr)
+			cards.multimesh.set_instance_custom_data(i,custom)
 		var bounds: AABB=tr*static_mesh.get_aabb()
 		card_box=bounds if i==0 else card_box.merge(bounds)
 		var diameter: float=clampf(float(item.width)*0.76,0.08,0.34)
@@ -184,16 +242,27 @@ func build_region(region: Vector2i) -> void:
 		var shadow_pos := Vector3(vcenter.x,tr.origin.y+0.003,vcenter.y)
 		var shadow_tr:=Transform3D(Basis.from_scale(Vector3(minf(diameter,0.18),1,minf(diameter,0.18))),shadow_pos)
 		item["shadow_transform"]=shadow_tr
-		write_transform(shadow_buffer,i*12,shadow_tr)
+		if bulk_upload: write_transform(shadow_buffer,i*12,shadow_tr)
+		else: shadows.multimesh.set_instance_transform(i,shadow_tr)
 		var sb: AABB=shadow_tr*shadow_mesh.get_aabb()
 		shadow_box=sb if i==0 else shadow_box.merge(sb)
 	# Hiding/restoring contacts never moves an instance beyond the original
 	# region bounds. Fixed conservative AABBs avoid invalidation/recalculation.
 	cards.multimesh.custom_aabb=card_box.grow(0.001)
 	shadows.multimesh.custom_aabb=shadow_box.grow(0.001)
-	cards.multimesh.buffer=card_buffer
-	shadows.multimesh.buffer=shadow_buffer
+	if bulk_upload:
+		cards.multimesh.buffer=card_buffer
+		shadows.multimesh.buffer=shadow_buffer
 	plant_count+=keys.size()
+	if contact_mask!=null:
+		for key: Vector2i in keys:
+			if not contact_mask.add_record(key,records[key]):
+				disable_contact_mask()
+				break
+		if contact_mask!=null: shadows.hide()
+	var cost:=Time.get_ticks_usec()-publish_start
+	publish_usec+=cost
+	publish_peak_usec=maxi(publish_peak_usec,cost)
 
 func rebuild_near(nav: Vector2i, extent: int) -> void:
 	var first := Vector2(nav-Vector2i.ONE*extent)*S.NAV_M
@@ -209,12 +278,14 @@ func rebuild_near(nav: Vector2i, extent: int) -> void:
 					if active.has(key): release(key)
 					family_counts[records[key].family]-=1
 					grazed.erase(key)
+					if contact_mask!=null: contact_mask.remove_record(key)
 					records.erase(key)
 					plant_count-=1
 				batch.cards.free()
 				batch.shadows.free()
 				batches.erase(region)
 			if absi(x)<=5 and absi(z)<=5 and x<5 and z<5: build_region(region)
+	flush_contact_mask()
 
 func visible_plant(item: Dictionary, camera: Camera3D) -> bool:
 	if camera==null: return true
@@ -323,6 +394,9 @@ func pluck_grass(key: Vector2i,at: Vector3) -> bool:
 	var hidden := Transform3D(Basis.from_scale(Vector3.ONE*0.00001),tr.origin)
 	cards.set_instance_transform(slot,hidden)
 	shadows.set_instance_transform(slot,hidden)
+	if contact_mask!=null:
+		contact_mask.remove_record(key)
+		flush_contact_mask()
 	return true
 
 func regrow_grass() -> void:
@@ -336,7 +410,9 @@ func regrow_grass() -> void:
 			var slot := int(item["slot"])
 			cards.set_instance_transform(slot,item["transform"])
 			shadows.set_instance_transform(slot,entry["shadow"])
+			if contact_mask!=null and not contact_mask.add_record(key,item): disable_contact_mask()
 		grazed.erase(key)
+	flush_contact_mask()
 
 func contacts_due(delta: float) -> bool:
 	return tick_accum+delta>=TICK

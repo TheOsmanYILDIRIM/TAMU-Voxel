@@ -15,7 +15,11 @@ const BONE_COUNT := 18
 static var data: Dictionary = {}
 static var shared_mesh: ArrayMesh
 static var shared_skin: Skin
+const PoseCache=preload("res://voxel3d/mob_pose_cache.gd")
+static var decoded_frames:=PoseCache.new()
 static var samples := PackedFloat32Array()
+var published_positions:=PackedVector3Array()
+var published_rotations: Array[Quaternion]=[]
 var skeleton: Skeleton3D
 var model: MeshInstance3D
 # -1 uses session-only trial switch; 0 native; 1 explicit comparison.
@@ -124,7 +128,7 @@ static func sample_indices(name: String,t: float) -> Vector3:
 func apply_sample(name: String,t: float,vertical_offset: float=0.0,blend: float=1.0) -> void:
 	if not is_instance_valid(skeleton) or name not in CLIPS: return
 	var trial := impostor_mode==1 or (impostor_mode<0 and Impostor.live_enabled)
-	var cam := get_viewport().get_camera_3d()
+	var cam: Camera3D=get_viewport().get_camera_3d() if trial else null
 	if trial and blend>=0.9999 and is_zero_approx(vertical_offset) and Impostor.COUNTS.has(name) and Impostor.supports_camera(cam):
 		if not is_instance_valid(impostor):
 			impostor=Impostor.new()
@@ -139,16 +143,26 @@ func apply_sample(name: String,t: float,vertical_offset: float=0.0,blend: float=
 
 func _apply_native_sample(name: String,t: float,vertical_offset: float=0.0,blend: float=1.0) -> void:
 	var indices := sample_indices(name,t)
+	var left:=decoded_frames.read_components(samples,BONE_COUNT,int(indices.x))
+	var right:=left if indices.x==indices.y else decoded_frames.read_components(samples,BONE_COUNT,int(indices.y))
+	var lp: PackedVector3Array=left[0]; var rp: PackedVector3Array=right[0]
+	var lq: Array[Quaternion]=left[1]; var rq: Array[Quaternion]=right[1]
+	var first:=published_positions.size()!=BONE_COUNT
+	if first:
+		published_positions.resize(BONE_COUNT)
+		published_rotations.resize(BONE_COUNT)
 	for b: int in range(BONE_COUNT):
-		var i := (int(indices.x)*BONE_COUNT+b)*7
-		var j := (int(indices.y)*BONE_COUNT+b)*7
-		var p := Vector3(samples[i],samples[i+1],samples[i+2]).lerp(Vector3(samples[j],samples[j+1],samples[j+2]),indices.z)
-		var q := Quaternion(samples[i+3],samples[i+4],samples[i+5],samples[i+6]).normalized().slerp(Quaternion(samples[j+3],samples[j+4],samples[j+5],samples[j+6]).normalized(),indices.z)
+		var p:=lp[b].lerp(rp[b],indices.z)
+		var q:=lq[b].slerp(rq[b],indices.z)
 		if b==0: p.y+=vertical_offset
 		if blend<1.0:
 			p=previous_p[b].lerp(p,blend); q=previous_q[b].slerp(q,blend)
-		skeleton.set_bone_pose_position(b,p)
-		skeleton.set_bone_pose_rotation(b,q)
+		if first or p!=published_positions[b]:
+			skeleton.set_bone_pose_position(b,p)
+			published_positions[b]=p
+		if first or q!=published_rotations[b]:
+			skeleton.set_bone_pose_rotation(b,q)
+			published_rotations[b]=q
 
 func seek(name: String,t: float) -> void:
 	if name not in CLIPS: return

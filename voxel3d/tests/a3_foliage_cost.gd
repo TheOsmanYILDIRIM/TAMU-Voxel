@@ -79,7 +79,9 @@ func run() -> void:
 	a.build(world)
 	var old_us:=Time.get_ticks_usec()-t
 	t=Time.get_ticks_usec()
+	Candidate.bulk_default=true
 	b.build(world)
+	Candidate.bulk_default=false
 	var new_us:=Time.get_ticks_usec()-t
 	check(a.plant_count==b.plant_count and a.family_counts==b.family_counts,"counts")
 	var slots:=0

@@ -254,6 +254,7 @@ func _ready() -> void:
 	add_child(player)
 	add_child(camera)
 	add_child(terrain_runtime)
+	terrain_runtime.fixed_saved_edits=Callable(self,"fixed_saved_surface_edits")
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.size = 20.0
 	camera.current = true
@@ -331,6 +332,10 @@ func _prepare_tree_impostors() -> void:
 		for target: World in stream_pages.values():
 			if target.static_ready: target.refresh_tree_impostors()
 		apply_lighting()
+
+# Renderer-only lookup; does not create a record or mutate saved edits.
+func fixed_saved_surface_edits(page: Vector2i) -> Dictionary:
+	return page_state("surface",page).get("edits",{})
 
 func page_state(layer: String,page: Vector2i,create: bool=false) -> Dictionary:
 	if page==Vector2i.ZERO: return regions[layer]
@@ -2268,11 +2273,23 @@ func visual_stream_radius() -> float:
 	var size := get_viewport().get_visible_rect().size
 	return visual_radius_for_aspect(size.x/maxf(size.y,1.0))
 
+var stream_selection: Array[Vector2i]=[]
+var stream_selection_pos:=Vector2(INF,INF)
+var stream_selection_sector:=Vector2i(2147483647,2147483647)
+var stream_selection_forced:=Vector2i.ZERO
+var stream_selection_radius:=-1.0
+
 func desired_stream_pages() -> Array[Vector2i]:
-	var wanted: Array[Vector2i]=[]
 	var forced := seam_direction if seam_direction!=Vector2i.ZERO else queued_cross
+	var xz:=Vector2(player.position.x,player.position.z)
+	var radius:=visual_stream_radius()
+	if xz==stream_selection_pos and active_sector==stream_selection_sector and forced==stream_selection_forced and radius==stream_selection_radius: return stream_selection
+	stream_selection_pos=xz
+	stream_selection_sector=active_sector
+	stream_selection_forced=forced
+	stream_selection_radius=radius
+	var wanted: Array[Vector2i]=[]
 	if forced!=Vector2i.ZERO and S.valid_sector(active_sector+forced): wanted.append(active_sector+forced)
-	var radius := visual_stream_radius()
 	var extent := ceili(radius/S.SECTOR_METRES)+1
 	var candidates: Array[Vector2i]=[]
 	# A sector's distance is stable throughout this synchronous sort.
@@ -2293,6 +2310,7 @@ func desired_stream_pages() -> Array[Vector2i]:
 	for page: Vector2i in candidates:
 		if wanted.size()>=MAX_STREAM_PREVIEWS: break
 		wanted.append(page)
+	stream_selection=wanted
 	return wanted
 
 func stream_event(kind: String,page: Vector2i,cost_us: int=0,detail: String="") -> void:

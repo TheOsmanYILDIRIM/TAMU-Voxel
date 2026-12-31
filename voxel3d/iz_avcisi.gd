@@ -5,7 +5,10 @@ const PATH := "res://voxel3d/data/iz_avcisi_animation.zip"
 const Step = preload("res://voxel3d/mob_step.gd")
 const GAITS := ["stalk","walk","trot","gallop","backstep","limp"]
 static var data: Dictionary = {}
+const PoseCache=preload("res://voxel3d/mob_pose_cache.gd")
+static var decoded_frames:=PoseCache.new()
 static var bank := PackedFloat32Array()
+var published_pose: Array[Transform3D]=[]
 static var shared_mesh: ArrayMesh
 static var shared_skin: Skin
 static var shared_material: StandardMaterial3D
@@ -109,15 +112,22 @@ static func frame_pose(frame: int,bone: int) -> Transform3D:
 
 static func sample(name: String,t: float) -> Array[Transform3D]:
 	var f := frame_pair(name,t); var result: Array[Transform3D]=[]
-	for i: int in range(data["keys"].size()):
-		result.append(frame_pose(int(f.x),i).interpolate_with(frame_pose(int(f.y),i),f.z))
+	var left:=decoded_frames.read_transforms(bank,int(data["keys"].size()),int(f.x))
+	var right:=left if f.x==f.y else decoded_frames.read_transforms(bank,int(data["keys"].size()),int(f.y))
+	for i: int in range(left.size()):
+		result.append(left[i].interpolate_with(right[i],f.z))
 	return result
 
 func publish() -> void:
 	if rig==null: return
+	var first:=published_pose.size()!=pose.size()
+	if first: published_pose.resize(pose.size())
 	for i: int in range(pose.size()):
-		rig.set_bone_pose_position(i,pose[i].origin)
-		rig.set_bone_pose_rotation(i,pose[i].basis.get_rotation_quaternion())
+		var next: Transform3D=pose[i]
+		var old: Transform3D=published_pose[i]
+		if first or next.origin!=old.origin: rig.set_bone_pose_position(i,next.origin)
+		if first or next.basis!=old.basis: rig.set_bone_pose_rotation(i,next.basis.get_rotation_quaternion())
+		published_pose[i]=next
 
 func reset_motion(at: Vector3,yaw: float) -> void:
 	previous_at=at; heading=yaw; rotation.y=yaw; initialized=true; planted.fill(false)
@@ -279,11 +289,14 @@ func phase_for(name: String) -> float:
 	if name not in GAITS: return 0.0
 	var c: Dictionary=data["clips"][name]; var best := INF; var index := 0
 	# At a clip change only: nearest actual paw pose. 4 contacts, <=109 samples.
+	var old_feet:=PackedVector3Array()
+	for i: int in range(4):
+		var leg: Dictionary=data["legs"][i]; var ids: Array=leg["bones"]; var foot := int(ids[-1]); var p := vec(leg["paw"])
+		old_feet.append(pose[foot]*p)
 	for k: int in range(0,int(c["count"])-1,3):
 		var score := 0.0
 		for i: int in range(4):
-			var leg: Dictionary=data["legs"][i]; var ids: Array=leg["bones"]; var foot := int(ids[-1]); var p := vec(leg["paw"])
-			score+=(pose[foot]*p).distance_squared_to(vec(data["contacts"][int(c["start"])+k][i]))
+			score+=old_feet[i].distance_squared_to(vec(data["contacts"][int(c["start"])+k][i]))
 		if score<best: best=score; index=k
 	return float(index)*float(c["duration"])/float(int(c["count"])-1)
 
