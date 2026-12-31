@@ -41,6 +41,7 @@ jobs:
           printf 'config_version=5\n[application]\nconfig/name="A2 Kabuk batch"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n' > "$mini/project.godot"
           timeout 90 godot --headless --editor --path "$mini" --import 2>&1 | tee "$A2_MOB_OUT/import.log"
           if grep -Eq 'SCRIPT ERROR|Parse Error|Compile Error|Failed loading resource' "$A2_MOB_OUT/import.log"; then exit 1; fi
+          godot --headless --path "$mini" --check-only -s res://voxel3d/tests/a2_kabuk_batch_test.gd
           timeout 120 xvfb-run -a -s "-screen 0 960x540x24" godot --path "$mini" --resolution 960x540 --windowed --audio-driver Dummy -s res://voxel3d/tests/a2_kabuk_batch_test.gd 2>&1 | tee "$A2_MOB_OUT/run.log"
           grep -Eq 'A2_BATCH_METRIC .*"failures":0([,}])' "$A2_MOB_OUT/run.log"
           if grep -Eq 'SCRIPT ERROR|Parse Error|Compile Error|SHADER ERROR|Shader compilation failed|A2_BATCH_FAIL|ERROR:' "$A2_MOB_OUT/run.log"; then exit 1; fi

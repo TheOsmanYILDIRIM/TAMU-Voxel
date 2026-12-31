@@ -2,7 +2,7 @@ extends MultiMeshInstance3D
 ## Opt-in Kabuk herd VAT draw batching, no actor/physics/pose authority.
 ## Owns only the mesh display while eligible. One bounded group per provider.
 const Visual=preload("res://voxel3d/kabuk_sirti.gd")
-const Shader=preload("res://voxel3d/a2_kabuk_batch.gdshader")
+const BATCH_SHADER=preload("res://voxel3d/a2_kabuk_batch.gdshader")
 const CAPACITY:int=16
 const MAX_SPAN:float=12.0
 static var live_enabled:bool=false
@@ -44,7 +44,7 @@ func _init_batch()->bool:
 	last_transforms.resize(CAPACITY*12)
 	pose_texture=ImageTexture.create_from_image(Image.create_from_data(2,CAPACITY,false,Image.FORMAT_RGBAF,last_poses.to_byte_array()))
 	batch_material=ShaderMaterial.new()
-	batch_material.shader=Shader
+	batch_material.shader=BATCH_SHADER
 	batch_material.set_shader_parameter("pose_atlas",Visual.pose_texture)
 	batch_material.set_shader_parameter("skin_atlas",Visual.skin_texture)
 	batch_material.set_shader_parameter("atlas_width",int(Visual.data["width"]))
