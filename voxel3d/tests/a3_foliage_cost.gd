@@ -1,5 +1,6 @@
 extends SceneTree
 const Candidate=preload("res://voxel3d/vegetation.gd")
+const Trees=preload("res://voxel3d/voxel_trees.gd")
 const Baseline=preload("res://voxel3d/tests/a3_foliage_baseline.gd")
 class Ground:
 	extends RefCounted
@@ -114,7 +115,7 @@ func run() -> void:
 	var trees:=load("res://voxel3d/data/northern_forest/northern_tree_preview.glb") as PackedScene
 	var library:=trees.instantiate()
 	for i: int in range(6):
-		var key:=["oak","pine","birch"][i%3]+"_adult_preview"
+		var key: String=["oak","pine","birch"][i%3]+"_adult_preview"
 		var source:=library.find_child(key,true,false) as Node3D
 		check(source!=null,"Northern original model")
 		if source!=null:

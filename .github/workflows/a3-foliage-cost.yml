@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Verified engine and isolated real renderer
         run: |
           set -euo pipefail
@@ -26,6 +26,8 @@ jobs:
           cp voxel3d/{vegetation.gd,vegetation.gdshader,vegetation_shadow.gdshader,vegetation_atlas.png,vegetation_atlas.png.import,scale.gd} "$mini/voxel3d/"
           mkdir -p "$mini/voxel3d/data"
           cp -R voxel3d/data/northern_forest "$mini/voxel3d/data/"
+          cp voxel3d/{voxel_trees.gd,hybrid_oak.gd,voxel_tree_impostor.gdshader,voxel_tree_array.gdshader,voxel_tree_gpu_shadow.gdshader,voxel_tree_bark.gdshader} "$mini/voxel3d/"
+          cp voxel3d/data/{hybrid_oak_bark.png,hybrid_oak_leaf.png,hybrid_pine_leaf.png} "$mini/voxel3d/data/"
           cp voxel3d/tests/a3_foliage_cost.gd "$mini/voxel3d/tests/"
           # Original reference from pinned base, with only the shader resource path changed.
           git show 92bc994cae4e85e81c00c6facbd2d2487b55d697:voxel3d/vegetation.gd | sed 's|res://voxel3d/vegetation.gdshader|res://voxel3d/vegetation_baseline.gdshader|g' > "$mini/voxel3d/tests/a3_foliage_baseline.gd"
