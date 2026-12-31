@@ -37,7 +37,10 @@ jobs:
           # One-time bootstrap is permitted only from the exact green checkpoint.
           if [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             changed="$(git diff --name-only "$BEFORE" HEAD)"
-            if [ "$BEFORE" = c13601da03826b01dd153cdc34b100a97ebeb3c9 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/diagnostic_combined.gd .github/workflows/a2-mob-cost.yml .github/workflows/a3-foliage-cost.yml .github/workflows/tamu3d-integration.yml voxel3d/diagnostic_explorer.gd voxel3d/fisilti_tavsani.gd voxel3d/iz_avcisi.gd voxel3d/kabuk_sirti.gd voxel3d/kirikdis_visual.gd voxel3d/mob_pose_cache.gd voxel3d/mob_runtime.gd voxel3d/taskabuk.gd voxel3d/tests/a2_mob_cost.gd voxel3d/tests/a3_foliage_cost.gd voxel3d/tests/vegetation_test.gd voxel3d/vegetation.gd voxel3d/vegetation.gdshader voxel3d/voxel_trees.gd voxel3d/woodland_deer.gd voxel3d/yosun_gezgincigi.gd)" ]; then
+            if [ "$BEFORE" = 71dccc7cf8f10eca668f3be787ff49b94764005b ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/terrain_lookup.gd .github/workflows/tamu3d-integration.yml voxel3d/tamu3d_surface_backend.gd)" ]; then
+              mode=true
+              motion=true
+            elif [ "$BEFORE" = c13601da03826b01dd153cdc34b100a97ebeb3c9 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/diagnostic_combined.gd .github/workflows/a2-mob-cost.yml .github/workflows/a3-foliage-cost.yml .github/workflows/tamu3d-integration.yml voxel3d/diagnostic_explorer.gd voxel3d/fisilti_tavsani.gd voxel3d/iz_avcisi.gd voxel3d/kabuk_sirti.gd voxel3d/kirikdis_visual.gd voxel3d/mob_pose_cache.gd voxel3d/mob_runtime.gd voxel3d/taskabuk.gd voxel3d/tests/a2_mob_cost.gd voxel3d/tests/a3_foliage_cost.gd voxel3d/tests/vegetation_test.gd voxel3d/vegetation.gd voxel3d/vegetation.gdshader voxel3d/voxel_trees.gd voxel3d/woodland_deer.gd voxel3d/yosun_gezgincigi.gd)" ]; then
               mode=true
               explorer=true
               combined=true
@@ -117,7 +120,11 @@ jobs:
           cp voxel3d/{a2_terrain_sampler,a2_sector_disk_cache,a2_prebake_region,scale,world_rules,tamu3d_runtime,tamu3d_surface_backend,tamu3d_cave_backend}.gd "$mini/voxel3d/"
           cp voxel3d/tamu3d_surface*.gdshader voxel3d/tamu3d_cave.gdshader voxel3d/water.gdshader "$mini/voxel3d/"
           cp voxel3d/{grass_detail,rock_detail,soil_detail,sand_detail,mud_detail,gravel_detail,moss_detail,ore_mask,snow_detail,ice_detail}.png "$mini/voxel3d/"
-          cp .github/tamu3d-integration/terrain_motion.gd "$mini/probe.gd"
+          if [ "${{ github.event.before }}" = "71dccc7cf8f10eca668f3be787ff49b94764005b" ]; then
+            cp .github/tamu3d-integration/terrain_lookup.gd "$mini/probe.gd"
+          else
+            cp .github/tamu3d-integration/terrain_motion.gd "$mini/probe.gd"
+          fi
           curl -fL --retry 3 -o "$RUNNER_TEMP/terrain.zip" https://github.com/TokisanGames/Terrain3D/releases/download/v1.1.0-stable/Terrain3D_v1.1.0-stable.zip
           echo "51b78bc758f5759cbc8eaaab14e5cf4e8661717e265fdd760f5abf945f15b243  $RUNNER_TEMP/terrain.zip" | sha256sum -c
           unzip -q "$RUNNER_TEMP/terrain.zip" -d "$RUNNER_TEMP/terrain-release"

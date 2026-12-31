@@ -22,6 +22,11 @@ var fixed_trial:=false
 var fixed_border_edits: Callable
 var fixed_root: Node3D
 var fixed_shader: Shader
+# Experimental GL-only lookup. Original fixed shader remains the default.
+var fixed_lookup_requested:=false
+var fixed_lookup_shader: Shader
+var fixed_hash_bake_shader: Shader
+const FIXED_LOOKUP_PALETTE:=PackedByteArray([105,115,68,105,115,68,116,86,62,115,117,109,97,87,68,82,84,94,77,98,65,140,114,80,151,144,84,152,108,80,181,163,123,150,146,135,145,139,131,73,77,80,165,161,139,164,138,101,98,110,77,54,57,58,135,101,78,102,135,122,118,159,166,54,52,62,216,222,219,148,186,196,116,119,115,0,0,0])
 var fixed_pages: Dictionary={}
 var fixed_indices:=PackedInt32Array()
 var view_syncs:=0
@@ -71,6 +76,7 @@ func _ready() -> void:
 		fixed_root.name="FixedSurfaceTrial"
 		add_child(fixed_root)
 		fixed_shader=make_fixed_shader(SURFACE_SHADER)
+		fixed_lookup_requested=(bool(ProjectSettings.get_setting("tamu/fixed_surface_lookup",false)) or OS.get_cmdline_user_args().has("--fixed-surface-lookup")) and RenderingServer.get_current_rendering_method()=="gl_compatibility"
 		for z: int in range(32):
 			for x: int in range(32):
 				var i:=z*33+x
@@ -115,6 +121,174 @@ float a1_id(vec2 local_xz) {
 	var shader:=Shader.new()
 	shader.code=code
 	return shader
+
+# One RGBA8 GPU lookup holds the broad R and grain G lattice hashes.
+# Retain the original cubic interpolation, use hardware bilinear fetch.
+# Full legal height range is included: edits never invalidate this lattice.
+# Texture bytes are an estimate of retained color payload, not driver VRAM.
+static func make_lookup_shader(source: Shader) -> Shader:
+	var code:=source.code
+	var start:=code.find("uniform highp sampler2D fixed_ids")
+	var end:=code.find("// Varyings & Types",start)
+	assert(start>=0 and end>start)
+	code=code.substr(0,start)+"""uniform highp sampler2D fixed_color_ids : filter_nearest, repeat_disable;
+uniform vec2 fixed_page_center;
+uniform highp sampler2D fixed_hash_lattice : filter_linear, repeat_disable;
+uniform vec2 fixed_broad_min;
+uniform vec2 fixed_grain_min;
+uniform vec2 fixed_hash_size;
+vec4 a1_color_id(vec2 local_xz) {
+    ivec2 pixel=ivec2(clamp(floor((local_xz-fixed_page_center+vec2(32.0))/0.2),vec2(0.0),vec2(319.0)));
+    return texelFetch(fixed_color_ids,pixel,0);
+}
+vec2 a1_lattice_uv(vec2 p,vec2 origin) {
+    vec2 i=floor(p), f=fract(p);
+    f=f*f*(3.0-2.0*f);
+    return (i-origin+f+vec2(0.5))/fixed_hash_size;
+}
+"""+code.substr(end)
+	assert(code.contains("float terrain_id=a1_id(v_vertex.xz);"))
+	code=code.replace("float terrain_id=a1_id(v_vertex.xz);","vec4 cell=a1_color_id(v_vertex.xz);\n    float terrain_id=floor(cell.a*255.0+0.5);")
+	code=code.replace("soft_noise(world_pos.xz*0.64)","textureLod(fixed_hash_lattice,a1_lattice_uv(world_pos.xz*0.64,fixed_broad_min),0.0).r")
+	code=code.replace("soft_noise(world_pos.xz*5.2+world_pos.y*1.9)","textureLod(fixed_hash_lattice,a1_lattice_uv(world_pos.xz*5.2+world_pos.y*1.9,fixed_grain_min),0.0).g")
+	code=code.replace("vec3 authored=palette_color(terrain_id);","vec3 authored=cell.rgb;")
+	code=code.replace("vec3 matte=OUTPUT_IS_SRGB ? palette_color(terrain_id) : pow(palette_color(terrain_id),vec3(2.2));","vec3 matte=OUTPUT_IS_SRGB ? authored : pow(authored,vec3(2.2));")
+	code=code.replace("if (terrain_id>=17.0 && terrain_id<=21.0) matte=OUTPUT_IS_SRGB ? authored : pow(authored,vec3(2.2));","")
+	assert(not code.contains("hash21(") and not code.contains("soft_noise(") and not code.contains("palette_color("))
+	var shader:=Shader.new()
+	shader.code=code
+	return shader
+
+func _fixed_lookup_supported() -> bool:
+	return fixed_trial and not legacy_palette and RenderingServer.get_current_rendering_method()=="gl_compatibility"
+
+func set_fixed_lookup(on: bool) -> bool:
+	if on and not _fixed_lookup_supported(): return false
+	if fixed_lookup_requested==on: return true
+	fixed_lookup_requested=on
+	for k: Vector2i in fixed_pages.keys():
+		if on: _start_fixed_lookup(k)
+		else: _release_fixed_lookup(k)
+	return true
+
+func _lookup_color_ids(ids: PackedByteArray) -> ImageTexture:
+	var rgba:=PackedByteArray()
+	rgba.resize(ids.size()*4)
+	for i: int in range(ids.size()):
+		var id:=mini(int(ids[i]),25)
+		var p:=id*3
+		var q:=i*4
+		rgba[q]=FIXED_LOOKUP_PALETTE[p]
+		rgba[q+1]=FIXED_LOOKUP_PALETTE[p+1]
+		rgba[q+2]=FIXED_LOOKUP_PALETTE[p+2]
+		rgba[q+3]=id
+	return ImageTexture.create_from_image(Image.create_from_data(320,320,false,Image.FORMAT_RGBA8,rgba))
+
+func _start_fixed_lookup(k: Vector2i) -> void:
+	if not _fixed_lookup_supported(): return
+	var row: Dictionary=fixed_pages[k]
+	if row.has("lookup_viewport"): return
+	var started:=Time.get_ticks_usec()
+	if fixed_lookup_shader==null: fixed_lookup_shader=make_lookup_shader(fixed_shader)
+	if fixed_hash_bake_shader==null:
+		fixed_hash_bake_shader=Shader.new()
+		fixed_hash_bake_shader.code="""shader_type canvas_item;
+render_mode unshaded,blend_disabled;
+uniform vec2 broad_min;
+uniform vec2 grain_min;
+uniform vec2 lattice_size;
+uniform vec2 broad_size;
+float hash21(vec2 p) {
+	vec3 q=fract(vec3(p.xyx)*0.1031);
+	q+=dot(q,q.yzx+33.33);
+	return fract((q.x+q.y)*q.z);
+}
+void fragment() {
+    vec2 p=floor(UV*lattice_size);
+    float b=0.0;
+    if (all(lessThan(p,broad_size))) b=hash21(p+broad_min);
+    COLOR=vec4(b,hash21(p+grain_min),0.0,1.0);
+}
+"""
+	var mn:=Vector2(k)*64.0-Vector2.ONE*32.0
+	var mx:=mn+Vector2.ONE*64.0
+	# Guard both integer neighbours and float rounding at large world coords.
+	var broad_min:=(mn*0.64).floor()-Vector2.ONE*4
+	var broad_max:=(mx*0.64).ceil()+Vector2.ONE*4
+	var grain_min:=(mn*5.2).floor()-Vector2.ONE*4
+	var grain_max:=(mx*5.2+Vector2.ONE*(float(Rules.MAX_Y)*0.2*1.9)).ceil()+Vector2.ONE*4
+	var dims:=Vector2i(grain_max-grain_min+Vector2.ONE)
+	var vp:=SubViewport.new()
+	vp.name="FixedHashLattice"
+	vp.size=dims
+	vp.disable_3d=true
+	vp.use_hdr_2d=false
+	vp.render_target_update_mode=SubViewport.UPDATE_DISABLED
+	vp.render_target_clear_mode=SubViewport.CLEAR_MODE_ONCE
+	row.root.add_child(vp)
+	var rect:=ColorRect.new()
+	rect.size=Vector2(dims)
+	var bake_mat:=ShaderMaterial.new()
+	bake_mat.shader=fixed_hash_bake_shader
+	bake_mat.set_shader_parameter("broad_min",broad_min)
+	bake_mat.set_shader_parameter("grain_min",grain_min)
+	bake_mat.set_shader_parameter("lattice_size",Vector2(dims))
+	bake_mat.set_shader_parameter("broad_size",broad_max-broad_min+Vector2.ONE)
+	rect.material=bake_mat
+	vp.add_child(rect)
+	row["lookup_viewport"]=vp
+	row["lookup_color"]=_lookup_color_ids(pages[k].ids)
+	row["lookup_dims"]=dims
+	row["lookup_broad_min"]=broad_min
+	row["lookup_grain_min"]=grain_min
+	row["lookup_ready"]=false
+	row["lookup_started"]=started
+	row["lookup_cpu_us"]=Time.get_ticks_usec()-started
+	fixed_pages[k]=row
+	counters["lookup_builds"]=int(counters.get("lookup_builds",0))+1
+	counters["lookup_cpu_total_us"]=int(counters.get("lookup_cpu_total_us",0))+int(row.lookup_cpu_us)
+	counters["lookup_cpu_peak_us"]=maxi(int(counters.get("lookup_cpu_peak_us",0)),int(row.lookup_cpu_us))
+	# No readback/stall; one offscreen draw, original shader until completion.
+	RenderingServer.frame_post_draw.connect(_finish_fixed_lookup.bind(k,vp.get_instance_id()),CONNECT_ONE_SHOT)
+	vp.render_target_update_mode=SubViewport.UPDATE_ONCE
+
+func _finish_fixed_lookup(k: Vector2i,instance: int) -> void:
+	if not fixed_lookup_requested or not fixed_pages.has(k): return
+	var row: Dictionary=fixed_pages[k]
+	if not row.has("lookup_viewport") or row.lookup_viewport.get_instance_id()!=instance: return
+	var vp: SubViewport=row.lookup_viewport
+	vp.render_target_update_mode=SubViewport.UPDATE_DISABLED
+	var mat: ShaderMaterial=row.mat
+	mat.shader=fixed_lookup_shader
+	# Explicitly rebind shared uniforms when the material changes shader.
+	_bind_fixed_detail(mat)
+	mat.set_shader_parameter("fixed_color_ids",row.lookup_color)
+	mat.set_shader_parameter("fixed_hash_lattice",vp.get_texture())
+	mat.set_shader_parameter("fixed_hash_size",Vector2(row.lookup_dims))
+	mat.set_shader_parameter("fixed_broad_min",row.lookup_broad_min)
+	mat.set_shader_parameter("fixed_grain_min",row.lookup_grain_min)
+	_position_fixed(k)
+	row["lookup_ready"]=true
+	fixed_pages[k]=row
+	counters["lookup_ready_peak_us"]=maxi(int(counters.get("lookup_ready_peak_us",0)),Time.get_ticks_usec()-int(row.lookup_started))
+
+func _release_fixed_lookup(k: Vector2i) -> void:
+	var row: Dictionary=fixed_pages[k]
+	if not row.has("lookup_viewport"): return
+	var mat: ShaderMaterial=row.mat
+	mat.shader=fixed_shader
+	_bind_fixed_detail(mat)
+	mat.set_shader_parameter("fixed_ids",row.ids_texture)
+	_position_fixed(k)
+	row.lookup_viewport.free()
+	for field: String in ["lookup_viewport","lookup_color","lookup_dims","lookup_broad_min","lookup_grain_min","lookup_ready","lookup_started","lookup_cpu_us"]: row.erase(field)
+	fixed_pages[k]=row
+
+func _bind_fixed_detail(mat: ShaderMaterial) -> void:
+	for name: String in DETAIL_NAMES: mat.set_shader_parameter(name,load("res://voxel3d/"+name+".png"))
+	mat.set_shader_parameter("terrain_v4",not legacy_palette)
+	mat.set_shader_parameter("grass_detail_strength",1.0)
+	mat.set_shader_parameter("grass_tile_metres",2.0)
 
 func _create_native() -> void:
 	terrain = ClassDB.instantiate("Terrain3D") as Node3D
@@ -560,11 +734,9 @@ func _install_fixed(k: Vector2i) -> void:
 		return
 	var mat:=ShaderMaterial.new()
 	mat.shader=fixed_shader
-	for name: String in DETAIL_NAMES: mat.set_shader_parameter(name,load("res://voxel3d/"+name+".png"))
-	mat.set_shader_parameter("terrain_v4",not legacy_palette)
-	mat.set_shader_parameter("grass_detail_strength",1.0)
-	mat.set_shader_parameter("grass_tile_metres",2.0)
-	mat.set_shader_parameter("fixed_ids",ImageTexture.create_from_image(Image.create_from_data(320,320,false,Image.FORMAT_R8,page.ids)))
+	_bind_fixed_detail(mat)
+	var ids_texture:=ImageTexture.create_from_image(Image.create_from_data(320,320,false,Image.FORMAT_R8,page.ids))
+	mat.set_shader_parameter("fixed_ids",ids_texture)
 	var root:=Node3D.new()
 	fixed_root.add_child(root)
 	var tiles: Dictionary={}
@@ -576,11 +748,12 @@ func _install_fixed(k: Vector2i) -> void:
 			root.add_child(node)
 			node.position=Vector3(x*16.0-32.0,0,z*16.0-32.0)
 			tiles[tile]=node
-	fixed_pages[k]={"root":root,"mat":mat,"tiles":tiles}
+	fixed_pages[k]={"root":root,"mat":mat,"tiles":tiles,"ids_texture":ids_texture}
 	_position_fixed(k)
 	active[k]=true
 	_install_water(k)
 	counters["fixed_tiles_built"]=int(counters.get("fixed_tiles_built",0))+16
+	if fixed_lookup_requested: _start_fixed_lookup(k)
 
 func _position_fixed(k: Vector2i) -> void:
 	var row: Dictionary=fixed_pages[k]
@@ -1063,6 +1236,17 @@ func statistics() -> Dictionary:
 	out["parked"]=parked
 	out["fixed_trial"]=fixed_trial
 	out["fixed_pages"]=fixed_pages.size()
+	out["lookup_requested"]=fixed_lookup_requested
+	out["lookup_ready_pages"]=0
+	out["lookup_pending_pages"]=0
+	out["lookup_color_payload_bytes"]=0
+	out["lookup_lattice_pixels"]=0
+	for row: Dictionary in fixed_pages.values():
+		if not row.has("lookup_viewport"): continue
+		out["lookup_ready_pages"]+=int(row.lookup_ready)
+		out["lookup_pending_pages"]+=int(not row.lookup_ready)
+		out["lookup_lattice_pixels"]+=int(row.lookup_dims.x)*int(row.lookup_dims.y)
+		out["lookup_color_payload_bytes"]+=320*320*4+int(row.lookup_dims.x)*int(row.lookup_dims.y)*4
 	out["view_syncs"]=view_syncs
 	out["view_sync_skips"]=view_sync_skips
 	out["origin_sector"]=str(origin_sector)
