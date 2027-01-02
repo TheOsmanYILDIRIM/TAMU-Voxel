@@ -1,7 +1,7 @@
 shader_type canvas_item;
 render_mode unshaded,blend_disabled;
 uniform sampler2D hmap : filter_nearest,repeat_disable;
-uniform sampler2D d0 : filter_nearest,repeat_disable;
+uniform highp sampler2D d0 : filter_nearest,repeat_disable;
 uniform vec3 pos0;
 uniform vec3 right0;
 uniform vec3 up0;
@@ -22,13 +22,15 @@ vec3 height_plane(vec2 p){
  float d=texelFetch(hmap,i+ivec2(1,1),0).r;
  return t.x+t.y<=1.0?vec3(a+(b-a)*t.x+(c-a)*t.y,2.0*(b-a),2.0*(c-a)):vec3(d+(c-d)*(1.0-t.x)+(b-d)*(1.0-t.y),2.0*(d-c),2.0*(d-b));
 }
-float visibility(sampler2D tex,vec3 p,vec3 n,vec3 pos,vec3 r,vec3 u,vec3 b){
+float visibility(highp sampler2D tex,vec3 p,vec3 n,vec3 pos,vec3 r,vec3 u,vec3 b){
  vec3 q=p-pos;
  vec2 uv=vec2(dot(q,r)/span+0.5,0.5-dot(q,u)/span);
  if(any(lessThan(uv,vec2(0.0)))||any(greaterThanEqual(uv,vec2(1.0)))) return 1.0;
  vec2 dims=vec2(textureSize(tex,0));
- vec2 delta=((floor(uv*dims)+vec2(0.5))/dims-uv)*span;
- vec2 encoded=texture(tex,uv).rg;
+ ivec2 pixel=ivec2(floor(uv*dims));
+ vec2 delta=((vec2(pixel)+vec2(0.5))/dims-uv)*span;
+ // Packed high/low bytes MUST NOT be interpolated across a wrap.
+ vec2 encoded=texelFetch(tex,pixel,0).rg;
  float z=dot(floor(encoded*255.0+0.5),vec2(256.0,1.0))*256.0/65535.0;
  // Compare receiver depth at the actual sampled light-space pixel center.
  float nd=dot(n,b);

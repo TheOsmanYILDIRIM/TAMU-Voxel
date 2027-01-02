@@ -196,6 +196,8 @@ func compare(k:Vector2i)->void:
 			check(s.mae<=0.065,"coverage error "+name)
 			check(float(s.false_shadow)/maxf(1.0,float(s.lit_n))<=0.01,"false shadow "+name)
 			check(float(s.false_lit)/maxf(1.0,float(s.dark_n))<=0.12,"false lit "+name)
+		elif name.ends_with("/clear"):
+			check(s.mae<=0.01,"unoccluded control striping "+name)
 		elif name.ends_with("/thin") or name.ends_with("/alpha") or name.ends_with("/solid"):
 			if s.n>=12:check(s.mae<=0.30,"caster coverage "+name)
 	g.save_png(out+"/cal_mask_"+str(k.x)+".png")

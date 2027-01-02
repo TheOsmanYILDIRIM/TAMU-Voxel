@@ -2,7 +2,7 @@ extends RefCounted
 ## GL-only event-time light-space raster + supersampled receiver lightmaps.
 ## Input meshes are immutable snapshots; capture must never run from frame/camera callbacks.
 ## Actual geometry, including the surrounding halo; alpha-cutout needs explicit source.
-const VERSION: String="a3-gpu-receiver-3"
+const VERSION: String="a3-gpu-receiver-4"
 const DEPTH_RES: int=3072
 const GROUND: int=642
 const VOL_W: int=162
@@ -21,7 +21,7 @@ var active: bool=false
 var bakes: int=0
 var uploads: int=0
 var disk_hits: int=0
-var dir: String="user://a3_gpu_receiver_3"
+var dir: String="user://a3_gpu_receiver_4"
 
 static func daylight(t: float) -> float: return 0.625-0.375*cos(t*TAU)
 static func sun_basis(t: float) -> Basis:
