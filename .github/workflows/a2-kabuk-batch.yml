@@ -34,8 +34,8 @@ jobs:
           mini="$RUNNER_TEMP/batch"
           export A2_MOB_OUT="$RUNNER_TEMP/batch-captures"
           mkdir -p "$mini/voxel3d/"{data,tests} "$A2_MOB_OUT"
-          cp voxel3d/{kabuk_sirti,a2_kabuk_batch}.gd "$mini/voxel3d/"
-          cp voxel3d/{kabuk_sirti,a2_kabuk_batch}.gdshader "$mini/voxel3d/"
+          cp voxel3d/{kabuk_sirti,a2_kabuk_batch,a2_actor_contact_shadow}.gd "$mini/voxel3d/"
+          cp voxel3d/{kabuk_sirti,a2_kabuk_batch,a2_actor_contact_shadow}.gdshader "$mini/voxel3d/"
           cp "$RUNNER_TEMP/kabuk-hy3d/kabuk_sirti_hy3d.zip" "$mini/voxel3d/data/"
           cp voxel3d/tests/a2_kabuk_batch_test.gd "$mini/voxel3d/tests/"
           printf 'config_version=5\n[application]\nconfig/name="A2 Kabuk batch"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n' > "$mini/project.godot"
@@ -44,6 +44,7 @@ jobs:
           godot --headless --path "$mini" --check-only -s res://voxel3d/tests/a2_kabuk_batch_test.gd
           timeout 120 xvfb-run -a -s "-screen 0 960x540x24" godot --path "$mini" --resolution 960x540 --windowed --audio-driver Dummy -s res://voxel3d/tests/a2_kabuk_batch_test.gd 2>&1 | tee "$A2_MOB_OUT/run.log"
           grep -Eq 'A2_BATCH_METRIC .*"failures":0([,}])' "$A2_MOB_OUT/run.log"
+          grep -Eq 'A2_CONTACT_METRIC .*"failures":0([,}])' "$A2_MOB_OUT/run.log"
           if grep -Eq 'SCRIPT ERROR|Parse Error|Compile Error|SHADER ERROR|Shader compilation failed|A2_BATCH_FAIL|ERROR:' "$A2_MOB_OUT/run.log"; then exit 1; fi
       - uses: actions/upload-artifact@v4
         if: always()

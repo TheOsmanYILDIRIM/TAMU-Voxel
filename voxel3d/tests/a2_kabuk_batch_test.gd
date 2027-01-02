@@ -1,6 +1,9 @@
 extends SceneTree
 const V=preload("res://voxel3d/kabuk_sirti.gd")
 const B=preload("res://voxel3d/a2_kabuk_batch.gd")
+const Contact=preload("res://voxel3d/a2_actor_contact_shadow.gd")
+var receiver_mode:String="flat"
+var shadow_metrics:Array[Dictionary]=[]
 var stage:Node3D
 var batch:B
 var camera:Camera3D
@@ -114,6 +117,101 @@ func run()->void:
 	batch.sync(actors,false)
 	check(not batch.visible,"disabled batch hidden")
 	for v:V in actors: check(v.model.visible,"native restored")
+	actors[1].model.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	await contact_trial(light,env)
 	print("A2_BATCH_METRIC ",JSON.stringify({"checked":checked,"failures":failures,"metrics":metrics,"upload_bytes":batch.upload_bytes,"uploads":batch.upload_count,"triangles_per_actor":800,"actor_count":5}))
 	stage.free()
 	quit(0 if failures==0 else 1)
+
+# Synthetic receiver fixture with actual approved VAT meshes and real GL.
+# A step crossing and cave intentionally fall back, not a claim of world integration.
+func receiver(rect:Rect2,_root_y:float)->float:
+	if receiver_mode=="cave": return NAN
+	if receiver_mode=="step":
+		if rect.position.x<0.0 and rect.end.x>0.0: return NAN
+		return 0.2 if rect.position.x>=0.0 else 0.0
+	return 0.0
+
+func shadow_entries()->Array[Dictionary]:
+	var entries:Array[Dictionary]=[]
+	for v:V in actors:
+		entries.append({"mesh":v.model,"center":v.global_position,"yaw":v.global_rotation.y,"half":Vector2(0.65,1.10),"visible":v.is_visible_in_tree(),"batched":batch.members.has(v)})
+	return entries
+
+func contact_trial(light:DirectionalLight3D,env:WorldEnvironment)->void:
+	var contact:=Contact.new(); stage.add_child(contact)
+	# Reset pose-independent shadow experiment layout. Use all five real meshes.
+	for i:int in range(actors.size()):
+		actors[i].position=Vector3(float(i%3-1)*2.7,0.0,float(i/3)*2.7-1.35)
+	var card:=MeshInstance3D.new()
+	var q:=QuadMesh.new(); q.size=Vector2(1.4,0.7); card.mesh=q
+	var cm:=StandardMaterial3D.new(); cm.albedo_color=Color(0.27,0.55,0.35,0.45)
+	cm.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA; cm.cull_mode=BaseMaterial3D.CULL_DISABLED
+	card.material_override=cm; card.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	stage.add_child(card); card.position=Vector3(0,0.35,-1.7)
+	var out:=OS.get_environment("A2_MOB_OUT")
+	var views:Array[Vector3]=[Vector3(0,4,10),Vector3(10,4,0),Vector3(0,4,-10),Vector3(0,13,0.01)]
+	for i:int in range(4):
+		var clock:=float(i)/4.0
+		var day:=Contact.daylight(clock)
+		light.rotation_degrees=Vector3(-38.0-day*28.0,-40,0)
+		light.light_energy=day*0.82
+		env.environment.ambient_light_energy=0.30+day*0.32
+		camera.position=views[i]; camera.look_at(Vector3(0,0.45,0))
+		contact.restore(); batch.sync(actors,true)
+		await frames()
+		var native:=root.get_texture().get_image()
+		var old:=draw_stats()
+		contact.sync(shadow_entries(),clock,Callable(self,"receiver"),true)
+		batch.sync(actors,true,contact.suppressed)
+		check(contact.suppressed.size()==5 and batch.members.size()==5,"contact + VAT membership "+str(i))
+		check(batch.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,"VAT cast disabled "+str(i))
+		await frames()
+		var candidate:=root.get_texture().get_image()
+		var newer:=draw_stats()
+		check(not native.is_empty() and not candidate.is_empty(),"contact actual render "+str(i))
+		native.save_png(out.path_join("contact_%02d_native.png"%(i*6)))
+		candidate.save_png(out.path_join("contact_%02d_proxy.png"%(i*6)))
+		shadow_metrics.append({"hour":i*6,"native":old,"proxy":newer,"logical_actor_casters":0,"proxy_triangles":10})
+		var uploads_before:=contact.uploads
+		contact.sync(shadow_entries(),clock,Callable(self,"receiver"),true)
+		check(contact.uploads==uploads_before,"unchanged contact upload "+str(i))
+	# Moving actor shadow follows interpolated root, no baked old location.
+	var previous:=contact.last_buffer.duplicate()
+	actors[1].position.x+=0.8
+	contact.sync(shadow_entries(),0.75,Callable(self,"receiver"),true)
+	batch.sync(actors,true,contact.suppressed)
+	check(previous!=contact.last_buffer,"moving contact updates")
+	check(is_equal_approx(contact.last_buffer[15]-previous[15],0.8),"contact follows actor X exactly")
+	await frames()
+	root.get_texture().get_image().save_png(out.path_join("contact_moved.png"))
+	actors[1].position.x=0.0
+	# Actual raised step geometry under the right half. Ambiguous footprint
+	# must fall back to original caster rather than projecting onto wrong floor.
+	var step:=MeshInstance3D.new(); var box:=BoxMesh.new()
+	box.size=Vector3(5,0.2,8); step.mesh=box; step.position=Vector3(2.5,0.1,0)
+	stage.add_child(step)
+	receiver_mode="step"
+	for v:V in actors:
+		if v.position.x>0.0: v.position.y=0.2
+	contact.sync(shadow_entries(),0.5,Callable(self,"receiver"),true)
+	batch.sync(actors,true,contact.suppressed)
+	check(not contact.suppressed.has(actors[1].model),"step fallback native")
+	check(actors[1].model.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_ON,"step restores original cast")
+	camera.position=Vector3(5,5,9); camera.look_at(Vector3(0,0.45,0))
+	await frames()
+	root.get_texture().get_image().save_png(out.path_join("contact_step.png"))
+	receiver_mode="cave"
+	contact.sync(shadow_entries(),0.5,Callable(self,"receiver"),true)
+	batch.sync(actors,true,contact.suppressed)
+	check(contact.suppressed.is_empty() and not contact.visible,"cave fallback")
+	check(batch.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_ON,"cave restores batch caster")
+	light.light_energy=0.13; env.environment.ambient_light_energy=0.32
+	await frames()
+	root.get_texture().get_image().save_png(out.path_join("contact_cave_fallback.png"))
+	receiver_mode="flat"
+	contact.restore(); batch.sync(actors,false)
+	for v:V in actors: check(v.model.visible and v.model.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_ON,"contact disabled native restore")
+	check(is_equal_approx(Contact.daylight(0.0),Contact.daylight(1.0)) and Contact.shadow_offset(0.0).is_equal_approx(Contact.shadow_offset(1.0)),"midnight wrap")
+	print("A2_CONTACT_METRIC ",JSON.stringify({"hours":shadow_metrics,"upload_bytes":contact.upload_bytes,"uploads":contact.uploads,"receiver_checks":contact.receiver_checks,"fallback_step":true,"fallback_cave":true,"failures":failures}))
+	contact.queue_free()

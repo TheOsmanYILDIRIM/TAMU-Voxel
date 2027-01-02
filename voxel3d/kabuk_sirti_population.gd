@@ -10,6 +10,11 @@ var initial_site_search:=false
 const Visual = preload("res://voxel3d/kabuk_sirti.gd")
 const VatBatch = preload("res://voxel3d/a2_kabuk_batch.gd")
 var vat_batch: VatBatch
+const ContactShadow=preload("res://voxel3d/a2_actor_contact_shadow.gd")
+var contact_shadow:ContactShadow
+var contact_clock:float=0.0
+var contact_receiver:Callable
+var contact_mode:bool=false
 const S = preload("res://voxel3d/scale.gd")
 const DIRECTIONS = C.DIRECTIONS
 const SPECIES := &"core:kabuk_sirti"
@@ -557,18 +562,48 @@ func render(dt: float,alpha: float,paused: bool) -> void:
 		if runtime!=null: runtime.finish_pose()
 	_sync_vat_batch()
 
+# A1 integration hook: enable only when a validated receiver and the static
+# shadow/actor light policy are available. Default is exactly the native path.
+# Receiver: global XZ rectangle + interpolated actor global Y -> flat dry
+# rendered surface Y, or NAN (including caves, steps, water, unloaded pages).
+func set_actor_shadow_mode(enabled:bool,clock:float,receiver:Callable=Callable())->void:
+	contact_mode=enabled
+	contact_clock=clock
+	contact_receiver=receiver
+	if not enabled:
+		if is_instance_valid(contact_shadow): contact_shadow.restore()
+		if is_instance_valid(vat_batch): vat_batch.restore()
+
+# Call before parking/reparenting, then set mode again after the new receiver is ready.
+func restore_actor_render()->void:
+	set_actor_shadow_mode(false,contact_clock)
+
 # Session-only opt-in; existing render path remains default.
 func _sync_vat_batch() -> void:
-	if not VatBatch.live_enabled:
-		if is_instance_valid(vat_batch): vat_batch.restore()
-		return
-	if not is_instance_valid(vat_batch):
-		vat_batch=VatBatch.new()
-		add_child(vat_batch)
+	var use_contact:=ContactShadow.live_enabled and contact_mode and is_instance_valid(world) and not world.cave
+	if not use_contact and is_instance_valid(contact_shadow): contact_shadow.restore()
+	if not VatBatch.live_enabled and is_instance_valid(vat_batch): vat_batch.restore()
+	if not use_contact and not VatBatch.live_enabled: return
 	var visuals:Array[Visual]=[]
+	var entries:Array[Dictionary]=[]
 	for a:Dictionary in animals.values():
-		if is_instance_valid(a.get("visual")): visuals.append(a["visual"])
-	vat_batch.sync(visuals,true)
+		var v:Visual=a.get("visual")
+		if not is_instance_valid(v) or not is_instance_valid(v.model): continue
+		visuals.append(v)
+		if use_contact and v.is_visible_in_tree() and not v.dead and not a.has("terrain_drawn") and not a.has("terrain_exit"):
+			entries.append({"mesh":v.model,"center":v.global_position,"yaw":v.global_rotation.y,"half":Vector2(0.65,1.10),"visible":true,"batched":is_instance_valid(vat_batch) and vat_batch.members.has(v)})
+	var owned:Array[MeshInstance3D]=[]
+	if use_contact:
+		if not is_instance_valid(contact_shadow):
+			contact_shadow=ContactShadow.new()
+			add_child(contact_shadow)
+		contact_shadow.sync(entries,contact_clock,contact_receiver,true)
+		owned=contact_shadow.suppressed
+	if VatBatch.live_enabled:
+		if not is_instance_valid(vat_batch):
+			vat_batch=VatBatch.new()
+			add_child(vat_batch)
+		vat_batch.sync(visuals,true,owned)
 
 func hurt(id: String,damage: float,attacker: Vector3,_attacker_id: String="") -> Dictionary:
 	if not animals.has(id) or damage<=0.0 or not is_finite(damage): return {"ok":false}
