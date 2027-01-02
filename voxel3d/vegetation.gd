@@ -36,6 +36,10 @@ var build_cursor := 100
 static var bulk_default:=false
 # Opt-in diagnostic candidate; the accepted 4-triangle cards are default.
 static var silhouette_default:=false
+static var tight_default:=false
+static var tight_profiles:=PackedVector4Array()
+const TIGHT_MIPS:=10
+var tight_cards:=false
 static var render_batch_cells_default:=REGION_CELLS
 static var silhouette_profiles:=PackedVector2Array()
 const SILHOUETTE_SEGMENTS:=3
@@ -85,6 +89,39 @@ static func atlas_profiles() -> PackedVector2Array:
 			bounds.append(span)
 	silhouette_profiles=bounds
 	return bounds
+# Each level contains the cumulative bilinear support of all finer mips.
+# Never alter the source atlas, threshold, or the original UV/position mapping.
+static func atlas_tight_profiles() -> PackedVector4Array:
+	if tight_profiles.size()==15*TIGHT_MIPS: return tight_profiles
+	var image:=ATLAS.get_image()
+	if image==null or image.get_format()!=Image.FORMAT_RGBA8 or image.get_size()!=Vector2i(640,384): return PackedVector4Array()
+	var bytes:=image.get_data()
+	var result:=PackedVector4Array()
+	for id: int in range(15):
+		var rect:=Vector4(1,1,0,0)
+		var offset:=Vector2(128*(id%5)+8.5,128*floori(float(id)/5.0)+8.5)
+		for mip: int in range(TIGHT_MIPS):
+			if mip>image.get_mipmap_count():
+				result.append(Vector4(0,0,1,1))
+				continue
+			var width:=maxi(1,640>>mip)
+			var height:=maxi(1,384>>mip)
+			var base_byte:=image.get_mipmap_offset(mip)
+			var scale:=Vector2(640.0/width,384.0/height)
+			var first:=Vector2i((offset/scale-Vector2.ONE*2.0).floor()).max(Vector2i.ZERO)
+			var last:=Vector2i(((offset+Vector2.ONE*111.0)/scale+Vector2.ONE*2.0).ceil()).min(Vector2i(width-1,height-1))
+			for y: int in range(first.y,last.y+1):
+				for x: int in range(first.x,last.x+1):
+					# 114 is deliberately conservative at the .45 threshold.
+					if bytes[base_byte+(y*width+x)*4+3]<114: continue
+					var lo:=((Vector2(x,y)-Vector2.ONE*0.5)*scale-offset)/111.0-Vector2.ONE*0.002
+					var hi:=((Vector2(x,y)+Vector2.ONE*1.5)*scale-offset)/111.0+Vector2.ONE*0.002
+					if lo.x>1.0 or lo.y>1.0 or hi.x<0.0 or hi.y<0.0: continue
+					rect=Vector4(minf(rect.x,clampf(lo.x,0,1)),minf(rect.y,clampf(lo.y,0,1)),maxf(rect.z,clampf(hi.x,0,1)),maxf(rect.w,clampf(hi.y,0,1)))
+			result.append(rect if rect.x<rect.z and rect.y<rect.w else Vector4(0,0,1,1))
+	tight_profiles=result
+	return result
+
 var bulk_upload:=false
 var publish_usec:=0
 var publish_peak_usec:=0
@@ -116,6 +153,7 @@ func build(world: Variant,incremental: bool=false) -> void:
 	bulk_upload=bulk_default
 	render_batch_cells=render_batch_cells_default if render_batch_cells_default in [4,8,16] else REGION_CELLS
 	silhouette_cards=silhouette_default
+	tight_cards=tight_default and not silhouette_cards
 	publish_usec=0
 	publish_peak_usec=0
 	var material := ShaderMaterial.new()
@@ -136,6 +174,13 @@ func build(world: Variant,incremental: bool=false) -> void:
 				var b:=profiles[id*(SILHOUETTE_SEGMENTS+1)+j+1]
 				area+=(a.y-a.x+b.y-b.x)*0.5/SILHOUETTE_SEGMENTS
 		silhouette_area_ratio=area/15.0
+	elif tight_cards:
+		var tight:=atlas_tight_profiles()
+		tight_cards=tight.size()==15*TIGHT_MIPS
+		var cropped:=material.duplicate() as ShaderMaterial
+		cropped.set_shader_parameter("tight_cards",tight_cards)
+		if tight_cards: cropped.set_shader_parameter("tight_bounds",tight)
+		static_mesh.surface_set_material(0,cropped)
 	else:
 		static_mesh.surface_set_material(0,material)
 	curved_mesh = card_mesh(4,true)
@@ -188,7 +233,7 @@ func make_batch(mesh: Mesh, count: int, custom: bool) -> MultiMeshInstance3D:
 	return node
 
 static func custom_data(id: int, palette: int, direction: float = 0.0, amount: float = 0.0) -> Color:
-	# Compatibility packs per-instance custom values to 8 bits per channel.
+	# Compatibility stores custom channels as 16-bit floats; shader decodes integer IDs by rounding.
 	return Color(float(id)/255.0,float(palette)/255.0,fposmod(direction,TAU)/TAU,clampf(amount,0,1))
 
 func build_region(region: Vector2i) -> void:

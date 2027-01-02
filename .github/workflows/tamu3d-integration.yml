@@ -39,7 +39,7 @@ jobs:
           # One-time bootstrap is permitted only from the exact green checkpoint.
           if [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             changed="$(git diff --name-only "$BEFORE" HEAD)"
-            if [ "$BEFORE" = 23234f6c318575b13074fd504a26580d9c031b87 ] && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/plant_geometry.gd .github/workflows/tamu3d-integration.yml voxel3d/vegetation.gd voxel3d/vegetation.gdshader)" ]; then
+            if { [ "$BEFORE" = 23234f6c318575b13074fd504a26580d9c031b87 ] || [ "$BEFORE" = 9cd96bb0a9a3f1319430053f8ed43962046a415c ]; } && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/plant_geometry.gd .github/workflows/tamu3d-integration.yml voxel3d/vegetation.gd voxel3d/vegetation.gdshader)" ]; then
               mode=true
               plant_geometry=true
             elif [ "$BEFORE" = 0fb898c36683708982212366460227fecb7c2977 ] && [ "$changed" = "$(printf '%s\n' .github/workflows/tamu3d-integration.yml voxel3d/tamu3d_surface_backend.gd)" ]; then
@@ -131,6 +131,25 @@ jobs:
           timeout 60 "$godot" --headless --editor --path "$mini" --import 2>&1 | tee "$RUNNER_TEMP/plant-proof/import.log"
           ! grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR' "$RUNNER_TEMP/plant-proof/import.log"
           A1_PLANT_OUT="$RUNNER_TEMP/plant-proof" timeout 360 python -u .github/tamu3d-integration/fail_fast.py xvfb-run -a -s "-screen 0 540x960x24" "$godot" --path "$mini" --resolution 540x960 --windowed --rendering-method gl_compatibility --disable-vsync --audio-driver Dummy -s res://probe.gd 2>&1 | tee "$RUNNER_TEMP/plant-proof/run.log"
+          python - "$RUNNER_TEMP/plant-proof" <<'PY'
+          import json, sys
+          from pathlib import Path
+          from PIL import Image, ImageChops
+          root=Path(sys.argv[1])
+          result={}
+          for p in sorted(root.glob("base-*.png")):
+              suffix=p.name[5:]
+              a=Image.open(p).convert("RGB")
+              for mode in ("chunk8","tight16","tight8","base_end"):
+                  b=Image.open(root/(mode+"-"+suffix)).convert("RGB")
+                  diff=ImageChops.difference(a,b)
+                  hist=diff.histogram()
+                  total=a.width*a.height*3
+                  result[mode+"-"+suffix]={"mae":sum((i%256)*n for i,n in enumerate(hist))/total,
+                      "channels_gt_2":sum(n for i,n in enumerate(hist) if i%256>2)/total,
+                      "max":max(i%256 for i,n in enumerate(hist) if n)}
+          (root/"pixel-parity.json").write_text(json.dumps(result,indent=2))
+          PY
           grep -Fx 'A1_PLANT_FAILURES=0' "$RUNNER_TEMP/plant-proof/run.log"
           ! grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|A1_PLANT_FAIL |(^| )ERROR:' "$RUNNER_TEMP/plant-proof/run.log"
       - uses: actions/upload-artifact@v4

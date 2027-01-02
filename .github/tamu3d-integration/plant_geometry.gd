@@ -18,6 +18,9 @@ var out: String
 var evidence: Dictionary={}
 var camera: Camera3D
 var stage: Node3D
+var stored_samples: Dictionary={}
+var raw_mismatches:=0
+var max_raw_error:=0.0
 func _initialize() -> void: call_deferred("run")
 func check(ok: bool,label: String) -> void:
 	if not ok:
@@ -47,13 +50,76 @@ func view(tag: String,span: float,yaw: int,target: Vector3=Vector3(0,1.5,0),benc
 	tris.sort()
 	evidence[tag]={"p50":frames[8],"p95":frames[15],"draws":draws[8],"triangles":tris[8]}
 func build(world: World,trimmed: bool,cells: int) -> Plants:
-	Plants.silhouette_default=trimmed
+	Plants.silhouette_default=false
+	Plants.tight_default=trimmed
 	Plants.render_batch_cells_default=cells
 	var v:=Plants.new()
 	stage.add_child(v)
 	v.build(world)
-	check(v.silhouette_cards==trimmed and v.render_batch_cells==cells,"actual candidate settings")
+	check(v.tight_cards==trimmed and not v.silhouette_cards and v.render_batch_cells==cells,"actual candidate settings")
 	return v
+# Exact measured GL storage plus integer identity, not an epsilon relaxation.
+func half(value: float) -> float:
+	var bytes:=PackedByteArray()
+	bytes.resize(2)
+	bytes.encode_half(0,value)
+	return bytes.decode_half(0)
+func identity_probe() -> void:
+	var vp:=SubViewport.new()
+	vp.size=Vector2i(300,100)
+	vp.own_world_3d=true
+	vp.render_target_update_mode=SubViewport.UPDATE_ALWAYS
+	root.add_child(vp)
+	var cam:=Camera3D.new()
+	cam.projection=Camera3D.PROJECTION_ORTHOGONAL
+	cam.size=5.0
+	cam.position=Vector3(7,2,10)
+	vp.add_child(cam)
+	cam.current=true
+	var q:=QuadMesh.new()
+	q.size=Vector2(0.8,0.8)
+	var shader:=Shader.new()
+	var original: String=preload("res://voxel3d/vegetation.gdshader").code
+	# Real production vertex decode, independent unlit pixel readback.
+	shader.code=original.substr(0,original.find("void fragment()")).replace("diffuse_lambert, specular_disabled","unshaded") + "void fragment(){ float decoded=floor(atlas_uv.x*5.0)+family*5.0; ALBEDO=vec3(decoded/14.0,palette/4.0,0.25); }"
+	var material:=ShaderMaterial.new()
+	material.shader=shader
+	q.material=material
+	var mm:=MultiMesh.new()
+	mm.transform_format=MultiMesh.TRANSFORM_3D
+	mm.use_custom_data=true
+	mm.mesh=q
+	mm.instance_count=75
+	var node:=MultiMeshInstance3D.new()
+	node.multimesh=mm
+	vp.add_child(node)
+	for id: int in range(15):
+		for pal: int in range(5):
+			var i:=id*5+pal
+			var wanted:=Plants.custom_data(id,pal)
+			mm.set_instance_transform(i,Transform3D(Basis.IDENTITY,Vector3(id,pal,0)))
+			mm.set_instance_custom_data(i,wanted)
+			var got:=mm.get_instance_custom_data(i)
+			var expected:=Color(half(wanted.r),half(wanted.g),half(wanted.b),half(wanted.a))
+			check(got==expected or got==wanted,"exact half/full storage "+str(i))
+			check(roundi(got.r*255)==id and roundi(got.g*255)==pal and got.b==0.0 and got.a==0.0,"stored decoded ID "+str(i))
+			stored_samples[str(i)]=got
+	for j: int in range(4): await RenderingServer.frame_post_draw
+	var img:=vp.get_texture().get_image()
+	check(img.save_png(out+"/identity.png")==OK,"identity image")
+	var rows: Array=[]
+	for id: int in range(15):
+		for pal: int in range(5):
+			var i:=id*5+pal
+			var got: Color=stored_samples[str(i)]
+			var pixel:=img.get_pixel(id*20+10,(4-pal)*20+10)
+			check(roundi(pixel.r*14)==id and roundi(pixel.g*4)==pal and absf(pixel.b-0.25)<0.01,"GPU decoded ID "+str(i))
+			var wanted:=Plants.custom_data(id,pal)
+			rows.append({"id":id,"palette":pal,"expected":[wanted.r,wanted.g,wanted.b,wanted.a],"stored":[got.r,got.g,got.b,got.a],"pixel":[pixel.r,pixel.g,pixel.b]})
+	evidence["identity"]=rows
+	vp.free()
+	await process_frame
+
 func parity(a: Plants,b: Plants) -> void:
 	check(a.plant_count==b.plant_count and a.family_counts==b.family_counts and a.records.size()==b.records.size(),"exact distribution/counts")
 	for key: Vector2i in a.records:
@@ -67,11 +133,17 @@ func parity(a: Plants,b: Plants) -> void:
 		var card: MultiMesh=b.batches[y.region].cards.multimesh
 		var shadow: MultiMesh=b.batches[y.region].shadows.multimesh
 		check(card.get_instance_transform(y.slot).is_equal_approx(y.transform),"card transform")
-		check(card.get_instance_custom_data(y.slot).is_equal_approx(Plants.custom_data(y.id,y.palette)),"atlas identity")
+		var wanted:=Plants.custom_data(y.id,y.palette)
+		var got:=card.get_instance_custom_data(y.slot)
+		if not got.is_equal_approx(wanted): raw_mismatches+=1
+		max_raw_error=maxf(max_raw_error,maxf(absf(got.r-wanted.r),absf(got.g-wanted.g)))
+		check(got==stored_samples[str(int(y.id)*5+int(y.palette))],"exact measured GL atlas storage/slot")
+		check(roundi(got.r*255)==y.id and roundi(got.g*255)==y.palette and got.b==0.0 and got.a==0.0,"decoded atlas identity")
 		check(shadow.get_instance_transform(y.slot).is_equal_approx(y.shadow_transform),"shadow transform")
 		check(card.custom_aabb.encloses(y.transform*b.static_mesh.get_aabb()),"conservative bounds")
 func run() -> void:
 	out=OS.get_environment("A1_PLANT_OUT")
+	await identity_probe()
 	stage=Node3D.new()
 	root.add_child(stage)
 	var env:=WorldEnvironment.new()
@@ -106,11 +178,16 @@ func run() -> void:
 	var started:=Time.get_ticks_usec()
 	var base:=build(world,false,16)
 	evidence["base_build"]={"ms":float(Time.get_ticks_usec()-started)/1000.0,"plants":base.plant_count,"batches":base.batches.size()}
-	var profiles:=Plants.atlas_profiles()
-	check(profiles.size()==60,"actual imported mip coverage profiles")
-	evidence["profiles"]=[]
-	for p: Vector2 in profiles: evidence.profiles.append([p.x,p.y])
-	for row: Array in [["base",false,16],["trim",true,16],["chunk8",false,8],["trim8",true,8],["trim4",true,4]]:
+	var profiles:=Plants.atlas_tight_profiles()
+	check(profiles.size()==150,"actual imported cumulative mip coverage")
+	evidence["mip_area"]=[]
+	for mip: int in range(10):
+		var area:=0.0
+		for id: int in range(15):
+			var rect:=profiles[id*10+mip]
+			area+=(rect.z-rect.x)*(rect.w-rect.y)
+		evidence.mip_area.append(area/15.0)
+	for row: Array in [["base",false,16],["chunk8",false,8],["tight16",true,16],["tight8",true,8],["base_end",false,16]]:
 		var label: String=row[0]
 		var v: Plants=base
 		if label!="base":
@@ -119,6 +196,7 @@ func run() -> void:
 			v=build(world,row[1],row[2])
 			evidence[label+"_build"]={"ms":float(Time.get_ticks_usec()-started)/1000.0,"plants":v.plant_count,"batches":v.batches.size(),"area_ratio":v.silhouette_area_ratio,"publish_us":v.publish_usec,"peak_us":v.publish_peak_usec}
 			parity(base,v)
+		check(v.static_mesh.surface_get_array_len(0)==8 and v.static_mesh.surface_get_array_index_len(0)==12,"four triangle topology "+label)
 		for span: float in [14.0,24.0]:
 			for yaw: int in range(5):
 				await view(label+"-"+str(int(span))+"-"+str(yaw),span,yaw)
@@ -147,7 +225,10 @@ func run() -> void:
 			v.free()
 			await process_frame
 	Plants.silhouette_default=false
+	Plants.tight_default=false
 	Plants.render_batch_cells_default=16
+	evidence["raw_approx_mismatches"]=raw_mismatches
+	evidence["max_raw_error"]=max_raw_error
 	evidence["failures"]=failures
 	var f:=FileAccess.open(out+"/report.json",FileAccess.WRITE)
 	f.store_string(JSON.stringify(evidence))

@@ -5,6 +5,9 @@ uniform sampler2D atlas : filter_linear_mipmap, repeat_disable;
 // per-row horizontal envelope differs. The original bent pool is untouched.
 uniform bool trim_cards = false;
 uniform vec2 trim_bounds[60];
+// Independent four-triangle, orthographic-only mip-aware candidate.
+uniform bool tight_cards = false;
+uniform vec4 tight_bounds[150];
 varying flat float family;
 varying flat float palette;
 varying vec2 atlas_uv;
@@ -24,6 +27,22 @@ void vertex() {
         vec2 span = trim_bounds[int(id) * 4 + row];
         source_uv.x = mix(span.x, span.y, UV.x);
         VERTEX.xz += vec2(NORMAL.z, -NORMAL.x) * (source_uv.x - UV.x);
+    }
+    if (tight_cards && abs(PROJECTION_MATRIX[3][3] - 1.0) < 0.0001) {
+        // Original UV axes projected to pixels; the inverse Jacobian gives
+        // texture gradients of the uncropped affine card. Grazing/perspective
+        // fall back to full coverage. A full extra mip guards raster precision.
+        vec3 across = vec3(NORMAL.z, 0.0, -NORMAL.x);
+        vec2 dx = (PROJECTION_MATRIX * MODELVIEW_MATRIX * vec4(across, 0.0)).xy * VIEWPORT_SIZE * 0.5;
+        vec2 dy = (PROJECTION_MATRIX * MODELVIEW_MATRIX * vec4(0.0, -1.0, 0.0, 0.0)).xy * VIEWPORT_SIZE * 0.5;
+        float det = dx.x * dy.y - dx.y * dy.x;
+        if (abs(det) > 0.001) {
+            float rho = 111.0 * max(length(vec2(dy.y, -dx.y)), length(vec2(-dy.x, dx.x))) / abs(det);
+            int mip = int(clamp(ceil(log2(max(1.0, rho))) + 1.0, 0.0, 9.0));
+            vec4 box = tight_bounds[int(id) * 10 + mip];
+            source_uv = mix(box.xy, box.zw, UV);
+            VERTEX += across * (source_uv.x - UV.x) + vec3(0.0, UV.y - source_uv.y, 0.0);
+        }
     }
     atlas_uv = (cell * 128.0 + vec2(8.5) + source_uv * 111.0) / vec2(640.0, 384.0);
     vec3 short_base = vec3(122.0, 135.0, 64.0);
