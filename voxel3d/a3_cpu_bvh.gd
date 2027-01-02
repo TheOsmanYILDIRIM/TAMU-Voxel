@@ -2,7 +2,7 @@ extends RefCounted
 ## CPU-only event-time exact triangle-ray receiver bake.
 ## Input meshes are immutable snapshots; capture must never run from frame/camera callbacks.
 ## Actual geometry, including the surrounding halo; alpha-cutout needs explicit source.
-const VERSION: String="a3-cpu-bvh-2"
+const VERSION: String="a3-cpu-bvh-3"
 const GROUND: int=642
 const VOL_W: int=162
 const VOL_H: int=2592
@@ -18,7 +18,7 @@ var active: bool=false
 var bakes: int=0
 var uploads: int=0
 var disk_hits: int=0
-var dir: String="user://a3_cpu_bvh_2"
+var dir: String="user://a3_cpu_bvh_3"
 
 static func daylight(t: float) -> float: return 0.625-0.375*cos(t*TAU)
 static func sun_basis(t: float) -> Basis:
@@ -136,6 +136,7 @@ static func snapshot(sources:Array[MeshInstance3D],opaque:Array[Shader],explicit
 	var va:PackedFloat32Array=PackedFloat32Array()
 	var ids:PackedInt32Array=PackedInt32Array()
 	var mats:Array[Dictionary]=[]
+	var mat_cache:Dictionary={}
 	var alpha_bytes:int=0
 	for n:MeshInstance3D in sources:
 		if not is_instance_valid(n) or n.mesh==null:return {"error":"invalid source"}
@@ -144,13 +145,20 @@ static func snapshot(sources:Array[MeshInstance3D],opaque:Array[Shader],explicit
 			var m:Material=n.get_active_material(s)
 			var info:Dictionary=explicit.get([n.get_instance_id(),s],{})
 			if m is ShaderMaterial and not opaque.has(m.shader) and info.is_empty():return {"error":"uncertified caster shader"}
-			var ai:Dictionary=alpha_info(m,info)
-			if ai.has("error"):return ai
+			var cache_key:String=str(m.get_instance_id() if m!=null else 0) if info.is_empty() else ""
 			var material:int=-1
-			if not ai.is_empty():
-				alpha_bytes+=ai.data.size()
-				if alpha_bytes>MAX_ALPHA_BYTES:return {"error":"alpha budget"}
-				material=mats.size();mats.append(ai)
+			var ai:Dictionary={}
+			if not cache_key.is_empty() and mat_cache.has(cache_key):
+				material=mat_cache[cache_key]
+				if material>=0:ai=mats[material]
+			else:
+				ai=alpha_info(m,info)
+				if ai.has("error"):return ai
+				if not ai.is_empty():
+					alpha_bytes+=ai.data.size()
+					if alpha_bytes>MAX_ALPHA_BYTES:return {"error":"alpha budget"}
+					material=mats.size();mats.append(ai)
+				if not cache_key.is_empty():mat_cache[cache_key]=material
 			var arr:Array=n.mesh.surface_get_arrays(s)
 			var verts:PackedVector3Array=arr[Mesh.ARRAY_VERTEX]
 			var indexes:PackedInt32Array=arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX]!=null else PackedInt32Array()
@@ -187,6 +195,14 @@ class RayTree:
 	var nodes:Array[Dictionary]=[]
 	var leaves:PackedInt32Array=PackedInt32Array()
 	var root_id:int=-1
+	var bins:Dictionary={}
+	var bin_offsets:PackedInt32Array=PackedInt32Array()
+	var bin_items:PackedInt32Array=PackedInt32Array()
+	var bin_min:Vector2i
+	var bin_size:Vector2i
+	const BIN_STEP:float=1.0
+	const BIN_LIMIT:int=8000000
+	var use_bins:bool=false
 	func project(p:Vector3)->Vector2:return Vector2(p.x,p.z)-ratio*p.y
 	func build(data:Dictionary,sun:Vector3)->void:
 		src=data;d=sun;ratio=Vector2(d.x,d.z)/d.y
@@ -217,6 +233,39 @@ class RayTree:
 			if absf(det*float(d.y))>0.000000001:
 				inv_det[t]=1.0/det;all.append(t)
 		if not all.is_empty():root_id=split(all)
+		if n>128 and root_id>=0:build_bins(all)
+	func build_bins(items:Array[int])->void:
+		var bb:Rect2=nodes[root_id].bb
+		bin_min=Vector2i((bb.position/BIN_STEP).floor())
+		var hi:Vector2i=Vector2i((bb.end/BIN_STEP).floor())
+		bin_size=hi-bin_min+Vector2i.ONE
+		if bin_size.x<=0 or bin_size.y<=0 or bin_size.x*bin_size.y>500000:return
+		var counts:PackedInt32Array=PackedInt32Array()
+		counts.resize(bin_size.x*bin_size.y)
+		var total:int=0
+		for t:int in items:
+			var lo:Vector2i=Vector2i((bounds[t].position/BIN_STEP).floor())-bin_min
+			var end:Vector2i=Vector2i((bounds[t].end/BIN_STEP).floor())-bin_min
+			total+=(end.x-lo.x+1)*(end.y-lo.y+1)
+			if total>BIN_LIMIT:return
+			for z:int in range(lo.y,end.y+1):
+				for x:int in range(lo.x,end.x+1):counts[z*bin_size.x+x]+=1
+		bin_offsets.resize(counts.size()+1)
+		for i:int in range(counts.size()):bin_offsets[i+1]=bin_offsets[i]+counts[i]
+		bin_items.resize(total)
+		var cursor:PackedInt32Array=bin_offsets.duplicate()
+		for t:int in items:
+			var lo:Vector2i=Vector2i((bounds[t].position/BIN_STEP).floor())-bin_min
+			var end:Vector2i=Vector2i((bounds[t].end/BIN_STEP).floor())-bin_min
+			for z:int in range(lo.y,end.y+1):
+				for x:int in range(lo.x,end.x+1):
+					var k:int=z*bin_size.x+x
+					bin_items[cursor[k]]=t;cursor[k]+=1
+		use_bins=true
+	func blocked_bvh(p:Vector3)->bool:
+		var qx:float=float(p.x)-ratio_x*float(p.y)
+		var qz:float=float(p.z)-ratio_z*float(p.y)
+		return root_id>=0 and visit(root_id,Vector2(qx,qz),qx,qz,float(p.y)+RAY_EPS*float(d.y))
 	func split(items:Array[int])->int:
 		var bb:Rect2=bounds[items[0]]
 		var top:float=-INF
@@ -270,7 +319,16 @@ class RayTree:
 	func blocked(p:Vector3)->bool:
 		var qx:float=float(p.x)-ratio_x*float(p.y)
 		var qz:float=float(p.z)-ratio_z*float(p.y)
-		return root_id>=0 and visit(root_id,Vector2(qx,qz),qx,qz,float(p.y)+RAY_EPS*float(d.y))
+		if not use_bins:return root_id>=0 and visit(root_id,Vector2(qx,qz),qx,qz,float(p.y)+RAY_EPS*float(d.y))
+		var bx:int=floori(qx/BIN_STEP)-bin_min.x
+		var bz:int=floori(qz/BIN_STEP)-bin_min.y
+		if bx<0 or bz<0 or bx>=bin_size.x or bz>=bin_size.y:return false
+		var k:int=bz*bin_size.x+bx
+		var q:Vector2=Vector2(qx,qz)
+		var min_y:float=float(p.y)+RAY_EPS*float(d.y)
+		for j:int in range(bin_offsets[k],bin_offsets[k+1]):
+			if hit(bin_items[j],q,qx,qz,min_y):return true
+		return false
 	func brute(p:Vector3)->bool:
 		# Independent 3D Moller-Trumbore in double scalar arithmetic; no
 		# light-space projection, bounds or barycentric coefficients.
@@ -341,10 +399,22 @@ func bake_data(data:Dictionary,grid:PackedFloat32Array,base:Vector2,ticket:int)-
 	var nodes_max:int=0
 	var parity_n:int=0
 	var parity_bad:int=0
+	var bin_n:int=0
+	var bin_bad:int=0
+	var bin_peak:int=0
 	for hour:int in range(3):
 		var tree:RayTree=RayTree.new()
 		tree.build(data,sun_basis(float(hour)/4.0).z)
 		nodes_max=maxi(nodes_max,tree.nodes.size())
+		if tree.use_bins:
+			bin_peak=maxi(bin_peak,tree.bin_items.size()*4+tree.bin_offsets.size()*4)
+			var rng_bin:RandomNumberGenerator=RandomNumberGenerator.new()
+			rng_bin.seed=3719+hour
+			for j:int in range(4096):
+				var p:Vector3=receiver(grid,rng_bin.randi_range(-300,64300),rng_bin.randi_range(-300,64300),j%16,mm)
+				bin_n+=1
+				if tree.blocked(p)!=tree.blocked_bvh(p):bin_bad+=1
+		print("A3_CPU_TREE hour=",hour," nodes=",tree.nodes.size()," bins=",tree.bin_items.size()," parity=",bin_bad)
 		# Bounded brute-force comparison on small calibration geometry only.
 		if data.ids.size()<=128:
 			var rng:RandomNumberGenerator=RandomNumberGenerator.new()
@@ -397,7 +467,7 @@ func bake_data(data:Dictionary,grid:PackedFloat32Array,base:Vector2,ticket:int)-
 						else:
 							v[idx+hour]=val
 							if hour==1:v[idx+3]=val
-	return {"g":g,"v":v,"h":grid.to_byte_array(),"worker_ms":float(Time.get_ticks_usec()-start)/1000.0,"nodes":nodes_max,"parity_n":parity_n,"parity_bad":parity_bad}
+	return {"g":g,"v":v,"h":grid.to_byte_array(),"worker_ms":float(Time.get_ticks_usec()-start)/1000.0,"nodes":nodes_max,"parity_n":parity_n,"parity_bad":parity_bad,"bin_n":bin_n,"bin_bad":bin_bad,"bin_peak":bin_peak}
 
 func request(parent:Node,page:Vector2i,k:String,page_min:Vector2,grid:PackedFloat32Array,sources:Array[MeshInstance3D],ymin:float,ymax:float,halo:float,opaque_shaders:Array[Shader],alpha:Dictionary={}) -> Dictionary:
 	if k.length()!=64 or not k.is_valid_hex_number() or grid.size()!=HEIGHT_N*HEIGHT_N or sources.is_empty() or sources.size()>MAX_MESHES or halo<halo_required(ymin,ymax) or halo>64.0 or ymax-ymin>40.0:return {"error":"snapshot bounds/halo"}
@@ -432,7 +502,7 @@ func request(parent:Node,page:Vector2i,k:String,page_min:Vector2,grid:PackedFloa
 	var ok:bool=publish(page,k,row)
 	var stored:bool=ok and disk_write(k,row)
 	last_stats={"parity_n":row.parity_n,"parity_bad":row.parity_bad}
-	return {"ok":ok,"disk":stored,"bake_ms":float(Time.get_ticks_usec()-start)/1000.0,"snapshot_ms":snapshot_ms,"worker_ms":row.worker_ms,"triangles":data.ids.size(),"nodes":row.nodes,"parity_n":row.parity_n,"parity_bad":row.parity_bad,"bytes":MAX_BYTES,"snapshot_array_bytes":data.points.size()*12+data.uv.size()*8+data.va.size()*4+data.ids.size()*4+data.alpha_bytes,"ground_bytes":GROUND*GROUND*4,"volume_bytes":VOL_W*VOL_H*4,"depth_color_target_bytes":0}
+	return {"ok":ok,"disk":stored,"bake_ms":float(Time.get_ticks_usec()-start)/1000.0,"snapshot_ms":snapshot_ms,"worker_ms":row.worker_ms,"triangles":data.ids.size(),"nodes":row.nodes,"parity_n":row.parity_n,"parity_bad":row.parity_bad,"bin_n":row.bin_n,"bin_bad":row.bin_bad,"bin_peak_bytes":row.bin_peak,"bytes":MAX_BYTES,"snapshot_array_bytes":data.points.size()*12+data.uv.size()*8+data.va.size()*4+data.ids.size()*4+data.alpha_bytes,"ground_bytes":GROUND*GROUND*4,"volume_bytes":VOL_W*VOL_H*4,"depth_color_target_bytes":0}
 
 static func adapt_shader(source: Shader,terrain: bool) -> Shader:
 	var code: String=source.code

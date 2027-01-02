@@ -1,0 +1,47 @@
+name: A3 CPU BVH real surface
+on:
+  push:
+    branches: ['experiment/tamu3d-a3-foliage-light-cost']
+    paths: ['voxel3d/tests/a3_cpu_real.gd','.github/workflows/a3-cpu-real.yml']
+permissions:
+  contents: read
+jobs:
+  short:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Pinned Godot and actual fixed surface fixture
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/a3-gpu" "$RUNNER_TEMP/a3-mini/voxel3d/tests" "$RUNNER_TEMP/a3-mini/voxel3d/data"
+          archive=Godot_v4.7.2-stable_linux.x86_64.zip
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$archive" "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
+          echo "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  $RUNNER_TEMP/$archive" | sha512sum -c
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot-bin"
+          mini="$RUNNER_TEMP/a3-mini"
+          cp voxel3d/a3_cpu_bvh.gd voxel3d/a3_gpu_receiver.gdshaderinc "$mini/voxel3d/"
+          cp voxel3d/{models.gd,rock_models.gd,object.gdshader,rock.gdshader,rock_detail.png,plant.gdshader,scale.gd,vegetation.gd,vegetation.gdshader,vegetation_shadow.gdshader,vegetation_atlas.png,vegetation_atlas.png.import,vegetation_contact_mask.gd,vegetation_contact_mask.gdshaderinc} "$mini/voxel3d/"
+          cp -R voxel3d/data/northern_forest "$mini/voxel3d/data/"
+          cp voxel3d/tests/a3_cpu_real.gd "$mini/voxel3d/tests/"
+          # Fetch exact read-only integration commit; never change that branch.
+          git fetch --no-tags --depth=1 origin 5e9c6a7778da779eef5708dbcfafea87ed518370
+          for f in a2_terrain_sampler.gd a2_sector_disk_cache.gd world_rules.gd tamu3d_surface_backend.gd tamu3d_surface.gdshader tamu3d_surface_water.gdshader grass_detail.png rock_detail.png soil_detail.png sand_detail.png mud_detail.png gravel_detail.png moss_detail.png ore_mask.png snow_detail.png ice_detail.png; do
+            git show "5e9c6a7778da779eef5708dbcfafea87ed518370:voxel3d/$f" > "$mini/voxel3d/$f"
+          done
+          printf 'config_version=5\n[application]\nconfig/name="A3 GPU receiver bake"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\nlights_and_shadows/directional_shadow/size=1024\n' > "$mini/project.godot"
+          godot="$RUNNER_TEMP/godot-bin/Godot_v4.7.2-stable_linux.x86_64"
+          timeout 90 "$godot" --headless --editor --path "$mini" --import 2>&1 | tee "$RUNNER_TEMP/a3-gpu/import.log"
+          ! grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR' "$RUNNER_TEMP/a3-gpu/import.log"
+          A3_GPU_OUT="$RUNNER_TEMP/a3-gpu" /usr/bin/time -v timeout 1500 xvfb-run -a -s "-screen 0 540x960x24" "$godot" --path "$mini" --resolution 540x960 --rendering-method gl_compatibility --disable-vsync --audio-driver Dummy -s res://voxel3d/tests/a3_cpu_real.gd 2>&1 | tee "$RUNNER_TEMP/a3-gpu/run.log"
+          grep -Fx 'A3_CPU_REAL_FAILURES=0' "$RUNNER_TEMP/a3-gpu/run.log"
+          ! grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|A3_CPU_REAL_FAIL ' "$RUNNER_TEMP/a3-gpu/run.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a3-cpu-real
+          path: ${{ runner.temp }}/a3-gpu/
+          if-no-files-found: error
