@@ -5,6 +5,8 @@ uniform sampler2D a3_heights : filter_nearest,repeat_disable;
 uniform vec2 a3_page_min;
 uniform vec2 a3_rebase=vec2(0.0);
 uniform float a3_clock=0.0;
+// Opt-in nearest profile: compare discontinuity with original crossfade.
+uniform bool a3_nearest_profile=false;
 uniform bool a3_ready=false;
 uniform bool a3_terrain_receiver=false;
 varying vec3 a3_world;
@@ -21,6 +23,7 @@ float a3_height(vec2 p){
 float a3_phase(vec4 v){
  float phase=fract(a3_clock)*4.0;
  int a=int(floor(phase));int b=(a+1)%4;
+ if(a3_nearest_profile)return v[fract(phase)<0.5?a:b];
  return mix(v[a],v[b],fract(phase));
 }
 float a3_sample(vec3 p){

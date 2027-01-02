@@ -2,7 +2,7 @@ extends RefCounted
 ## GL-only event-time light-space raster + supersampled receiver lightmaps.
 ## Input meshes are immutable snapshots; capture must never run from frame/camera callbacks.
 ## Actual geometry, including the surrounding halo; alpha-cutout needs explicit source.
-const VERSION: String="a3-gpu-receiver-2"
+const VERSION: String="a3-gpu-receiver-3"
 const DEPTH_RES: int=3072
 const GROUND: int=642
 const VOL_W: int=162
@@ -21,7 +21,7 @@ var active: bool=false
 var bakes: int=0
 var uploads: int=0
 var disk_hits: int=0
-var dir: String="user://a3_gpu_receiver_2"
+var dir: String="user://a3_gpu_receiver_3"
 
 static func daylight(t: float) -> float: return 0.625-0.375*cos(t*TAU)
 static func sun_basis(t: float) -> Basis:
@@ -131,7 +131,7 @@ static func one_shot(vp: SubViewport) -> Image:
 	var im: Image=vp.get_texture().get_image()
 	im.convert(Image.FORMAT_RGBA8)
 	return im
-static func resolve(parent: Node,depths: Array[ImageTexture],poses: Array[Transform3D],h: ImageTexture,page_min: Vector2,res: int,layers: int) -> PackedByteArray:
+static func resolve(parent: Node,depth: Texture2D,pose: Transform3D,h: ImageTexture,page_min: Vector2,res: int,layers: int) -> PackedByteArray:
 	var pitch: int=res+2
 	var vp: SubViewport=viewport(parent,Vector2i(pitch,pitch*layers))
 	vp.transparent_bg=true
@@ -146,22 +146,45 @@ static func resolve(parent: Node,depths: Array[ImageTexture],poses: Array[Transf
 	mat.set_shader_parameter("res",res)
 	mat.set_shader_parameter("layers",layers)
 	mat.set_shader_parameter("receiver_step",64.0/float(res))
-	for i: int in range(3):
-		var label: String=str(i)
-		mat.set_shader_parameter("d"+label,depths[i])
-		mat.set_shader_parameter("pos"+label,poses[i].origin)
-		mat.set_shader_parameter("right"+label,poses[i].basis.x)
-		mat.set_shader_parameter("up"+label,poses[i].basis.y)
-		mat.set_shader_parameter("back"+label,poses[i].basis.z)
+	mat.set_shader_parameter("d0",depth)
+	mat.set_shader_parameter("pos0",pose.origin)
+	mat.set_shader_parameter("right0",pose.basis.x)
+	mat.set_shader_parameter("up0",pose.basis.y)
+	mat.set_shader_parameter("back0",pose.basis.z)
 	var im: Image=await one_shot(vp)
 	var bytes: PackedByteArray=im.get_data()
 	vp.free()
-	# 06 and 18 have exactly the same sun direction; four independently
-	# addressable time channels, three distinct raster captures.
-	for i: int in range(0,bytes.size(),4):
-		if absi(int(bytes[i+3])-128)>1:return PackedByteArray()
-		bytes[i+3]=bytes[i+1]
-	return bytes
+	# Keep only one channel; alpha sentinel detects an unexecuted resolve.
+	var channel: PackedByteArray=PackedByteArray()
+	channel.resize(bytes.size()/4)
+	for i: int in range(channel.size()):
+		if absi(int(bytes[i*4+3])-128)>1:return PackedByteArray()
+		channel[i]=bytes[i*4]
+	return channel
+
+static func light_pose(center: Vector3,basis: Basis) -> Transform3D:
+	# Canonical light-space texel grid and depth quantization origin.
+	var q: Vector3=basis.inverse()*(center+basis.z*110.0)
+	var pitch: float=128.0/float(DEPTH_RES)
+	var depth_pitch: float=256.0/65535.0
+	q.x=roundf(q.x/pitch)*pitch
+	q.y=roundf(q.y/pitch)*pitch
+	q.z=roundf(q.z/depth_pitch)*depth_pitch
+	return Transform3D(basis,basis*q)
+
+static func covered(pose: Transform3D,page_min: Vector2,ymin: float,ymax: float,receiver_max: float) -> bool:
+	# Rays from every receiver XZ corner (including resolve gutter) to the
+	# highest potential caster preserve projected XY. Check both depth ends.
+	var inv: Transform3D=pose.affine_inverse()
+	var sun: Vector3=pose.basis.z
+	for x: float in [-0.4,64.4]:
+		for z: float in [-0.4,64.4]:
+			for y: float in [ymin,receiver_max]:
+				var p: Vector3=Vector3(page_min.x+x,y,page_min.y+z)
+				var q: Vector3=inv*p
+				var end: Vector3=inv*(p+sun*maxf(0.0,(ymax-y)/sun.y))
+				if absf(q.x)>63.9 or absf(q.y)>63.9 or -q.z>255.9 or -end.z<0.1:return false
+	return true
 
 ## Exact 131² corner heights cover the 64m page plus 0.5m gutter.
 ## Source nodes must be in canonical coordinates and immutable until returned.
@@ -203,21 +226,38 @@ func request(parent: Node,page: Vector2i,k: String,page_min: Vector2,grid: Packe
 			var dm: ShaderMaterial=depth_material(m,a)
 			if dm==null:vp.free();active=false;return {"error":"unsupported alpha caster"}
 			n.set_surface_override_material(s,dm)
-	var depths: Array[ImageTexture]=[]
-	var poses: Array[Transform3D]=[]
-	var center: Vector3=Vector3(page_min.x+32.0,(ymin+ymax)*0.5,page_min.y+32.0)
-	for hour: int in range(3):
-		var basis: Basis=sun_basis(float(hour)/4.0)
-		cam.global_transform=Transform3D(basis,center+basis.z*110.0)
-		var im: Image=await one_shot(vp)
-		depths.append(ImageTexture.create_from_image(im))
-		poses.append(cam.global_transform)
-	vp.free()
 	var h: PackedByteArray=grid.to_byte_array()
 	var height_tex: ImageTexture=ImageTexture.create_from_image(Image.create_from_data(HEIGHT_N,HEIGHT_N,false,Image.FORMAT_RF,h))
-	var g: PackedByteArray=await resolve(parent,depths,poses,height_tex,page_min,640,1)
-	var v: PackedByteArray=await resolve(parent,depths,poses,height_tex,page_min,160,16)
-	depths.clear()
+	var g: PackedByteArray=PackedByteArray()
+	var v: PackedByteArray=PackedByteArray()
+	g.resize(GROUND*GROUND*4)
+	v.resize(VOL_W*VOL_H*4)
+	var center: Vector3=Vector3(page_min.x+32.0,(ymin+ymax)*0.5,page_min.y+32.0)
+	var receiver_max: float=-INF
+	for height: float in grid:
+		if not is_finite(height) or height<ymin-0.01 or height>ymax+0.01:
+			vp.free();active=false;return {"error":"receiver height bounds"}
+		receiver_max=maxf(receiver_max,height+7.5)
+	for hour: int in range(3):
+		var pose: Transform3D=light_pose(center,sun_basis(float(hour)/4.0))
+		if not covered(pose,page_min,ymin,ymax,receiver_max):
+			vp.free();active=false;return {"error":"light frustum coverage"}
+		cam.global_transform=pose
+		# One GPU depth target is reused; resolve before the next raster.
+		vp.render_target_update_mode=SubViewport.UPDATE_ONCE
+		await RenderingServer.frame_post_draw
+		var depth: Texture2D=vp.get_texture()
+		var cg: PackedByteArray=await resolve(parent,depth,pose,height_tex,page_min,640,1)
+		var cv: PackedByteArray=await resolve(parent,depth,pose,height_tex,page_min,160,16)
+		if cg.size()!=GROUND*GROUND or cv.size()!=VOL_W*VOL_H:
+			vp.free();active=false;return {"error":"receiver resolve failed"}
+		for i: int in range(cg.size()):
+			g[i*4+hour]=cg[i]
+			if hour==1:g[i*4+3]=cg[i]
+		for i: int in range(cv.size()):
+			v[i*4+hour]=cv[i]
+			if hour==1:v[i*4+3]=cv[i]
+	vp.free()
 	bakes+=1
 	if g.size()!=GROUND*GROUND*4 or v.size()!=VOL_W*VOL_H*4:
 		active=false
@@ -227,7 +267,7 @@ func request(parent: Node,page: Vector2i,k: String,page_min: Vector2,grid: Packe
 	var ok: bool=publish(page,k,row)
 	var stored: bool=ok and disk_write(k,row)
 	active=false
-	return {"ok":ok,"disk":stored,"bake_ms":float(Time.get_ticks_usec()-started)/1000.0,"triangles":triangle_count,"bytes":MAX_BYTES}
+	return {"ok":ok,"disk":stored,"bake_ms":float(Time.get_ticks_usec()-started)/1000.0,"triangles":triangle_count,"bytes":MAX_BYTES,"ground_bytes":GROUND*GROUND*4,"volume_bytes":VOL_W*VOL_H*4,"depth_color_target_bytes":DEPTH_RES*DEPTH_RES*4}
 
 static func adapt_shader(source: Shader,terrain: bool) -> Shader:
 	var code: String=source.code
