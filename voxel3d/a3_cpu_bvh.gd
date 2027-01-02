@@ -2,7 +2,7 @@ extends RefCounted
 ## CPU-only event-time exact triangle-ray receiver bake.
 ## Input meshes are immutable snapshots; capture must never run from frame/camera callbacks.
 ## Actual geometry, including the surrounding halo; alpha-cutout needs explicit source.
-const VERSION: String="a3-cpu-bvh-1"
+const VERSION: String="a3-cpu-bvh-2"
 const GROUND: int=642
 const VOL_W: int=162
 const VOL_H: int=2592
@@ -18,7 +18,7 @@ var active: bool=false
 var bakes: int=0
 var uploads: int=0
 var disk_hits: int=0
-var dir: String="user://a3_cpu_bvh_1"
+var dir: String="user://a3_cpu_bvh_2"
 
 static func daylight(t: float) -> float: return 0.625-0.375*cos(t*TAU)
 static func sun_basis(t: float) -> Basis:
@@ -176,7 +176,11 @@ class RayTree:
 	var src:Dictionary
 	var d:Vector3
 	var ratio:Vector2
-	var projected:PackedVector2Array=PackedVector2Array()
+	var px:PackedFloat64Array=PackedFloat64Array()
+	var pz:PackedFloat64Array=PackedFloat64Array()
+	var ys:PackedFloat64Array=PackedFloat64Array()
+	var ratio_x:float
+	var ratio_z:float
 	var inv_det:PackedFloat64Array=PackedFloat64Array()
 	var bounds:Array[Rect2]=[]
 	var tops:PackedFloat32Array=PackedFloat32Array()
@@ -187,22 +191,30 @@ class RayTree:
 	func build(data:Dictionary,sun:Vector3)->void:
 		src=data;d=sun;ratio=Vector2(d.x,d.z)/d.y
 		var pts:PackedVector3Array=src.points
-		projected.resize(pts.size())
+		ratio_x=float(d.x)/float(d.y);ratio_z=float(d.z)/float(d.y)
+		px.resize(pts.size());pz.resize(pts.size());ys.resize(pts.size())
 		var n:int=src.ids.size()
 		inv_det.resize(n);tops.resize(n)
 		var all:Array[int]=[]
 		for t:int in range(n):
 			var i:int=t*3
-			var a:Vector2=project(pts[i])
-			var b:Vector2=project(pts[i+1])
-			var c:Vector2=project(pts[i+2])
-			projected[i]=a;projected[i+1]=b;projected[i+2]=c
-			var lo:Vector2=a.min(b).min(c)-Vector2.ONE*0.00002
-			var hi:Vector2=a.max(b).max(c)+Vector2.ONE*0.00002
+			for j:int in range(3):
+				var p:Vector3=pts[i+j]
+				px[i+j]=float(p.x)-ratio_x*float(p.y)
+				pz[i+j]=float(p.z)-ratio_z*float(p.y)
+				ys[i+j]=float(p.y)
+			var aa:Vector2=Vector2(px[i],pz[i])
+			var bb:Vector2=Vector2(px[i+1],pz[i+1])
+			var cc:Vector2=Vector2(px[i+2],pz[i+2])
+			# Bounds are float32 broadphase only; pad for coordinate rounding
+			# and the barycentric edge tolerance in the actual double test.
+			var pad:float=0.002+maxf(aa.abs().length(),maxf(bb.abs().length(),cc.abs().length()))*0.0000005+(bb-aa).length()*0.000002+(cc-aa).length()*0.000002
+			var lo:Vector2=aa.min(bb).min(cc)-Vector2.ONE*pad
+			var hi:Vector2=aa.max(bb).max(cc)+Vector2.ONE*pad
 			bounds.append(Rect2(lo,hi-lo))
-			tops[t]=maxf(pts[i].y,maxf(pts[i+1].y,pts[i+2].y))
-			var det:float=(b-a).cross(c-a)
-			if absf(det)>0.0000000001:
+			tops[t]=maxf(ys[i],maxf(ys[i+1],ys[i+2]))
+			var det:float=(px[i+1]-px[i])*(pz[i+2]-pz[i])-(pz[i+1]-pz[i])*(px[i+2]-px[i])
+			if absf(det*float(d.y))>0.000000001:
 				inv_det[t]=1.0/det;all.append(t)
 		if not all.is_empty():root_id=split(all)
 	func split(items:Array[int])->int:
@@ -237,46 +249,62 @@ class RayTree:
 		var alpha:float=float(m.data[(y*m.w+x)*4+3])/255.0
 		var factor:float=src.va[i]*w+src.va[i+1]*u+src.va[i+2]*v
 		return alpha*float(m.factor)*factor>=float(m.cutoff)
-	func hit(t:int,q:Vector2,min_y:float)->bool:
+	func hit(t:int,q:Vector2,qx:float,qz:float,min_y:float)->bool:
 		if tops[t]<=min_y or not bounds[t].has_point(q):return false
 		var i:int=t*3
-		var a:Vector2=projected[i]
-		var e:Vector2=projected[i+1]-a
-		var f:Vector2=projected[i+2]-a
-		var p:Vector2=q-a
-		var u:float=p.cross(f)*inv_det[t]
-		var v:float=e.cross(p)*inv_det[t]
-		if u< -0.000001 or v< -0.000001 or u+v>1.000001:return false
-		var pts:PackedVector3Array=src.points
-		var y:float=pts[i].y+(pts[i+1].y-pts[i].y)*u+(pts[i+2].y-pts[i].y)*v
+		var dx:float=qx-px[i]
+		var dz:float=qz-pz[i]
+		var u:float=(dx*(pz[i+2]-pz[i])-dz*(px[i+2]-px[i]))*inv_det[t]
+		var v:float=((px[i+1]-px[i])*dz-(pz[i+1]-pz[i])*dx)*inv_det[t]
+		if u< -0.000001 or u>1.000001 or v< -0.000001 or u+v>1.000001:return false
+		var y:float=ys[i]+(ys[i+1]-ys[i])*u+(ys[i+2]-ys[i])*v
 		return y>min_y and accepts(t,u,v)
-	func visit(id:int,q:Vector2,min_y:float)->bool:
+	func visit(id:int,q:Vector2,qx:float,qz:float,min_y:float)->bool:
 		var node:Dictionary=nodes[id]
 		if float(node.top)<=min_y or not node.bb.has_point(q):return false
 		if node.count>0:
 			for j:int in range(node.start,node.start+node.count):
-				if hit(leaves[j],q,min_y):return true
+				if hit(leaves[j],q,qx,qz,min_y):return true
 			return false
-		return visit(node.l,q,min_y) or visit(node.r,q,min_y)
+		return visit(node.l,q,qx,qz,min_y) or visit(node.r,q,qx,qz,min_y)
 	func blocked(p:Vector3)->bool:
-		return root_id>=0 and visit(root_id,project(p),p.y+RAY_EPS*d.y)
+		var qx:float=float(p.x)-ratio_x*float(p.y)
+		var qz:float=float(p.z)-ratio_z*float(p.y)
+		return root_id>=0 and visit(root_id,Vector2(qx,qz),qx,qz,float(p.y)+RAY_EPS*float(d.y))
 	func brute(p:Vector3)->bool:
-		# Independent Moller-Trumbore path (no projected bounds or determinant).
+		# Independent 3D Moller-Trumbore in double scalar arithmetic; no
+		# light-space projection, bounds or barycentric coefficients.
 		var pts:PackedVector3Array=src.points
+		var dx:float=d.x
+		var dy:float=d.y
+		var dz:float=d.z
 		for t:int in range(src.ids.size()):
 			var i:int=t*3
-			var e:Vector3=pts[i+1]-pts[i]
-			var f:Vector3=pts[i+2]-pts[i]
-			var h:Vector3=d.cross(f)
-			var det:float=e.dot(h)
+			var a:Vector3=pts[i]
+			var b:Vector3=pts[i+1]
+			var c:Vector3=pts[i+2]
+			var ex:float=float(b.x)-float(a.x)
+			var ey:float=float(b.y)-float(a.y)
+			var ez:float=float(b.z)-float(a.z)
+			var fx:float=float(c.x)-float(a.x)
+			var fy:float=float(c.y)-float(a.y)
+			var fz:float=float(c.z)-float(a.z)
+			var hx:float=dy*fz-dz*fy
+			var hy:float=dz*fx-dx*fz
+			var hz:float=dx*fy-dy*fx
+			var det:float=ex*hx+ey*hy+ez*hz
 			if absf(det)<0.000000001:continue
-			var s:Vector3=p-pts[i]
-			var u:float=s.dot(h)/det
+			var sx:float=float(p.x)-float(a.x)
+			var sy:float=float(p.y)-float(a.y)
+			var sz:float=float(p.z)-float(a.z)
+			var u:float=(sx*hx+sy*hy+sz*hz)/det
 			if u< -0.000001 or u>1.000001:continue
-			var q:Vector3=s.cross(e)
-			var v:float=d.dot(q)/det
+			var qx:float=sy*ez-sz*ey
+			var qy:float=sz*ex-sx*ez
+			var qz:float=sx*ey-sy*ex
+			var v:float=(dx*qx+dy*qy+dz*qz)/det
 			if v< -0.000001 or u+v>1.000001:continue
-			if f.dot(q)/det>RAY_EPS and accepts(t,u,v):return true
+			if (fx*qx+fy*qy+fz*qz)/det>RAY_EPS and accepts(t,u,v):return true
 		return false
 
 static func receiver(grid:PackedFloat32Array,x_mm:int,z_mm:int,layer:int,base_mm:Vector2i)->Vector3:
@@ -326,7 +354,9 @@ func bake_data(data:Dictionary,grid:PackedFloat32Array,base:Vector2,ticket:int)-
 				var z:int=rng.randi_range(0,64000)
 				var p:Vector3=receiver(grid,x,z,j%5,mm)
 				parity_n+=1
-				if tree.blocked(p)!=tree.brute(p):parity_bad+=1
+				if tree.blocked(p)!=tree.brute(p):
+					parity_bad+=1
+					if parity_bad<=4:print("A3_CPU_PARITY_MISMATCH hour=",hour," p=",p," bvh=",tree.blocked(p)," brute=",tree.brute(p))
 			# Edge and near-grazing rays from canonical geometry; avoid exact
 			# shared triangle boundary ambiguity by using small offsets.
 			var pts:PackedVector3Array=data.points
@@ -334,22 +364,31 @@ func bake_data(data:Dictionary,grid:PackedFloat32Array,base:Vector2,ticket:int)-
 				for offset:Vector3 in [Vector3(0.0002,0,0),Vector3(-0.0002,0,0),Vector3(0,0,0.0002),Vector3(0,0,-0.0002)]:
 					var p:Vector3=pts[i]-tree.d*0.75+offset
 					parity_n+=1
-					if tree.blocked(p)!=tree.brute(p):parity_bad+=1
+					if tree.blocked(p)!=tree.brute(p):
+						parity_bad+=1
+						if parity_bad<=4:print("A3_CPU_PARITY_MISMATCH hour=",hour," p=",p," bvh=",tree.blocked(p)," brute=",tree.brute(p))
+		# A row's four base receiver samples are identical for every
+		# volume layer; reuse them instead of 16 repeated height/normal evaluations.
 		for kind:int in range(2):
 			var pitch:int=GROUND if kind==0 else VOL_W
 			var layers:int=1 if kind==0 else 16
 			var step:int=100 if kind==0 else 400
-			for layer:int in range(layers):
-				for z:int in range(pitch):
-					if cancelled(ticket):return {"error":"cancelled"}
+			var row:PackedVector3Array=PackedVector3Array()
+			row.resize(pitch*4)
+			for z:int in range(pitch):
+				if cancelled(ticket):return {"error":"cancelled"}
+				for x:int in range(pitch):
+					for sy:int in range(2):
+						for sx:int in range(2):
+							var lx:int=x*step-step*3/4+sx*step/2
+							var lz:int=z*step-step*3/4+sy*step/2
+							row[x*4+sy*2+sx]=receiver(grid,lx,lz,0,mm)
+				for layer:int in range(layers):
+					var offset:Vector3=Vector3(0,float(layer)*0.5,0)
 					for x:int in range(pitch):
 						var lit:int=0
-						for sy:int in range(2):
-							for sx:int in range(2):
-								var lx:int=x*step-step*3/4+sx*step/2
-								var lz:int=z*step-step*3/4+sy*step/2
-								var p:Vector3=receiver(grid,lx,lz,layer,mm)
-								if not tree.blocked(p):lit+=1
+						for i:int in range(4):
+							if not tree.blocked(row[x*4+i]+offset):lit+=1
 						var idx:int=((layer*pitch+z)*pitch+x)*4
 						var val:int=roundi(float(lit)*255.0/4.0)
 						if kind==0:

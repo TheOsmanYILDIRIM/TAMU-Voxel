@@ -229,6 +229,8 @@ func frames()->void:
 	for i:int in range(4):await RenderingServer.frame_post_draw
 func run()->void:
 	out=OS.get_environment("A3_GPU_OUT")
+	# Calibration CPU timing should not compete with uncapped software GL.
+	Engine.max_fps=30
 	root.size=Vector2i(540,960)
 	stage=Node3D.new();root.add_child(stage)
 	var env:WorldEnvironment=WorldEnvironment.new()
@@ -280,6 +282,7 @@ func run()->void:
 	var stale:Dictionary=await warm.request(stage,PAGES[0],edit_key,corner(PAGES[0]),grids[PAGES[0]],sources,ymin,ymax,36.0,opaque)
 	print("A3_CPU_STALE ",stale)
 	check(stale.get("error")=="stale" and warm.get_ready(PAGES[0],edit_key).is_empty(),"stale worker reject")
+	Engine.max_fps=0
 	var src:Shader=Shader.new()
 	src.code="shader_type spatial; render_mode diffuse_lambert,specular_disabled; void fragment(){ALBEDO=vec3(0.53,0.59,0.42);ROUGHNESS=1.0;}"
 	ground_node.hide()
