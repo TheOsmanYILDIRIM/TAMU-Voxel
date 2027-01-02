@@ -42,6 +42,9 @@ jobs:
             if { [ "$BEFORE" = 23234f6c318575b13074fd504a26580d9c031b87 ] || [ "$BEFORE" = 9cd96bb0a9a3f1319430053f8ed43962046a415c ]; } && [ "$changed" = "$(printf '%s\n' .github/tamu3d-integration/plant_geometry.gd .github/workflows/tamu3d-integration.yml voxel3d/vegetation.gd voxel3d/vegetation.gdshader)" ]; then
               mode=true
               plant_geometry=true
+            elif [ "$BEFORE" = 4a7e906bda14dc88819c54c24fa5c7ee9d7ff449 ] && [ "$changed" = ".github/workflows/tamu3d-integration.yml" ]; then
+              mode=true
+              plant_geometry=true
             elif [ "$BEFORE" = 0fb898c36683708982212366460227fecb7c2977 ] && [ "$changed" = "$(printf '%s\n' .github/workflows/tamu3d-integration.yml voxel3d/tamu3d_surface_backend.gd)" ]; then
               mode=true
               motion=true
@@ -131,6 +134,7 @@ jobs:
           timeout 60 "$godot" --headless --editor --path "$mini" --import 2>&1 | tee "$RUNNER_TEMP/plant-proof/import.log"
           ! grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR' "$RUNNER_TEMP/plant-proof/import.log"
           A1_PLANT_OUT="$RUNNER_TEMP/plant-proof" timeout 360 python -u .github/tamu3d-integration/fail_fast.py xvfb-run -a -s "-screen 0 540x960x24" "$godot" --path "$mini" --resolution 540x960 --windowed --rendering-method gl_compatibility --disable-vsync --audio-driver Dummy -s res://probe.gd 2>&1 | tee "$RUNNER_TEMP/plant-proof/run.log"
+          python -m pip install --disable-pip-version-check 'Pillow==11.3.0'
           python - "$RUNNER_TEMP/plant-proof" <<'PY'
           import json, sys
           from pathlib import Path
@@ -149,6 +153,8 @@ jobs:
                       "channels_gt_2":sum(n for i,n in enumerate(hist) if i%256>2)/total,
                       "max":max(i%256 for i,n in enumerate(hist) if n)}
           (root/"pixel-parity.json").write_text(json.dumps(result,indent=2))
+          assert len(result)==48, "all capture pairs required"
+          assert all(v["max"]==0 for k,v in result.items() if k.startswith("chunk8-")), "chunk-only exact visual parity failed"
           PY
           grep -Fx 'A1_PLANT_FAILURES=0' "$RUNNER_TEMP/plant-proof/run.log"
           ! grep -E 'SCRIPT ERROR|Parse Error|SHADER ERROR|A1_PLANT_FAIL |(^| )ERROR:' "$RUNNER_TEMP/plant-proof/run.log"
