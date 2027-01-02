@@ -2,7 +2,7 @@ extends RefCounted
 ## GL-only event-time light-space raster + supersampled receiver lightmaps.
 ## Input meshes are immutable snapshots; capture must never run from frame/camera callbacks.
 ## Actual geometry, including the surrounding halo; alpha-cutout needs explicit source.
-const VERSION: String="a3-gpu-receiver-1"
+const VERSION: String="a3-gpu-receiver-2"
 const DEPTH_RES: int=3072
 const GROUND: int=642
 const VOL_W: int=162
@@ -21,7 +21,7 @@ var active: bool=false
 var bakes: int=0
 var uploads: int=0
 var disk_hits: int=0
-var dir: String="user://a3_gpu_receiver_1"
+var dir: String="user://a3_gpu_receiver_2"
 
 static func daylight(t: float) -> float: return 0.625-0.375*cos(t*TAU)
 static func sun_basis(t: float) -> Basis:
@@ -134,6 +134,7 @@ static func one_shot(vp: SubViewport) -> Image:
 static func resolve(parent: Node,depths: Array[ImageTexture],poses: Array[Transform3D],h: ImageTexture,page_min: Vector2,res: int,layers: int) -> PackedByteArray:
 	var pitch: int=res+2
 	var vp: SubViewport=viewport(parent,Vector2i(pitch,pitch*layers))
+	vp.transparent_bg=true
 	var rect: ColorRect=ColorRect.new()
 	rect.size=Vector2(vp.size)
 	var mat: ShaderMaterial=ShaderMaterial.new()
@@ -157,7 +158,9 @@ static func resolve(parent: Node,depths: Array[ImageTexture],poses: Array[Transf
 	vp.free()
 	# 06 and 18 have exactly the same sun direction; four independently
 	# addressable time channels, three distinct raster captures.
-	for i: int in range(0,bytes.size(),4):bytes[i+3]=bytes[i+1]
+	for i: int in range(0,bytes.size(),4):
+		if absi(int(bytes[i+3])-128)>1:return PackedByteArray()
+		bytes[i+3]=bytes[i+1]
 	return bytes
 
 ## Exact 131² corner heights cover the 64m page plus 0.5m gutter.
@@ -216,6 +219,9 @@ func request(parent: Node,page: Vector2i,k: String,page_min: Vector2,grid: Packe
 	var v: PackedByteArray=await resolve(parent,depths,poses,height_tex,page_min,160,16)
 	depths.clear()
 	bakes+=1
+	if g.size()!=GROUND*GROUND*4 or v.size()!=VOL_W*VOL_H*4:
+		active=false
+		return {"error":"receiver resolve failed"}
 	var row: Dictionary={"g":g,"v":v,"h":h}
 	if expected.get(page,"")!=k:active=false;return {"error":"stale"}
 	var ok: bool=publish(page,k,row)

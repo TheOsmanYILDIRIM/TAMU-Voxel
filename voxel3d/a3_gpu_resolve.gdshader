@@ -44,7 +44,7 @@ void fragment(){
  int pitch=res+2;
  ivec2 pixel=ivec2(floor(UV*vec2(float(pitch),float(pitch*layers))));
  int layer=pixel.y/pitch;
- vec2 xz=page_min+(vec2(pixel.x,pixel.y-layer*pitch)-vec2(0.5))*receiver_step;
+ vec2 xz=page_min+(vec2(float(pixel.x),float(pixel.y-layer*pitch))-vec2(0.5))*receiver_step;
  vec3 sum=vec3(0.0);
  for(int y=0;y<2;y++){
   for(int x=0;x<2;x++){
@@ -53,5 +53,5 @@ void fragment(){
    sum+=vec3(visibility(d0,w,pos0,right0,up0,back0),visibility(d1,w,pos1,right1,up1,back1),visibility(d2,w,pos2,right2,up2,back2));
   }
  }
- COLOR=vec4(sum*0.25,1.0);
+ COLOR=vec4(sum*0.25,0.5);
 }
