@@ -77,6 +77,22 @@ func capture(label: String,baked: bool) -> void:
 		draws+=Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)
 		tris+=Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)
 	print("A3_STATIC_VIEW ",label," baked=",baked," ms=",float(Time.get_ticks_usec()-begin)/8000.0," draws=",draws/8.0," tris=",tris/8.0)
+# Reject a visually shadowless native baseline, not merely missing draw calls.
+func verify_native_shadow() -> void:
+	mode(false)
+	for i: int in range(5): await RenderingServer.frame_post_draw
+	var lit: Image=root.get_texture().get_image()
+	sun.shadow_enabled=false
+	for i: int in range(5): await RenderingServer.frame_post_draw
+	var unshadowed: Image=root.get_texture().get_image()
+	var a: PackedByteArray=lit.get_data()
+	var b: PackedByteArray=unshadowed.get_data()
+	var changed: int=0
+	for i: int in range(a.size()):
+		if absi(int(a[i])-int(b[i]))>8: changed+=1
+	check(changed>2000,"native shadow actually visible")
+	print("A3_STATIC_NATIVE_SHADOW_BYTES ",changed)
+	sun.shadow_enabled=true
 func pair(label: String) -> void:
 	await capture(label,false)
 	await capture(label,true)
@@ -183,15 +199,16 @@ func run() -> void:
 			camera.size=float(span)
 			for yaw: int in range(4):
 				var target: Vector3=Vector3(32,1.5,32)
-				camera.position=target+Vector3(17,16.9,17).rotated(Vector3.UP,yaw*PI/2.0)
+				camera.position=target+Vector3(10.5,10.44,10.5).rotated(Vector3.UP,yaw*PI/2.0)
 				camera.look_at(target)
+				if hour==2 and span==14 and yaw==0: await verify_native_shadow()
 				await pair("%02d_%d_y%d"%[hour*6,span,yaw])
 		camera.size=24
-		camera.position=Vector3(32,31,32.001)
+		camera.position=Vector3(32,20,32.001)
 		camera.look_at(Vector3(32,1,32))
 		await pair("%02d_top"%(hour*6))
 	camera.size=14
-	camera.position=Vector3(49,18.4,49)
+	camera.position=Vector3(42.5,11.94,42.5)
 	camera.look_at(Vector3(32,1.5,32))
 	for clock: float in [0.875,0.99,0.0,0.01,0.125]:
 		light_at(clock)
@@ -200,6 +217,12 @@ func run() -> void:
 		await pair("blend_%04d"%roundi(clock*1000.0))
 	check(cache.uploads==1,"clock and camera no bake")
 	# Edit/key invalidation, stale completion rejection; neighbour revision changes key.
+	var removed: MeshInstance3D=casters.pop_back()
+	removed.hide()
+	removed.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	faces.clear()
+	for caster: MeshInstance3D in casters:
+		for p: Vector3 in caster.mesh.get_faces(): faces.append(caster.global_transform*p)
 	var edited: String=Bake.revision_key(7,"fixture-v1",Vector2i.ZERO,{"0,0":1,"1,0":2},{"0,0":1})
 	check(edited!=key,"neighbour edit revision")
 	cache.invalidate(Vector2i.ZERO)
@@ -208,6 +231,19 @@ func run() -> void:
 	cache.invalidate(Vector2i.ZERO)
 	var stale: Dictionary=await wait_result()
 	check(stale.get("error")=="stale" and cache.uploads==1,"reject stale")
+	check(cache.request(Vector2i.ZERO,edited,faces,heights,min_y,max_y,halo),"edited retry")
+	var fresh: Dictionary=await wait_result()
+	check(not fresh.has("error") and cache.uploads==2,"edited published")
+	var new_tex: Texture2D=cache.texture_for(Vector2i.ZERO,edited)
+	if new_tex!=null:
+		var new_bytes: PackedByteArray=new_tex.get_image().get_data()
+		var delta: int=0
+		for i: int in range(data.size()):
+			if data[i]!=new_bytes[i]: delta+=1
+		check(delta>0,"actual removal changes mask")
+		print("A3_STATIC_EDIT_BYTES ",delta)
+		baked_mat.set_shader_parameter("a3_static_visibility",new_tex)
+		await pair("edited")
 	cache.shutdown()
 	print("A3_STATIC_FAILURES=",failures)
 	quit(failures)
